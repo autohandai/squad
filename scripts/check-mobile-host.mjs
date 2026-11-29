@@ -78,6 +78,19 @@ try {
   // Contract 0.12 (ADR-0290): publishing to the marketplace from the phone.
   assert.ok(snapshot.data.capabilities.includes('publish'), 'the host offers publishing from the phone');
   assert.match(JSON.stringify(await request('marketplace.publish.context', { memberID: 'nobody-here' })), /no longer in this Squad/, 'publishing checks the member exists on this computer');
+  // Contract 0.14 (ADR-0292): the phone's onboarding install id, linked on autohand.ai as the account signed in here.
+  assert.ok(snapshot.data.capabilities.includes('onboardingLink'), 'the host offers linking onboarding answers');
+  assert.equal((await request('onboarding.link', { installId: '../../x' })).ok, false, 'an install id is validated before it leaves the phone host');
+  const linked = await request('onboarding.link', { installId: '3f9c2a7e-1b4d-4c8a-9e2f-7a6b5c4d3e2f' });
+  assert.equal(linked.ok, true, JSON.stringify(linked));
+  assert.deepEqual(linked.data, { linked: true });
+  const linkCall = announcementCalls.find(call => call.url === '/api/squad/onboarding/link');
+  assert.ok(linkCall, 'the computer called the site');
+  assert.deepEqual(JSON.parse(linkCall.body), { installId: '3f9c2a7e-1b4d-4c8a-9e2f-7a6b5c4d3e2f' });
+  assert.match(linkCall.authorization, /^Bearer \S+/, 'with the account credential, which never reaches the phone');
+  assert.doesNotMatch(JSON.stringify(linked), new RegExp(linkCall.authorization.slice(7)));
+  assert.deepEqual((await request('onboarding.link', { installId: '3f9c2a7e-1b4d-4c8a-9e2f-7a6b5c4d3e2f' })).data, { linked: true });
+  assert.equal(announcementCalls.filter(call => call.url === '/api/squad/onboarding/link').length, 1, 'a confirmed link is not sent to the site again');
   const personal = await request('member.update', { memberID: voiced.id, expectedRevision: edited.data.revision, personality: 'Dry humour, short answers.' });
   assert.equal(personal.ok, true, JSON.stringify(personal));
   assert.equal(personal.data.personality, 'Dry humour, short answers.');
