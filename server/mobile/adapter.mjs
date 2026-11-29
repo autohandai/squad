@@ -5,9 +5,9 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { createBridgeClient, createTools } from '../control-plane/runtime.mjs';
-import { harnessLabel } from '../../src/lib/harness.js';
+import { effortLevelsFor, harnessLabel, harnessTakesModel, normalizeHarnessAssignment, readinessLabel } from '../../src/lib/harness.js';
 import { birdFromAvatar } from '../../src/lib/bird-cast.js';
-import { normalizeModelRouting, primaryRoute, routeKey } from '../../src/lib/model-routing.js';
+import { engineInUse, normalizeModelRouting } from '../../src/lib/model-routing.js';
 import { isGroupChat } from '../../src/lib/group-chats.js';
 import { PROFILE_LIMITS, personalityFromFile } from '../../src/lib/member-shaping.js';
 import { needsResponderPick, resolveMentions, resolveResponderRecipients } from '../../src/lib/channel-responders.js';
@@ -198,19 +198,35 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
     }
   }
   // Which engine answers for a member right now (ADR-0222): the saved primary,
-  // and while it cools down after a failure, the first fallback that is not.
-  // The same route keys and health the desktop's Fallbacks status line reads.
-  async function engineStatus(id, agent) {
+  // and while it cools down after a failure, or isn't ready on this computer
+  // at all (ADR-0291), the first fallback that can answer. The same route
+  // keys, health and readiness the desktop's chat header reads.
+  const harnessCatalog = async () => (await bridge.get('/api/harnesses').catch(() => null))?.harnesses || [];
+  function phoneEngineStatus(using) {
+    const status = { primary: using.primaryLabel };
+    if (!using.fallback) return status;
+    return { ...status, inUse: using.route ? using.label : null, ...(using.route && using.model ? { inUseModel: using.model } : {}), fallback: true,
+      reason: String(using.reason || ''), ...(using.retryAt ? { retryAt: new Date(Number(using.retryAt)).toISOString() } : {}) };
+  }
+  async function engineStatus(id, agent, harnesses) {
     if (!agent?.harness) return undefined;
-    const primary = primaryRoute({ agent });
-    const status = { primary: harnessLabel(primary.harness.id) };
     const routing = await bridge.get(`/api/members/${encodeURIComponent(id)}/model-routing`).catch(() => null);
-    if (!routing) return status;
-    const now = Date.now(), cooling = route => { const entry = routing.health?.[routeKey(route)]; return entry && Number(entry.blockedUntil) > now ? entry : null; };
-    const down = cooling(primary);
-    if (!down) return status;
-    const fallback = normalizeModelRouting(routing.configuration).fallbacks.find(route => !cooling(route));
-    return { ...status, inUse: fallback ? harnessLabel(fallback.harness.id) : null, reason: String(down.reason || ''), retryAt: new Date(Number(down.blockedUntil)).toISOString() };
+    return phoneEngineStatus(engineInUse({ agent, routing: routing?.configuration, health: routing?.health || {}, harnesses }));
+  }
+  /** The engines this computer offers a member, as the phone's picker lists them (contract 0.13). */
+  const phoneEngine = row => ({ id: String(row.id), label: harnessLabel(row.id) === row.id ? String(row.label || row.id) : harnessLabel(row.id), vendor: String(row.vendor || ''),
+    status: String(row.status || 'unknown'), statusLabel: readinessLabel(row.status), ready: row.status === 'ready', takesModel: harnessTakesModel(row.id),
+    defaultModel: String(row.defaults?.model || ''), detail: clip(row.detail, 200) });
+  /** A member's engine, model, effort and fallbacks, and which one answers now (contract 0.13, ADR-0291). */
+  async function phoneRuntime(id, extra = {}) {
+    const [profile, context, harnesses, routing] = await Promise.all([bridge.get(`/api/control-plane/members/${encodeURIComponent(id)}`), bridge.get('/api/ownership/context'),
+      harnessCatalog(), bridge.get(`/api/members/${encodeURIComponent(id)}/model-routing`).catch(() => null)]);
+    const harness = normalizeHarnessAssignment(profile.harness);
+    const configuration = normalizeModelRouting(routing?.configuration ?? profile.modelRouting);
+    const using = engineInUse({ agent: { harness: profile.harness, modelRouting: configuration }, routing: configuration, health: routing?.health || {}, harnesses });
+    return { memberID: id, revision: Number(profile.revision) || 0, harness: harness.id, label: harnessLabel(harness.id), model: harness.model, effort: harness.effort,
+      engines: harnesses.map(phoneEngine), fallbacks: configuration.fallbacks.map(route => ({ harness: route.harness.id, label: harnessLabel(route.harness.id), model: route.harness.model || '' })),
+      engine: phoneEngineStatus(using), canEdit: Boolean(context?.canWrite), ...extra };
   }
   async function execute(command, parameters, { deviceID, requestID }) {
       if (command === 'snapshot') {
@@ -225,7 +241,8 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         // the menu bar reads; uploaded pictures stay on the computer.
         // A picture the person uploaded travels as `picture:<hash>` (ADR-0252).
         const avatars = new Map(members.map(row => [row.id, phoneAvatar(avatarOf(channels, status, row.id))]).filter(([, avatar]) => avatar));
-        const engines = new Map(await Promise.all(members.map(async row => [row.id, await engineStatus(row.id, channels?.agentChannelAccess?.[row.id]?.agent)])));
+        const harnesses = await harnessCatalog();
+        const engines = new Map(await Promise.all(members.map(async row => [row.id, await engineStatus(row.id, channels?.agentChannelAccess?.[row.id]?.agent, harnesses)])));
         // Recency for Recent chats: the newest direct turn per member, and
         // each group's newest message (contract 0.4).
         const lastTurns = new Map(await Promise.all(members.map(async row => {
@@ -239,7 +256,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
             lastMessageAt: last?.createdAt || null, preview: last ? { author: last.role === 'user' ? 'You' : last.authorName || last.agentId || 'Member', text: clip(last.body, 140) } : null };
         }).sort((a, b) => String(b.lastMessageAt || b.createdAt).localeCompare(String(a.lastMessageAt || a.createdAt))).slice(0, 50);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'onboardingLink'],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink'],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
@@ -418,6 +435,38 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         await member(id);
         const saved = await bridge.patch(`/api/control-plane/members/${encodeURIComponent(id)}`, { ...fields, expectedRevision });
         return phoneProfile(id, saved, context, await currentAvatar(id));
+      }
+      // A member's engine, model and reasoning effort from the phone (contract
+      // 0.13, ADR-0291). The computer checks each against what it has, saves
+      // it on the revisioned profile and, when the member had no fallbacks,
+      // gives it the desktop's automatic ones so it keeps answering.
+      if (command === 'member.runtime') {
+        const { memberID: id } = memberID.strict().parse(parameters);
+        await member(id);
+        return phoneRuntime(id);
+      }
+      if (command === 'member.runtime.models') {
+        const { memberID: id, harness } = memberID.extend({ harness: z.string().regex(/^[a-z0-9][a-z0-9:._-]{0,80}$/) }).strict().parse(parameters);
+        await member(id);
+        const [profile, harnesses] = await Promise.all([bridge.get(`/api/control-plane/members/${encodeURIComponent(id)}`), harnessCatalog()]);
+        const readiness = harnesses.find(row => row.id === harness);
+        if (!readiness) throw Error('Choose an engine this computer knows.');
+        if (!harnessTakesModel(harness)) return { harness, models: [], defaultModel: '', efforts: [], modelSelection: false, detail: `${harnessLabel(harness)} chooses its own model.` };
+        const catalog = await bridge.get(`/api/harnesses/models?${new URLSearchParams({ id: harness, ...(profile.workspace ? { workspace: profile.workspace } : {}) })}`).catch(error => ({ models: [], detail: error.message }));
+        const models = (Array.isArray(catalog?.models) ? catalog.models : []).slice(0, 80).map(row => ({ id: String(row.id), label: clip(row.label || row.id, 80), detail: clip(row.detail, 160),
+          efforts: (Array.isArray(row.efforts) && row.efforts.length ? row.efforts : effortLevelsFor(harness, readiness, row.id)).map(String).slice(0, 12) }));
+        return { harness, models, defaultModel: String(catalog?.defaultModel || readiness.defaults?.model || ''), efforts: effortLevelsFor(harness, readiness, '').slice(0, 12),
+          modelSelection: catalog?.modelSelection !== false, detail: clip(catalog?.detail, 200) };
+      }
+      if (command === 'member.runtime.set') {
+        const input = memberID.extend({ expectedRevision: z.number().int().min(0), harness: z.string().regex(/^[a-z0-9][a-z0-9:._-]{0,80}$/),
+          model: z.string().max(200).default(''), effort: z.string().max(20).default('') }).strict().parse(parameters);
+        const context = await bridge.get('/api/ownership/context');
+        if (!context?.canWrite) throw Error('This Squad is read-only here; change the engine on the computer.');
+        await member(input.memberID);
+        await requireLocalExecution(input.memberID);
+        const saved = await bridge.put(`/api/control-plane/members/${encodeURIComponent(input.memberID)}/runtime`, { harness: input.harness, model: input.model, effort: input.effort, expectedRevision: input.expectedRevision });
+        return phoneRuntime(input.memberID, { fallbacksSeeded: saved?.fallbacksSeeded === true });
       }
       if (command === 'feedback.send') {
         const input = z.object({ kind: z.enum(['bug', 'feedback']), summary: z.string().min(8).max(200), detail: z.string().max(8000).optional(),

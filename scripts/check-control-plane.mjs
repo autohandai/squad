@@ -664,8 +664,15 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   ok(settledRoutine.runs[0].reply.includes('Fixture reply'), 'manual routine reply saved in routine history');
   const irisBeforeEngineEdit = (await api('/api/channels')).data.agentChannelAccess.iris.agent;
   const engineEdit = await api('/api/members/iris/channel-access', { agent: { ...irisBeforeEngineEdit, harness: { ...irisBeforeEngineEdit.harness, model: 'fixture-new-model' } } }, 'PUT');
-  ok(engineEdit.success, 'app engine edit saved independently');
-  const preparedProfileEdit = await api('/api/members/iris/channel-access', { agent: irisBeforeEngineEdit, profilePatch: { description: 'Rebased profile edit' }, expectedProfileRevision: irisBeforeEngineEdit.profileRevision || 0 }, 'PUT');
+  ok(engineEdit.success, 'app engine edit saved');
+  // The engine is a revisioned profile field since ADR-0291 (a phone can set
+  // it, and an older window must not write its copy back over the phone's), so
+  // an edit prepared before it is refused like any stale edit; read and retry.
+  const staleProfileEdit = await api('/api/members/iris/channel-access', { agent: irisBeforeEngineEdit, profilePatch: { description: 'Rebased profile edit' }, expectedProfileRevision: irisBeforeEngineEdit.profileRevision || 0 }, 'PUT');
+  ok(!staleProfileEdit.success && /changed/i.test(staleProfileEdit.error), 'a profile edit prepared before an engine change is refused as stale');
+  const irisAfterEngineEdit = (await api('/api/channels')).data.agentChannelAccess.iris.agent;
+  ok((irisAfterEngineEdit.profileRevision || 0) > (irisBeforeEngineEdit.profileRevision || 0), 'an engine edit bumps the profile revision');
+  const preparedProfileEdit = await api('/api/members/iris/channel-access', { agent: irisBeforeEngineEdit, profilePatch: { description: 'Rebased profile edit' }, expectedProfileRevision: irisAfterEngineEdit.profileRevision }, 'PUT');
   ok(preparedProfileEdit.success, 'prepared profile edit rebases on latest configuration');
   eq((await api('/api/channels')).data.agentChannelAccess.iris.agent.harness.model, 'fixture-new-model', 'operator profile patch preserves a concurrent engine setting');
   const beforeRemoval = await afterRestart.call('get_member_profile', { member_id: 'iris' });

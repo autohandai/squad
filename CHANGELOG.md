@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **Change a member's engine, model and reasoning effort from your iPhone.** A member's profile on the phone lists the engines this computer has (Autohand Code, Codex, Claude Code and the ACP agents), with the models and reasoning levels each one offers, and saves the choice here. If the chosen engine isn't installed or can't start, the member's fallback answers so the squad keeps running, and the phone says which one and why ("Using Autohand Code · fallback, Codex isn't installed"). A member with no fallbacks gets the automatic ones when you change its engine from the phone.
 - **Your iPhone onboarding answers are linked to your Autohand account.** When Squad for iPhone pairs with this computer, it hands over the id it sent its onboarding answers with, and this computer links that id to the account you're signed in with on autohand.ai. Your answers stay optional on the phone, which says so before the first question; the computer sends autohand.ai only that id, and your sign-in never reaches the phone.
 - **Publish to the Marketplace from your iPhone.** Squad for iPhone can publish a member to the Marketplace through this computer: it shows exactly what will be public, blocks anything that looks like a secret, and lists what you've published with its status, so you can unpublish from the phone too.
 
@@ -22,6 +23,7 @@ list to the section for that version.
 
 ### Changed
 
+- **A member whose engine isn't installed shows who answers instead.** The chat header used to name the saved engine even when it wasn't installed on this computer; it now names the fallback that answers, as it already did while an engine was over its usage limit. A model the engine refuses now tries that engine's default model before moving to another engine.
 - **Squad starts on one screen.** Opening Squad used to show three screens in a row: a dark one, a dark one laid out differently, then a light checklist. Now one screen stays from the first frame until Squad is ready, in the theme you chose in Settings even when your Mac is set otherwise. The logo and the three birds stay put and only the line under them says what Squad is doing. A problem at startup shows on that same screen, with Retry.
 
 ## [0.1.26] - 2026-11-27

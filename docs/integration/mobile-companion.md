@@ -93,6 +93,9 @@ for access checks, resource limits, leases and metadata retained by the relay.
 | `marketplace.mine` (0.12, `publish`) | none | `{ signedIn, problem, listings: [listing + { status: published·unpublished·hidden, moderationReason, updatedAt, link }] }` |
 | `marketplace.unpublish` (0.12, `publish`, receipted) | `id` | `{ id, status }` |
 | `feedback.send` (0.6, capability `feedback`) | `kind` bug/feedback, `summary` (8–200), optional `detail`, `automatic`, `appVersion`, `device` | the computer's feedback receipt; sent to Autohand labelled "from Squad for iPhone", 10 an hour from a person and 5 automatic, duplicates dropped for an hour |
+| `member.runtime` (0.13, capability `runtime`) | `memberID` | `{ memberID, revision, harness, label, model, effort, engines: [{ id, label, vendor, status, statusLabel, ready, takesModel, defaultModel, detail }], fallbacks: [{ harness, label, model }], engine, canEdit }`; `engine` is the snapshot's engine status |
+| `member.runtime.models` (0.13, `runtime`) | `memberID`, `harness` | `{ harness, models: [{ id, label, detail, efforts }], defaultModel, efforts, modelSelection, detail }`; `efforts` is for the engine default model, each model may list its own; an ACP agent returns `modelSelection: false` |
+| `member.runtime.set` (0.13, `runtime`) | `memberID`, `expectedRevision`, `harness`, `model` ("" = engine default), `effort` ("" = default) | the runtime as `member.runtime`, plus `fallbacksSeeded`; refused when stale, read-only, when the member runs on another computer, or when the engine, model or effort isn't one this computer reports. The snapshot's `members[].engine` adds `fallback: true`, `inUseModel` and the readiness reasons `not-installed`, `setup`, `unsupported`, `model` (no `retryAt`) |
 
 The confirmation code is the first big-endian uint32 of
 HMAC-SHA256(pair key, `computerID:pairingID:deviceID:<base64 device key>`), modulo
