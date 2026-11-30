@@ -401,8 +401,9 @@ import { MemberConnectors } from "@/components/members/MemberConnectors";
 import { MemberCommunications, MemberQuickSettings } from "@/components/members/MemberQuickSettings";
 import { MemberPermissionsMenu } from "@/components/members/MemberPermissionsMenu";
 import { useEngineInUse } from "@/components/members/useEngineInUse";
+import { MemberEngineQuick } from "@/components/members/MemberEngineQuick";
 import { PairPhoneDialog } from "@/components/shell/PairPhoneDialog";
-import { fallbackLabel, initialMemberExecution, normalizeModelRouting } from "@/lib/model-routing";
+import { fallbackLabel, initialMemberExecution, normalizeModelRouting, securedModel } from "@/lib/model-routing";
 import { ATTACHMENT_COUNT_LIMIT, attachmentOnlyPrompt, attachmentReferences } from "@/lib/attachments";
 import { ReadAloudButton } from "@/components/chat/ReadAloudButton";
 import { ReadAloudSetting } from "@/components/chat/ReadAloudSetting";
@@ -1975,11 +1976,16 @@ function effectiveModelForAgent(agent, settings) {
   const providerId = assignment.mode === "override" ? assignment.provider : settings?.defaultProvider || "autohandai";
   const provider = settings?.providers?.[providerId];
   const definition = providerDefinition(settings, providerId);
+  // The engine's own model choice (the header's engine menu, the Harness
+  // page) wins for an Autohand member, as it does in the router's primary
+  // route (primaryRoute in model-routing.js).
+  const harness = normalizeHarnessAssignmentCopy(agent?.harness);
+  const engineModel = harness.id === "autohand" && !securedModel(agent) ? harness.model : "";
   return {
-    source: assignment.mode === "override" ? "agent" : "workspace",
+    source: engineModel || assignment.mode === "override" ? "agent" : "workspace",
     provider: providerId,
     label: definition?.label || providerId,
-    model: assignment.mode === "override" ? assignment.model : provider?.model || definition?.model || "",
+    model: engineModel || (assignment.mode === "override" ? assignment.model : provider?.model || definition?.model || ""),
     configured: providerIsConfigured(settings, providerId),
   };
 }
@@ -7364,7 +7370,11 @@ function App() {
     }
   }, [agents]);
 
-  function updateAgent(agentId, patch) {
+  // `checkRevision` (the header's engine menu, ADR-0299) sends the profile
+  // revision this window has seen, so the bridge refuses a choice made against
+  // an older profile instead of rebasing it. A remote member's revision is
+  // counted on its own computer, so it is not compared with this one's.
+  function updateAgent(agentId, patch, { checkRevision = false } = {}) {
     // A rename keeps the old name, so "@Max" still reaches the member now
     // called Robert in a DM or a channel (squad_message already did).
     const renamedFrom = membersRef.current.find((agent) => agent.id === agentId);
@@ -7388,13 +7398,15 @@ function App() {
       if (!current) throw new Error("This teammate is no longer available.");
       const next = { ...current, ...patch };
       const profilePatch = Object.fromEntries(MEMBER_PROFILE_FIELDS.filter(key => key in patch).map(key => [key, patch[key]]));
-      const saved = await api(`/api/members/${encodeURIComponent(agentId)}/channel-access`, { method: "PUT", body: JSON.stringify({ agent: channelActionMember(next), profile: buildAgentProfile(next, next.workspace), profilePatch }) });
+      const seen = Math.max(memberProfileRevision(previous?.member), memberProfileRevision(membersRef.current.find(member => member.id === agentId)));
+      const saved = await api(`/api/members/${encodeURIComponent(agentId)}/channel-access`, { method: "PUT", body: JSON.stringify({ agent: channelActionMember(next), profile: buildAgentProfile(next, next.workspace), profilePatch, ...(checkRevision && !remoteByMemberRef.current?.[agentId] ? { expectedProfileRevision: seen } : {}) }) });
       patch = { ...patch, ...(saved.profile || {}), profileRevision: saved.profileRevision ?? memberProfileRevision(next) };
       entry.member = { ...next, ...patch };
       setChannelOperationError("");
       publish();
     }).catch(error => {
-      setChannelOperationError(`Could not save ${membersRef.current.find(member => member.id === agentId)?.name || "teammate"} settings: ${error.message}`);
+      // A revision-checked save is the caller's to explain, beside the control.
+      if (!checkRevision) setChannelOperationError(`Could not save ${membersRef.current.find(member => member.id === agentId)?.name || "teammate"} settings: ${error.message}`);
       return { error: error.message };
     });
     memberAccessWritesRef.current.set(agentId, entry);
@@ -14440,12 +14452,7 @@ function Conversation({
   // Full access by default on every engine (ADR-0114, second revision): "yes" is
   // the Autohand CLI policy with no prompts; Claude Code and Codex derive "full".
   const defaultLaunch = agent.launch || { mode: "prompt", policy: "yes", model: "", dryRun: false };
-  const [harnessDraft, setHarnessDraft] = useState(() => harnessForAgent(agent));
   const [harnessPopoverOpen, setHarnessPopoverOpen] = useState(false);
-  useEffect(() => {
-    setHarnessDraft(harnessForAgent(agent));
-  }, [agent.id, agent.harness]);
-  const harnessDirty = JSON.stringify(harnessDraft) !== JSON.stringify(harnessForAgent(agent));
   const defaultWorkspace =
     requestedWorkspace && !isBlockedWorkspace(requestedWorkspace, runtime)
       ? requestedWorkspace
@@ -14478,6 +14485,18 @@ function Conversation({
     setEffort(defaultLaunch.effort || harnessForAgent(agent).effort || "");
     setAccess(defaultLaunch.access || harnessForAgent(agent).access || "");
   }, [agent.id]);
+  // The composer's own model and effort were picked for the engine it had. A
+  // new engine, model or effort replaces them, or the next message would still
+  // send the old ones over the saved choice (ADR-0299).
+  const engineChoice = JSON.stringify([launchAssignment.id, launchAssignment.model, launchAssignment.effort]);
+  const engineChoiceSeen = useRef([agent.id, engineChoice]);
+  useEffect(() => {
+    const [memberId, choice] = engineChoiceSeen.current;
+    engineChoiceSeen.current = [agent.id, engineChoice];
+    if (memberId !== agent.id || choice === engineChoice) return;
+    setModel("");
+    setEffort(launchAssignment.effort || "");
+  }, [agent.id, engineChoice]);
   const [panelTab, setPanelTab] = useState("runs");
   const [focusRunId, setFocusRunId] = useState("");
   useEffect(() => {
@@ -15672,57 +15691,45 @@ function Conversation({
                 <span className="hidden min-w-0 max-w-48 truncate sm:inline" data-testid="chat-model-label">{headerModelLabel}</span>
                 <ContextGaugeMeta gauge={contextGauge} copy={copy} className="hidden sm:inline" separator={<span className="hidden text-border sm:inline">·</span>} />
               </span> : null}
-              <span className={cn("text-border", !compact && "hidden sm:inline")}>·</span>
+              {/* The engine chip stays at every width: it is the only way to the
+                  engine menu, so a narrow window must still reach it (ADR-0299). */}
+              <span className="text-border">·</span>
               <Popover open={harnessPopoverOpen} onOpenChange={setHarnessPopoverOpen}>
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className={cn("items-center gap-1 rounded-md px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", compact ? "inline-flex shrink-0 whitespace-nowrap" : "hidden sm:inline-flex")}
+                    className={cn("items-center gap-1 rounded-md px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", "inline-flex min-w-0 whitespace-nowrap")}
                     aria-label={answering.fallback ? `${answering.sentence}. Change engines and fallbacks` : "Change the engine and fallbacks this member runs with"}
                     title={answering.fallback ? answering.sentence : undefined}
                     data-testid="chat-engine-label"
                   >
-                    <Cpu className="size-3.5" aria-hidden="true" />
+                    <Cpu className="size-3.5 shrink-0" aria-hidden="true" />
                     {answering.fallback && answering.route ? (
-                      <span>{answering.label} <span className="text-amber-600 dark:text-amber-400">· fallback</span></span>
+                      <span className="min-w-0 truncate">{answering.label} <span className="text-amber-600 dark:text-amber-400">· fallback</span></span>
                     ) : answering.fallback ? (
-                      <span className="text-destructive">No engine can answer</span>
+                      <span className="min-w-0 truncate text-destructive">No engine can answer</span>
                     ) : (
-                      <span>{harnessLabel(harnessForAgent(agent).id)}</span>
+                      <span className="min-w-0 truncate">{harnessLabel(harnessForAgent(agent).id)}</span>
                     )}
-                    <ChevronDown className="size-3 opacity-70" aria-hidden="true" />
+                    <ChevronDown className="size-3 shrink-0 opacity-70" aria-hidden="true" />
                   </button>
                 </PopoverTrigger>
-                <PopoverContent align="start" sideOffset={8} className="max-h-[min(80vh,42rem)] w-[min(28rem,calc(100vw-2rem))] overflow-y-auto p-3">
-                  <HarnessSelect
+                <PopoverContent align="start" sideOffset={8} collisionPadding={16} className="max-h-[min(80vh,42rem)] w-[min(28rem,calc(100vw-2rem))] overflow-y-auto p-3">
+                  <MemberEngineQuick
+                    agent={agent}
                     api={api}
-                    id="chat-harness"
-                    label="Runs with"
-                    compact
-                    showAdvanced={false}
-                    value={harnessDraft}
-                    onChange={setHarnessDraft}
                     harnesses={harnesses}
                     loading={harnessesLoading}
                     onRefresh={onRefreshHarnesses}
-                    description="Changes apply to the next message. Personality, model, and permissions stay the same."
+                    provider={modelAssignmentForAgent(agent).mode === "override" ? modelAssignmentForAgent(agent).provider : ""}
+                    updateAgent={updateAgent}
+                    onSaved={answering.reload}
                   />
                   <MemberFallbacks compact agent={agent} api={api} providerSettings={providerSettings} updateAgent={updateAgent} onChanged={answering.reload} />
                   <KeepWorkingSwitch api={api} memberId={agent.id} memberName={agent.name} copy={copy} className="mt-3 border-t border-border/70 pt-3" />
                   <div className="mt-3 flex items-center justify-end gap-2">
                     <Button type="button" variant="ghost" size="sm" onClick={() => navigate(memberProfilePath(agent.id, "harness"))}>
                       Details
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={!harnessDirty || !updateAgent}
-                      onClick={() => {
-                        updateAgent?.(agent.id, { harness: normalizeHarnessAssignmentCopy(harnessDraft), updatedAt: new Date().toISOString() });
-                        setHarnessPopoverOpen(false);
-                      }}
-                    >
-                      {copy.save || "Save"}
                     </Button>
                   </div>
                 </PopoverContent>

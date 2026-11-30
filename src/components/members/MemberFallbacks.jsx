@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { EffortSlider } from "@/components/chat/EffortSlider";
 import { HarnessModelSelect } from "./HarnessModelSelect";
+import { EngineModelEffort } from "./EngineModelEffort";
 import { effortLevelsFor, fetchHarnesses, harnessLabel } from "@/lib/harness";
 import { connectedHarnesses, MAX_FALLBACKS, normalizeModelRouting, primaryRoute, routeKey } from "@/lib/model-routing";
 
@@ -149,7 +150,6 @@ export function MemberFallbacks({ agent, api, providerSettings, updateAgent, com
             {draft.fallbacks.map((row, index) => {
               const readiness = harnesses.find((item) => item.id === row.harness.id);
               const cooling = blocked(row);
-              const levels = effortLevelsFor(row.harness.id, readiness, row.harness.model);
               // Never the primary, never an engine another row already uses.
               const choices = connected.filter((engine) => engine.id === row.harness.id || (engine.id !== agent.harness?.id && !draft.fallbacks.some((other, i) => i !== index && other.harness.id === engine.id)));
               return (
@@ -176,19 +176,8 @@ export function MemberFallbacks({ agent, api, providerSettings, updateAgent, com
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
-                  <div className="flex items-start gap-2 pl-5 pr-10">
-                    <div className="min-w-0 flex-1">
-                      <HarnessModelSelect compact api={api} harness={row.harness.id} executablePath={row.harness.executablePath} provider={row.provider || ""} workspace={agent.workspace} value={row.harness.model || ""} label={`Fallback ${index + 1} model`} onChange={(model) => choose(index, { harness: { ...row.harness, model, effort: effortLevelsFor(row.harness.id, readiness, model).includes(row.harness.effort) ? row.harness.effort : "" } })} />
-                    </div>
-                    {levels.length ? (
-                      <Select value={row.harness.effort || "__default"} disabled={saving} onValueChange={(effort) => choose(index, { harness: { ...row.harness, effort: effort === "__default" ? "" : effort } })}>
-                        <SelectTrigger aria-label={`Fallback ${index + 1} reasoning effort`} title="Reasoning effort" className="h-8 w-28 shrink-0 text-xs"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__default">Default effort</SelectItem>
-                          {levels.map((level) => <SelectItem key={level} value={level}>{level.charAt(0).toUpperCase() + level.slice(1)}</SelectItem>)}
-                        </SelectContent>
-                      </Select>
-                    ) : null}
+                  <div className="pl-5 pr-10">
+                    <EngineModelEffort api={api} harness={row.harness} provider={row.provider || ""} workspace={agent.workspace} readiness={readiness} label={`Fallback ${index + 1}`} disabled={saving} onChange={(harness) => choose(index, { harness })} />
                   </div>
                   {cooling ? <span className="pl-5 text-[11px] text-muted-foreground">{reasonOf(cooling).short} · tries again at {clock(cooling.blockedUntil)}</span> : null}
                 </li>
