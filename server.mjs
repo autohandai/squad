@@ -36,6 +36,7 @@ import { AUTOHAND_TEAM_WAIT_SECONDS, TEAM_MCP_SERVER_NAME, createTeamService, te
 import { createSquadManagement } from './server/team/member-management.mjs';
 import { createMemoryService } from "./server/memory/service.mjs";
 import { createDreams, createDreamScheduler } from "./server/memory/dreams.mjs";
+import { OWNER_TURN, markOwnerTurn } from "./server/memory/owner-turn.mjs";
 import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
 import { createSquadCloud } from "./server/squad-cloud/service.mjs";
@@ -364,6 +365,10 @@ async function proxyRemoteRunRoute(req, res, url, runId) {
 // Serving side: a request forwarded by another bridge arrives without a
 // workspace (the caller's path means nothing here) unless the remote record
 // over there pins one; this bridge's default workspace stands in.
+function ownerTurnPayload(req, payload) {
+  return markOwnerTurn(payload, { req, remote: isRemoteTransport(req), person: isPersonTurn(payload) });
+}
+
 function withRemoteDefaultWorkspace(req, payload) {
   if (!isRemoteTransport(req) || String(payload?.workspace || "").trim()) return payload;
   const fallback = getDefaultWorkspace();
@@ -932,7 +937,7 @@ async function prepareTeamWork(agentRuntime, input) {
   if (isUtilityAgent(agentRuntime.agentId) || (!input._computerUseWorkId && !warming)) return agentRuntime;
   const engine = agentRuntime.harness?.id || harnessAssignmentFromAgent(agentRuntime.agent).id;
   const maxWaitSeconds = engine === "autohand" || engine === "autohand-acp" ? AUTOHAND_TEAM_WAIT_SECONDS : 50;
-  const session = await team[warming ? "prepareMember" : "openWork"]({ memberId: agentRuntime.agentId, runId: input._computerUseWorkId, workspace: agentRuntime.workspace, depth: Number(input._teamDepth) || 0, ancestorIds: input.teamMessage?.ancestorIds || [], channel: channelContextFromPayload(input), maxWaitSeconds, automationDraft: input.automationDraft === true, scope: input._threadSession || (input.ephemeralSession ? input._computerUseWorkId : "") });
+  const session = await team[warming ? "prepareMember" : "openWork"]({ memberId: agentRuntime.agentId, runId: input._computerUseWorkId, ownerTurn: input[OWNER_TURN] === true, workspace: agentRuntime.workspace, depth: Number(input._teamDepth) || 0, ancestorIds: input.teamMessage?.ancestorIds || [], channel: channelContextFromPayload(input), maxWaitSeconds, automationDraft: input.automationDraft === true, scope: input._threadSession || (input.ephemeralSession ? input._computerUseWorkId : "") });
   const directory = join(agentRuntime.agentHome, "team-configs");
   // A stable path, as the vault's, keeps a warm session's key (ADR-0030);
   // a channel thread's path is stable per thread for the same reason.
@@ -9591,7 +9596,7 @@ async function handleApi(req, res, url) {
   if (url.pathname === "/api/chat" && req.method === "POST") {
     let admission;
     try {
-      const payload = withRemoteDefaultWorkspace(req, await readBody(req));
+      const payload = ownerTurnPayload(req, withRemoteDefaultWorkspace(req, await readBody(req)));
       await memberAvailability.assertCanWork(payload);
       const remote = await resolveRemote(routeContext(), payload.agentId, { req });
       const pursuingGoal = payload.mode === "goal" || payload.goal === true;
@@ -9636,7 +9641,7 @@ async function handleApi(req, res, url) {
   if (url.pathname === "/api/chat/stream" && req.method === "POST") {
     let admission;
     try {
-      const payload = withRemoteDefaultWorkspace(req, await readBody(req));
+      const payload = ownerTurnPayload(req, withRemoteDefaultWorkspace(req, await readBody(req)));
       await memberAvailability.assertCanWork(payload);
       const remote = await resolveRemote(routeContext(), payload.agentId, { req });
       const pursuingGoal = payload.mode === "goal" || payload.goal === true;

@@ -24,6 +24,15 @@ import { createMemoryService } from '../server/memory/service.mjs';
 import { createTeamStore, TEAM_MEMORY_LIMIT } from '../server/team/store.mjs';
 import { createTeamService } from '../server/team/service.mjs';
 import { collectMemories } from '../server/memory/collect.mjs';
+import { OWNER_TURN, markOwnerTurn } from '../server/memory/owner-turn.mjs';
+import { createHash } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { parseBackup, streamBackup } from '../packages/squad-portable/index.mjs';
+import { ensureDataset, stageDataset, readDataset } from '../server/ownership/datasets.mjs';
+import { ownerKey } from '../server/ownership/identity.mjs';
+import { OwnedAgentRepository } from '../server/ownership/repository.mjs';
+import { planRestore, materializeRestore } from '../server/ownership/restore.mjs';
 import { createProjectObserverReview } from '../server/project-observer-review.mjs';
 
 let checks = 0;
@@ -404,7 +413,7 @@ try {
     const runs = [];
     dreams = createDreams({ stateDir: root, library, teamStore, runs: () => runs, member: async id => people.find(item => item.id === id), review: async input => { seen = input; return JSON.stringify(answer); }, now: () => Date.parse('2026-12-01T09:00:00Z') });
     const say = (agentId, text, minute) => runs.push({ id: `${agentId}${minute}`, agentId, kind: 'chat', person: true, status: 'completed', startedAt: new Date(Date.parse('2026-12-01T08:00:00Z') + minute * MIN).toISOString(), personPrompt: text });
-    const eva = { memberId: 'eva' }, noah = { memberId: 'noah' }, away = { memberId: 'away' };
+    const eva = { memberId: 'eva', ownerTurn: true }, noah = { memberId: 'noah', ownerTurn: true }, away = { memberId: 'away', ownerTurn: true };
     const secretPlan = await library.remember({ text: 'Private: my review is on Monday.', scope: 'me' }, eva);
     say('eva', 'Exports go to the archive bucket. I’m vegan. The trip is on 2 November 2026. Deploys need two reviewers.', 1);
     answer = { add: [{ text: 'Exports go to the archive bucket.' }, { text: 'I’m vegan.' }, { text: 'The trip is on 2 November 2026.' }], note: [{ topic: 'Deploys', text: 'Deploys need two reviewers.' }] };
@@ -429,13 +438,35 @@ try {
     eq(await texts(noah, 'hospital'), [], 'nor searchable by readers');
     // Through the same MCP tools, and never in another member's prompt by itself.
     const team = createTeamService({ stateDir: root, rootDir: process.cwd(), bridgeUrl: 'http://127.0.0.1:1', members: async () => people, memoryLibrary: () => library, dreams: () => dreams, emit: () => {} });
-    const work = await team.openWork({ memberId: 'noah', runId: 'r' });
+    const work = await team.openWork({ memberId: 'noah', runId: 'r', ownerTurn: true });
     const mcp = async (name, args) => (await team.dispatch(work.mcpServer.env.AUTOHAND_SQUAD_TEAM_TOKEN, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }));
     ok((await mcp('squad_search_memory', { query: 'vegan' })).structuredContent.memories.some(item => item.source === 'Shared from Eva’s dreams'), 'squad_search_memory finds it, attributed');
     eq((await mcp('squad_read_memory', { id: line.id })).structuredContent.text, 'I’m vegan.', 'squad_read_memory reads it');
     ok((await mcp('squad_forget', { id: line.id })).isError && (await mcp('squad_update_memory', { id: line.id, text: 'No longer.' })).isError, 'and the writing tools refuse it');
     ok(!work.instructions.includes('vegan'), 'it is not put in the other member’s prompt');
     eq((await mcp('squad_dream_log', {})).structuredContent.runs.length, 0, 'the dream record and its refused list are the member’s own');
+
+    // Only in a turn the owner started in the app on this computer. Anything
+    // else, or an unknown start, reads none, by search or by id.
+    for (const actor of [{ memberId: 'noah' }, { memberId: 'noah', ownerTurn: false }, { memberId: 'noah', ownerTurn: 'true' }]) {
+      eq(await texts(actor), [], 'no shared line in a turn not known to be the owner’s');
+      await assert.rejects(library.get(line.id, actor), /not available/); checks++;
+    }
+    ok((await texts({ memberId: 'eva' })).length > 0, 'the dreamer’s own memory does not depend on who started the turn');
+    const outside = await team.openWork({ memberId: 'noah', runId: 'r2' });
+    const outsideCall = async (name, args) => team.dispatch(outside.mcpServer.env.AUTOHAND_SQUAD_TEAM_TOKEN, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    for (const [name, args] of [['squad_search_memory', { query: 'vegan' }], ['squad_recall', {}], ['squad_memory_graph', {}]]) ok(!JSON.stringify(await outsideCall(name, args)).includes('vegan'), `${name} gives an outside turn no shared line`);
+    ok((await outsideCall('squad_read_memory', { id: line.id })).isError, 'squad_read_memory refuses it');
+    // One credential serves a member's turns in sequence. An outside turn
+    // still running must not gain by the owner starting one.
+    const overlap = await team.openWork({ memberId: 'noah', runId: 'r3', ownerTurn: true });
+    ok(!JSON.stringify(await outsideCall('squad_recall', {})).includes('vegan'), 'an owner turn opened over an unfinished outside one reads none');
+    team.finishWork('r3');
+    await team.openWork({ memberId: 'noah', runId: 'r4', ownerTurn: true });
+    ok(JSON.stringify(await outsideCall('squad_recall', {})).includes('vegan'), 'the next owner turn reads again');
+    await team.openWork({ memberId: 'noah', runId: 'r5' });
+    ok(!JSON.stringify(await outsideCall('squad_recall', {})).includes('vegan'), 'and an outside turn after it does not');
+    await team.openWork({ memberId: 'noah', runId: 'r6', prepareOnly: true });
 
     // No echo: what Noah reads is not the person's words to Noah.
     say('noah', 'Please book the room.', 2);
@@ -484,6 +515,86 @@ try {
     eq(backup.records.length, 0, 'a backup of the reader holds none of it');
     eq((await teamStore.memoryFor('noah')).length, 0, 'nor does the memory put in the reader’s prompt');
   } finally { await rm(root, { recursive: true, force: true }); }
+}
+
+// ── 7. Which turns are the owner's ──────────────────────────────────────
+{
+  const browser = { headers: { origin: 'http://127.0.0.1:19821' } };
+  const marked = (payload = {}, { req = browser, remote = false, person = true } = {}) => markOwnerTurn({ prompt: 'hi', ...payload }, { req, remote, person })[OWNER_TURN] === true;
+  ok(marked(), 'a message typed in the app on this computer');
+  ok(!marked({}, { req: { headers: {} } }), 'not a request that is not from the app: a script, an MCP client, another process');
+  ok(!marked({}, { req: { headers: { origin: 'https://evil.example' } } }), 'not another site');
+  ok(!marked({}, { req: { headers: { origin: 'null' } } }), 'not an opaque origin');
+  ok(!marked({}, { req: { headers: { ...browser.headers, authorization: 'Bearer x' } } }), 'not a token from another computer');
+  ok(!marked({}, { remote: true }), 'not another computer or a team member’s');
+  ok(!marked({}, { person: false }), 'not a goal, automation, observer, draft or channel turn');
+  for (const payload of [{ source: 'telegram' }, { teamMessage: { fromId: 'x' } }, { _teamDepth: 1 }, { channel: { id: 'c' } }, { channelId: 'c' }, { ephemeralSession: true }, { collaboration: {} }]) ok(!marked(payload), `not ${Object.keys(payload)[0]}`);
+  eq(markOwnerTurn({ [OWNER_TURN]: true }, { req: { headers: {} }, person: true })[OWNER_TURN], undefined, 'an earlier mark does not survive');
+  const payload = markOwnerTurn({ prompt: 'hi' }, { req: browser, person: true });
+  eq({ ...payload, x: 1 }[OWNER_TURN], true, 'it follows the turn inside the bridge');
+  eq(JSON.parse(JSON.stringify(payload))[OWNER_TURN], undefined, 'and cannot arrive in a request, or come back out of a saved queue');
+  eq(JSON.parse('{"OWNER_TURN":true,"ownerTurn":true,"_ownerTurn":true}')[OWNER_TURN], undefined);
+}
+
+// ── 8. Backup and restore ───────────────────────────────────────────────
+{
+  const serviceRoot = await mkdtemp(join(tmpdir(), 'squad-dream-backup-'));
+  const issuer = 'https://identity.example.test', actor = { issuer, id: 'alice' }, owner = { kind: 'user', issuer, id: 'alice' };
+  const put = async (path, value) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, JSON.stringify(value)); };
+  const load = async path => JSON.parse(await readFile(path, 'utf8'));
+  const sha = () => { const hash = createHash('sha256'); return { write: chunk => hash.update(chunk), finish: () => hash.digest('hex') }; };
+  try {
+    const source = await ensureDataset(serviceRoot, ownerKey(owner));
+    const context = { owner, actor, canWrite: true, serviceRoot, ...source };
+    const at = '2026-12-01T00:00:00.000Z', member = id => ({ agent: { id, name: id === 'eva' ? 'Eva' : 'Noah', role: 'QA', harness: { id: 'claude' }, memory: [], profileFiles: [] }, profile: '' });
+    await put(join(source.dataRoot, 'channels.json'), { version: 1, channels: [], threads: [], messages: [], agentChannelAccess: { eva: member('eva'), noah: member('noah') } });
+    await put(join(source.dataRoot, 'team.json'), { version: 1, deliveries: [], memory: [
+      { id: 'tm_a', scope: 'member', memberId: 'eva', text: 'I’m vegan.', authorId: 'eva', authorName: 'Eva', source: 'member', dream: true, createdAt: at },
+      { id: 'tm_b', scope: 'member', memberId: 'eva', text: 'The trip was on 2 November 2026.', authorId: '', authorName: 'You', source: 'person', editedBy: { memberId: 'eva', name: 'Eva', via: 'dream', at }, createdAt: at },
+      { id: 'tm_c', scope: 'member', memberId: 'eva', text: 'A private line.', authorId: 'eva', authorName: 'Eva', source: 'member', createdAt: at }] });
+    const record = { version: 1, settings: { mode: 'turn', idleMinutes: 40 }, share: null, checkpoint: at, notes: { Food: [{ text: 'Sam is allergic to peanuts', at, dream: true }, { text: 'Private: the clinic is on Monday.', at }] }, runs: [{ id: 'd', status: 'tidied', rejected: [{ text: 'refused words' }] }], failures: { count: 2 } };
+    await put(join(source.dataRoot, 'memory', 'dreams', 'eva.json'), record);
+    await put(join(source.dataRoot, 'memory', 'library.json'), { version: 1, settings: { team: true, members: true, dreaming: { mode: 'idle', idleMinutes: 30 }, shareDreams: false }, groups: [], metadata: {}, links: [] });
+    const backup = async options => { const snapshot = await new OwnedAgentRepository(context).snapshot(options); let text = ''; for await (const chunk of streamBackup(snapshot.manifest, 'json', snapshot.readFile, { createDigest: sha })) text += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString(); return { document: await parseBackup(text, 'json'), text }; };
+    const restore = async document => {
+      const staged = await stageDataset(serviceRoot, ownerKey(owner));
+      const plan = planRestore(document, { owner, staged });
+      await materializeRestore(plan, { serviceRoot, assertCurrent() {} });
+      const id = [...plan.memberIds].find(([old]) => old === 'eva')?.[1];
+      return { id, dream: await load(join(staged.dataRoot, 'memory', 'dreams', `${id}.json`)).catch(() => null), team: await load(join(staged.dataRoot, 'team.json')), library: await load(join(staged.dataRoot, 'memory', 'library.json')), channels: await load(join(staged.dataRoot, 'channels.json')) };
+    };
+
+    const whole = await backup(), restored = await restore(whole.document);
+    ok(restored.id && restored.id !== 'eva', 'the member has a new id in the restored data');
+    eq(restored.dream.notes, record.notes, 'a backup and restore keep the notes, line by line, with what was shared and what was not');
+    eq([restored.dream.checkpoint, restored.dream.settings, restored.dream.share], [at, record.settings, null], 'and the checkpoint, the member’s setting and its sharing choice');
+    eq([restored.library.settings.shareDreams, restored.library.settings.dreaming], [false, { mode: 'idle', idleMinutes: 30 }], 'and the squad defaults: sharing that was off stays off');
+    const line = text => restored.team.memory.find(entry => entry.text === text);
+    eq([line('I’m vegan.').dream, line('A private line.').dream], [true, undefined], 'dream lines stay dream lines, private lines stay private');
+    eq([line('The trip was on 2 November 2026.').editedBy?.via, line('The trip was on 2 November 2026.').editedBy?.memberId], ['dream', restored.id], 'an edited line still says so, under the new id');
+    const agent = Object.values(restored.channels.agentChannelAccess).find(access => access.agent.name === 'Eva').agent;
+    ok(!JSON.stringify(agent.memory || []).includes('clinic'), 'notes do not spill into the profile’s memory');
+
+    // A member's own backup: its notes only, and off stays off without the squad default beside it.
+    const own = await backup({ agentIds: ['eva'] }), alone = await restore(own.document);
+    eq([alone.dream.notes, alone.dream.share], [record.notes, false], 'a member’s own backup keeps its notes; following a default of off becomes its own off');
+    const other = await backup({ agentIds: ['noah'] });
+    ok(!/peanuts|clinic|vegan/.test(other.text), 'another member’s backup holds none of it');
+    await put(join(source.dataRoot, 'memory', 'library.json'), { version: 1, settings: {}, groups: [], metadata: {}, links: [] });
+    eq((await restore((await backup({ agentIds: ['eva'] })).document)).dream.share, null, 'following a default of on stays following');
+
+    // Before this feature, and when the record is damaged or tampered with.
+    const old = structuredClone(whole.document);
+    for (const item of old.agents) delete item.extensions['ai.autohand.squad'].dreams;
+    eq((await restore(old)).dream, null, 'a backup from before Dreaming restores with no dream record');
+    const bad = structuredClone(whole.document);
+    bad.agents.find(item => item.id === 'eva').extensions['ai.autohand.squad'].dreams = { settings: { mode: 'sometimes', idleMinutes: 1e9 }, share: 'yes', checkpoint: 'soon', notes: { '../../x': [{ text: 'kept line', at: 'never', dream: 'true' }, { text: '' }, 'junk', { text: 'x'.repeat(5000) }, { text: 'password: hunter2hunter2' }], Empty: [] }, extra: true };
+    const repaired = (await restore(bad)).dream;
+    eq([repaired.notes, repaired.share, repaired.checkpoint, repaired.settings.mode], [{ x: [{ text: 'kept line', at: '' }] }, false, '', 'idle'], 'bad values are dropped; an unreadable sharing choice restores as off, and a line is shared only by a true flag');
+    ok(!JSON.stringify(repaired).includes('extra'));
+    await rm(join(source.dataRoot, 'memory', 'dreams'), { recursive: true });
+    eq((await restore((await backup()).document)).dream, null, 'a member that never dreamt has no record to restore');
+  } finally { await rm(serviceRoot, { recursive: true, force: true }); }
 }
 
 console.log(`dreaming: ${checks} checks passed`);

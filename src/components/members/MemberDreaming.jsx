@@ -52,7 +52,7 @@ export function describeDreaming(value) {
 /** What sharing does, said plainly wherever the switch is. */
 export function dreamSharingText(name = "") {
   const who = name || "A member";
-  return `Your other members on this computer can look up the lines ${name ? `${name}’s` : "a member’s"} dreams add, in your words, and the note lines they write. They can’t change them. Other members may run on a different engine or provider, which then sees what they look up, and may repeat it in a reply. ${who}’s other memories, the record and what was not saved stay private. Turning this off withdraws them at once.`;
+  return `Your other members on this computer can look up the lines ${name ? `${name}’s` : "a member’s"} dreams add, in your words, and the note lines they write. They can’t change them. They can only look them up when you message them from the app on this computer. Other members may run on a different engine or provider, which then sees what they look up. Squad can’t stop a member repeating something it has read, in a reply, a channel or a message elsewhere. ${who}’s other memories, the record and what was not saved stay private. Turning this off withdraws them at once.`;
 }
 
 function Explainer({ name, idleMinutes }) {

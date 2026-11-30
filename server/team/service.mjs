@@ -489,7 +489,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
    * credential/config for its warm session (ADR-0030). Ephemeral work uses
    * its own scope so another thread cannot retarget the active credential.
    */
-  async function openWork({ memberId, runId = "", workspace = "", depth = 0, channel = null, maxWaitSeconds = TEAM_TRANSPORT_WAIT_SECONDS, automationDraft = false, scope = "", ancestorIds = [], prepareOnly = false }) {
+  async function openWork({ memberId, runId = "", workspace = "", depth = 0, channel = null, maxWaitSeconds = TEAM_TRANSPORT_WAIT_SECONDS, automationDraft = false, scope = "", ancestorIds = [], prepareOnly = false, ownerTurn = false }) {
     if (typeof memberId !== "string" || !memberId.trim()) throw new TeamError("A member identity is required.");
     const owner = memberId.trim();
     const key = JSON.stringify([owner, String(scope)]);
@@ -500,6 +500,9 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
       byToken.set(session.token, session);
     }
     if (!prepareOnly) {
+      // One credential serves the member's turns: an owner turn opened over an
+      // unfinished turn of another start must not open that one up (ADR-0293).
+      session.ownerTurn = ownerTurn === true && !(session.active && session.runId !== String(runId || "") && session.ownerTurn !== true);
       session.runId = String(runId || "");
       session.active = true;
       session.workspace = String(workspace || "");
@@ -740,7 +743,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         case "squad_recall": {
           const library = memoryLibrary?.();
           if (library) {
-            const result = await library.list({ actor: { memberId: session.memberId, workspace: session.workspace }, query: args.query, limit: 60 });
+            const result = await library.list({ actor: { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true }, query: args.query, limit: 60 });
             const memories = memoryToolRecords(result.records);
             return text({ memories, total: result.total, hasMore: memories.length < result.total, note: "Use squad_search_memory to narrow results and squad_read_memory for complete text.", warnings: result.warnings.slice(0, 8), search: result.index.available ? "turbovec-local-text" : "keyword-only" });
           }
@@ -750,7 +753,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         }
         case "squad_forget": {
           const library = memoryLibrary?.();
-          const entry = library ? await library.forget(String(args.id || ""), { memberId: session.memberId, workspace: session.workspace }) : await store.forget(String(args.id || ""), { actorId: session.memberId });
+          const entry = library ? await library.forget(String(args.id || ""), { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true }) : await store.forget(String(args.id || ""), { actorId: session.memberId });
           emit("team.memory.changed", { memberId: session.memberId, id: entry.id });
           return text({ removed: entry.id, text: entry.text });
         }
@@ -776,7 +779,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         }
         case "squad_update_memory": {
           const library = memoryLibrary?.();
-          const entry = library ? await library.update(args.id, args.text, { memberId: session.memberId, workspace: session.workspace }) : await store.updateMemory(args.id, args.text, { actorId: session.memberId });
+          const entry = library ? await library.update(args.id, args.text, { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true }) : await store.updateMemory(args.id, args.text, { actorId: session.memberId });
           emit("team.memory.changed", { memberId: session.memberId, id: entry.id });
           return text({ updated: entry.id, text: entry.text, scope: entry.scope });
         }
@@ -794,7 +797,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         case "squad_organize_memory": {
           const library = memoryLibrary?.();
           if (!library) return failure("The collected memory library is unavailable in this runtime.");
-          const actor = { memberId: session.memberId, workspace: session.workspace };
+          const actor = { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true };
           if (name === "squad_read_memory") return text(await library.get(args.id, actor));
           if (name === "squad_share_memory") return text(await library.share(args.id, args.teammate_id, actor, args.revoke === true));
           if (name === "squad_relate_memories") return text(await library.relate(args, actor));
@@ -921,6 +924,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
     finishWork: runId => {
       for (const [key, session] of sessions) if (session.runId === runId) {
         session.active = false;
+        session.ownerTurn = false;
         // A per-work scope goes with its turn; a thread scope ("thread:…")
         // outlives it so the thread's warm engine session keeps the same
         // managed server token (ADR-0161 §2.5).

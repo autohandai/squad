@@ -122,6 +122,21 @@ Dreaming tidies the member's **private memory in the team store** (scope
   record, pointer lines and refused list are never shared. Members that run
   on another computer are not readers. Dreams are never shown shared lines
   and may quote only what was typed to that member, so nothing echoes.
+- **Only in the owner's turns.** Shared lines are read only in a turn the
+  owner started by typing in the app on this computer
+  (`server/memory/owner-turn.mjs`): a direct message, from a page on this
+  computer's own address, with no bearer token or remote transport, and not a
+  channel, teammate delivery, goal, automation, Telegram, draft or handoff.
+  Everything else, and every start that is not known, reads none, by search
+  or by id. The mark is a Symbol, so it cannot come from a request body or a
+  saved queue. One credential serves a member's turns in sequence, so an
+  owner turn opened over another start's unfinished turn reads none either.
+- **Backups** carry each member's notes, checkpoint, setting and sharing
+  choice in that member's own part, beside its private lines, plus
+  the squad defaults in a whole-squad backup; dream lines and edit marks keep
+  their flags. A member following a default of off restores as off when the
+  default is not in the same backup. Damaged parts are dropped, and an
+  unclear sharing choice restores as off. The run log is not backed up.
 - **UI:** a Dreaming page in the member profile, after Memory: the five-line
   explainer in Squad's words, the one setting, and the record as divider
   rows with soft green and rose lines; refusals behind a text toggle. Settings
@@ -132,7 +147,8 @@ default; Settings › Memory or the member's page turns it off.
 
 ## Evidence
 
-- `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections, 192 with sharing; `check:dreaming`, written before
+- `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections, 192 with sharing, 238 with the turn rule and
+  backups; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
   minutes, a run at 15, a 45-minute setting, every turn, nearly full, off,
@@ -192,6 +208,11 @@ back-off above, kept in the record (121 checks).
   person's own edit clears it.
 - This record and two reports called the 30 November live run "one Haiku
   call" and a dream "a model call". Neither was measured. See Cost.
+
+- The first backup reading found notes were left out of backups, so a line
+  moved into a note would have been lost on restore, and that restore kept
+  only some library settings: sharing switched off would have come back on
+  by default. Both are fixed above, with failing-first tests.
 
 ## Cost
 
@@ -271,8 +292,15 @@ replies were canned and its paste was a simulated paste event.
   lines. Squad cannot stop a member repeating what it read: in a chat,
   a channel that syncs, Telegram, or by saving it as team memory, which
   cloud sync does send. The owner's "never leaves" holds for Squad's own
-  copying, not for what members say. A turn asked for from outside (relay,
-  a shared computer) by a local member can also read shared lines.
+  copying, not for what members say. The turn rule above keeps someone else
+  from asking for a shared line; it does not undo what a member already read
+  in an owner's turn and kept in its conversation, its engine's session or
+  its own memory.
+- The turn rule is strict, so it also refuses the owner in these: a message
+  from the paired iPhone, one that waited in the queue because the member
+  was busy, a channel message, the owner's own scheduled automations, and
+  the Squad MCP connection. The bridge can't yet tell those from somebody
+  else's. A program running as the owner on this computer could pretend to
+  be the app.
 - `squad_share_memory` is separate: a line shared that way stays shared.
-- Notes live only in the dream record, which backups do not include: a
-  line moved into a note is lost on restore. Not fixed here.
+- A backup from before this change has no notes to restore.

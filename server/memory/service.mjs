@@ -14,11 +14,13 @@ const error = (message, status = 400) => Object.assign(new Error(message), { sta
 const label = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 80);
 const folderName = path => path.split(/[\\/]/).filter(Boolean).at(-1) || 'Shared Markdown';
 
+/** A shared dream line: another local member, and only in a turn the owner started (owner-turn.mjs). */
+const readsDream = (record, actor) => actor?.ownerTurn === true && (record.dreamReaders || []).includes(actor.memberId);
 export function canReadMemory(record, actor) {
   // What others may read of a note is a record of its own, for them only.
-  if (record.sharedCopy) return Boolean(actor && (record.dreamReaders || []).includes(actor.memberId));
+  if (record.sharedCopy) return readsDream(record, actor);
   if (!actor) return true; // The local person's library, never agent arguments.
-  return record.scope === 'team' || (record.scope === 'member' && record.ownerId === actor.memberId) || (record.sharedWith || []).includes(actor.memberId) || (record.dreamReaders || []).includes(actor.memberId) || (record.scope === 'project' && actor.workspace && record.workspace === resolve(actor.workspace));
+  return record.scope === 'team' || (record.scope === 'member' && record.ownerId === actor.memberId) || (record.sharedWith || []).includes(actor.memberId) || readsDream(record, actor) || (record.scope === 'project' && actor.workspace && record.workspace === resolve(actor.workspace));
 }
 function canChange(record, actor) {
   return !actor || (record.authorId && record.authorId === actor.memberId) || (record.scope === 'member' && record.ownerId === actor.memberId);

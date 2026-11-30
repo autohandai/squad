@@ -15,9 +15,9 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs';
 import { isPersonRun } from '../chats/transcript.mjs';
-import { TEAM_MEMORY_LIMIT, TEAM_MEMORY_TEXT_LIMIT } from '../team/store.mjs';
+import { TEAM_MEMORY_LIMIT, TEAM_MEMORY_TEXT_LIMIT, looksSecret } from '../team/store.mjs';
 import { normalizeModelRouting } from '../../src/lib/model-routing.js';
-import { DEFAULT_DREAMING, memoryNearlyFull, normalizeDreamSettings, notePointer, typedText, validateDream } from '../../src/lib/dreaming.js';
+import { DEFAULT_DREAMING, MAX_NOTE_LINES, MAX_NOTE_TOPICS, memoryNearlyFull, normalizeDreamSettings, notePointer, noteTopic, typedText, validateDream } from '../../src/lib/dreaming.js';
 import { digest } from './collect.mjs';
 
 export const MAX_DREAM_RUNS = 50;
@@ -47,6 +47,36 @@ const ENVELOPE_BYTES = 7800;
 const MEMBER_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const empty = () => ({ version: 1, settings: null, share: null, checkpoint: '', notes: {}, runs: [], failures: null });
+
+const isoDate = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : '';
+
+/**
+ * What a backup carries of a member's dream record: its notes (they live
+ * nowhere else), checkpoint and choices. `sharing` is the choice in effect,
+ * so a default of off is not lost when the squad default is not beside it.
+ * The run log stays on this computer.
+ */
+export function portableDreams(saved, squadSettings = {}) {
+  if (!saved || saved.version !== 1) return null;
+  const share = typeof saved.share === 'boolean' ? saved.share : null;
+  return { version: 1, settings: saved.settings || null, share, sharing: share ?? (squadSettings?.shareDreams !== false), checkpoint: saved.checkpoint || '', notes: saved.notes || {} };
+}
+
+/** A backup's dream record, read as data from outside: bad parts are dropped, an unclear sharing choice is off. */
+export function restoredDreams(value, { keepsSquadDefault = false } = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const notes = {};
+  for (const [name, lines] of Object.entries(value.notes && typeof value.notes === 'object' ? value.notes : {})) {
+    const topic = noteTopic(name);
+    if (!topic || !Array.isArray(lines) || (!notes[topic] && Object.keys(notes).length >= MAX_NOTE_TOPICS)) continue;
+    const kept = lines.filter(line => line && typeof line.text === 'string' && line.text.trim() && line.text.length <= TEAM_MEMORY_TEXT_LIMIT && !looksSecret(line.text))
+      .map(line => ({ text: line.text, at: isoDate(line.at), ...(line.dream === true ? { dream: true } : {}) }));
+    if (kept.length) notes[topic] = [...(notes[topic] || []), ...kept].slice(0, MAX_NOTE_LINES);
+  }
+  const unclear = value.share !== null && value.share !== undefined && typeof value.share !== 'boolean';
+  const share = typeof value.share === 'boolean' ? value.share : unclear || (value.sharing === false && !keepsSquadDefault) ? false : null;
+  return { ...empty(), settings: value.settings && typeof value.settings === 'object' ? normalizeDreamSettings(value.settings) : null, share, checkpoint: isoDate(value.checkpoint), notes };
+}
 
 const PROPOSAL_SCHEMA = { type: 'object', additionalProperties: false, properties: {
   add: { type: 'array', maxItems: 30, items: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', maxLength: 500 } } } },
