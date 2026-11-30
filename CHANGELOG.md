@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **Your iPhone onboarding answers are linked to your Autohand account.** When Squad for iPhone pairs with this computer, it hands over the id it sent its onboarding answers with, and this computer links that id to the account you're signed in with on autohand.ai. Your answers stay optional on the phone, which says so before the first question; the computer sends autohand.ai only that id, and your sign-in never reaches the phone.
 - **Publish to the Marketplace from your iPhone.** Squad for iPhone can publish a member to the Marketplace through this computer: it shows exactly what will be public, blocks anything that looks like a secret, and lists what you've published with its status, so you can unpublish from the phone too.
 
 ### Fixed

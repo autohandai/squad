@@ -239,7 +239,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
             lastMessageAt: last?.createdAt || null, preview: last ? { author: last.role === 'user' ? 'You' : last.authorName || last.agentId || 'Member', text: clip(last.body, 140) } : null };
         }).sort((a, b) => String(b.lastMessageAt || b.createdAt).localeCompare(String(a.lastMessageAt || a.createdAt))).slice(0, 50);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish'],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'onboardingLink'],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
@@ -426,6 +426,13 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         return bridge.post('/api/feedback/agent', { kind: input.kind, summary: input.summary,
           detail: [input.detail || '', about ? `(${about})` : ''].filter(Boolean).join('\n\n'),
           reporter: input.automatic ? 'Squad for iPhone, automatically' : 'the person in Squad for iPhone', via: input.automatic ? 'phone-automatic' : 'phone' });
+      }
+      // The phone's onboarding install id, linked to the account signed in
+      // here (contract 0.14, ADR-0292). The phone retries until this answers.
+      if (command === 'onboarding.link') {
+        const { installId } = z.object({ installId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/) }).strict().parse(parameters);
+        const { linked } = await bridge.post('/api/onboarding/link', { installId });
+        return { linked: linked === true };
       }
       if (marketplace.commands.includes(command)) return marketplace.execute(command, parameters, { deviceID, requestID });
       throw Error('This action is unavailable from a phone.');
