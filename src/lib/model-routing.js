@@ -88,7 +88,52 @@ export function primaryRoute(payload) {
 const ENGINE_REASONS = {
   quota: 'has reached its usage limit', 'sign-in': 'needs sign-in', overload: 'is overloaded',
   startup: 'could not start', timeout: 'did not respond', runtime: 'kept failing',
+  // Readiness, not a failed turn (ADR-0291): the engine is not usable on this
+  // computer at all, so there is no retry time.
+  'not-installed': "isn't installed", setup: 'needs setup', unsupported: 'is an unsupported version',
+  model: "can't use that model",
 };
+
+/** Why a primary that is not ready can't answer, as an engine reason id. */
+export function readinessReason(status) {
+  switch (String(status || '')) {
+    case 'ready': case 'checking': case 'unknown': case '': return '';
+    case 'not-detected': return 'not-installed';
+    case 'setup-required': return 'setup';
+    case 'unsupported': return 'unsupported';
+    default: return 'setup';
+  }
+}
+
+/**
+ * The fallbacks to save when the person changes a member's engine from the
+ * phone (ADR-0291). The phone has no fallback editor, so a member left with
+ * none would simply wait when its new engine can't start. An empty list gets
+ * the automatic ones the desktop gives a new member (one per other company,
+ * ready engines only); a fallback on the new primary's own engine is swapped
+ * for the old primary, so switching Codex ⇄ Autohand keeps the other one as
+ * the stand-in instead of trying the same engine twice.
+ */
+export function runtimeRouting(routing, { previous, next, catalog = [] } = {}) {
+  const current = normalizeModelRouting(routing);
+  const nextId = normalizeHarnessId(next?.id);
+  if (!current.fallbacks.length) {
+    const ready = connectedHarnesses(catalog);
+    const primary = (Array.isArray(catalog) ? catalog : []).find(engine => engine.id === nextId) || { id: nextId };
+    const fallbacks = automaticFallbacks(ready, primary, nextId);
+    return { modelRouting: normalizeModelRouting({ ...current, fallbacks }), seeded: fallbacks.length > 0, swapped: false };
+  }
+  const previousId = normalizeHarnessId(previous?.id);
+  const hasPrevious = previousId !== nextId && current.fallbacks.some(route => route.harness.id === previousId);
+  let swapped = false;
+  const fallbacks = current.fallbacks.flatMap(route => {
+    if (route.harness.id !== nextId) return [route];
+    if (swapped || hasPrevious || previousId === nextId) return [];
+    swapped = true;
+    return [{ harness: normalizeHarnessAssignment({ id: previousId, model: previous?.model || '', effort: previous?.effort || '' }) }];
+  });
+  return { modelRouting: normalizeModelRouting({ ...current, fallbacks }), seeded: false, swapped };
+}
 
 /**
  * Which engine answers this member right now, from the router's saved health
@@ -100,14 +145,20 @@ export function engineInUse({ agent, routing, health = {}, harnesses = [], now =
   const primary = primaryRoute({ agent });
   const blocked = route => { const entry = health[routeKey(route)]; return entry && Number(entry.blockedUntil) > now ? entry : null; };
   const ready = route => { const engine = harnesses.find(item => item.id === route.harness.id); return !engine || engine.status === 'ready'; };
-  const cooling = blocked(primary);
+  // A primary that is not ready on this computer (not installed, needs
+  // setup) is down too, with no retry time (ADR-0291). A member pinned to its
+  // own executable is not judged by the catalog's default path.
+  const primaryEngine = primary.harness.executablePath ? null : harnesses.find(item => item.id === primary.harness.id);
+  const unready = primaryEngine ? readinessReason(primaryEngine.status) : '';
+  const cooling = blocked(primary) || (unready ? { reason: unready, blockedUntil: 0 } : null);
   const primaryLabel = harnessLabel(primary.harness.id);
   if (!cooling) return { fallback: false, route: primary, label: primaryLabel, model: primary.harness.model || '', primaryLabel, sentence: '' };
   const rows = normalizeModelRouting(routing ?? agent?.modelRouting).fallbacks;
   const index = rows.findIndex(row => !blocked(row) && ready(row));
   const phrase = ENGINE_REASONS[cooling.reason] || "can't answer";
-  if (index < 0) return { fallback: true, route: null, label: '', model: '', primaryLabel, retryAt: Number(cooling.blockedUntil), sentence: `${primaryLabel} ${phrase} and no fallback can answer right now` };
+  const retryAt = Number(cooling.blockedUntil) || null;
+  if (index < 0) return { fallback: true, route: null, label: '', model: '', primaryLabel, reason: cooling.reason, retryAt, sentence: `${primaryLabel} ${phrase} and no fallback can answer right now` };
   const route = rows[index];
   const label = harnessLabel(route.harness.id);
-  return { fallback: true, index, route, label, model: route.harness.model || '', primaryLabel, retryAt: Number(cooling.blockedUntil), sentence: `Using ${label} while ${primaryLabel} ${phrase}` };
+  return { fallback: true, index, route, label, model: route.harness.model || '', primaryLabel, reason: cooling.reason, retryAt, sentence: `Using ${label} while ${primaryLabel} ${phrase}` };
 }

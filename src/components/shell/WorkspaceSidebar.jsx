@@ -250,7 +250,7 @@ export function WorkspaceSidebar({
     const preview = retainedPreview && presence?.working ? { ...retainedPreview, text: 'Working…' } : retainedPreview;
     return <NavRow key={agent.id} label={agent.name} pinned={agent.pinned === true} active={isActive} unread={unread > 0}
       ariaLabel={presence ? `${agent.name}, ${presence.label}` : agent.name} onClick={() => onNavigate.member?.(agent.id)} preview={preview}
-      avatar={<>{renderAvatar?.(agent, conversationLayout ? 'size-9' : 'size-5 rounded-md')}{presence ? <span className={cn('absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-card', conversationLayout ? 'size-2.5' : 'size-2', presence.className)} aria-hidden="true" /> : null}</>}
+      avatar={<>{renderAvatar?.(agent, conversationLayout ? 'size-9' : 'size-5 rounded-md', { follow: conversationLayout })}{presence ? <span className={cn('absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-card', conversationLayout ? 'size-2.5' : 'size-2', presence.className)} aria-hidden="true" /> : null}</>}
       trailing={!isActive && !unread && draftAgentIds.has(agent.id) ? <Pencil className="size-3 text-muted-foreground" aria-label="Unsent draft" /> : <UnreadCount count={isActive ? 0 : unread} />}
       menu={renderMemberMenu?.(agent)} tooltip={memberTooltip(agent, presence)} />;
   }
@@ -272,7 +272,7 @@ export function WorkspaceSidebar({
             className="group/tile flex w-full min-w-0 flex-col items-center gap-1.5 rounded-md px-0.5 pb-1 pt-1.5 outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/40">
             <span className={cn('relative grid size-12 place-items-center rounded-[calc(var(--skin-avatar-radius,0.375rem)+3px)] ring-offset-2 ring-offset-card transition-shadow',
               isActive ? 'ring-2 ring-foreground/60' : 'group-hover/tile:ring-1 group-hover/tile:ring-border')}>
-              {renderAvatar?.(agent, 'size-12')}
+              {renderAvatar?.(agent, 'size-12', { follow: true })}
               {presence ? <span className={cn('absolute -bottom-0.5 -right-0.5 size-3 rounded-full ring-2 ring-card', presence.className)} aria-hidden="true" /> : null}
               {unread ? <span className="absolute -right-1.5 -top-1.5" aria-hidden="true"><UnreadCount count={unread} /></span> : null}
             </span>

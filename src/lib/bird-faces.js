@@ -300,6 +300,14 @@ const FILTERS = {
     SHADOW(1.6, 1.8, 0.3) + `<feMerge><feMergeNode in="shadow"/><feMergeNode in="litIn"/></feMerge></filter>`,
 };
 
+/**
+ * The beak of a bird's drawn face: `{ layers, side }`, where `layers` are the
+ * indices of its `<path>`s in `birdFaceSvg`'s markup, or null. Only composed
+ * faces name their beak; the 26 hand-drawn faces and every painted picture
+ * have none to move (ADR-0275).
+ */
+export function birdBeak(bird) { return FACES[bird]?.beak || null; }
+
 /** The bird's face as SVG markup; an unknown bird draws the kiwi. */
 export function birdFaceSvg(bird, { title = '', style = DEFAULT_AVATAR_STYLE, drawn = false } = {}) {
   // A painted picture, when one is installed for this bird and style

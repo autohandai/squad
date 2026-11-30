@@ -721,6 +721,72 @@ html[data-skin] [data-slot="avatar"] {
   height: 84%;
 }
 
+/* A face that follows the pointer (ADR-0275, src/lib/face-follow.js). Only the
+   picture inside the tile moves; the tile, its ring and the presence dot stay
+   put. --face-x/--face-y run -1 to 1 from the face's centre. `transform`
+   carries the turn and the separate `rotate`/`translate` properties carry the
+   chirp, so the two never fight over one property. */
+.member-face[data-face-follow] > img,
+.member-face[data-face-follow] > svg {
+  transform-origin: 50% 62%;
+  transition: transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.member-face[data-face-active] > img,
+.member-face[data-face-active] > svg {
+  transition-duration: 140ms;
+  will-change: transform;
+}
+/* A painted picture fills its tile, so it is held a little larger while it
+   turns: the tile's own colour never shows at an edge. */
+.member-face[data-face-active] > img {
+  transform: perspective(160px) translate(calc(var(--face-x, 0) * 3.5%), calc(var(--face-y, 0) * 3%)) rotateY(calc(var(--face-x, 0) * 14deg)) rotateX(calc(var(--face-y, 0) * -11deg)) scale(1.12);
+}
+/* A drawn face sits inset on the tile and has room to move. */
+.member-face[data-face-active] > svg {
+  transform: perspective(160px) translate(calc(var(--face-x, 0) * 6%), calc(var(--face-y, 0) * 5%)) rotateY(calc(var(--face-x, 0) * 16deg)) rotateX(calc(var(--face-y, 0) * -12deg));
+}
+/* The chirp. A picture with no beak of its own to move (every painted one)
+   gives two quick pecks instead. */
+.member-face[data-face-chirp="nod"] > img,
+.member-face[data-face-chirp="nod"] > svg {
+  animation: face-peck 520ms cubic-bezier(0.3, 0, 0.3, 1);
+}
+@keyframes face-peck {
+  0%, 50%, 100% { rotate: 0deg; translate: 0 0; }
+  22% { rotate: 7deg; translate: 0 4%; }
+  72% { rotate: 4deg; translate: 0 2.5%; }
+}
+/* A drawn beak opens: a copy of the beak drops away as the lower half. */
+.bird-beak, .bird-beak-jaw { transform-box: fill-box; }
+.bird-beak-jaw { display: none; }
+.member-face[data-face-chirp="front"] .bird-beak-jaw,
+.member-face[data-face-chirp="side"] .bird-beak-jaw { display: inline; }
+.member-face[data-face-chirp="front"] .bird-beak-jaw { transform-origin: 50% 0%; animation: face-jaw-front 520ms cubic-bezier(0.3, 0, 0.3, 1); }
+.member-face[data-face-chirp="side"] .bird-beak-jaw { transform-origin: 0% 50%; animation: face-jaw-side 520ms cubic-bezier(0.3, 0, 0.3, 1); }
+.member-face[data-face-chirp="side"] .bird-beak { transform-origin: 0% 50%; animation: face-beak-side 520ms cubic-bezier(0.3, 0, 0.3, 1); }
+@keyframes face-jaw-front {
+  0%, 50%, 100% { translate: 0 0; }
+  22% { translate: 0 60%; }
+  72% { translate: 0 40%; }
+}
+@keyframes face-jaw-side {
+  0%, 50%, 100% { rotate: 0deg; }
+  22% { rotate: 26deg; }
+  72% { rotate: 17deg; }
+}
+@keyframes face-beak-side {
+  0%, 50%, 100% { rotate: 0deg; }
+  22% { rotate: -9deg; }
+  72% { rotate: -6deg; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .member-face[data-face-follow] > img,
+  .member-face[data-face-follow] > svg { transform: none; animation: none; }
+  .member-face[data-face-follow] .bird-beak,
+  .member-face[data-face-follow] .bird-beak-jaw { animation: none; }
+  .bird-beak-jaw { display: none !important; }
+}
+
 /* Reasoning effort slider (ADR-0114): the thumb and range slide, the level
    name fades up, the bolt pulses once, the active stop grows. */
 .effort-slider [data-slot="slider"] > span[style] { transition: left 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }

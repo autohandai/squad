@@ -10,7 +10,7 @@ export async function startMobileFixture({ announcements = [], relayApiUrl } = {
   const announcementCalls = [];
   const upstream = createServer(async (request, response) => {
     let body = ''; for await (const chunk of request) body += chunk;
-    announcementCalls.push({ url: request.url, body });
+    announcementCalls.push({ url: request.url, body, authorization: request.headers.authorization || '' });
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify(request.method === 'GET' ? { success: true, announcements } : { success: true }));
   });
@@ -39,7 +39,7 @@ console.log(JSON.stringify({type:'turn.completed'}));
     await chmod(engine, 0o755);
     member = { id: 'fixture-eva', name: 'Eva', role: 'QA Engineer', status: 'online', workspace, projects: [{ path: workspace }],
       harness: { id: 'codex', executablePath: engine }, permissions: { permissionMode: 'restricted' }, memory: [] };
-    return { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, OPENAI_API_KEY: 'fixture-no-provider', AUTOHAND_API_URL: `http://127.0.0.1:${upstream.address().port}`, ...(relayApiUrl ? { AUTOHAND_SQUAD_API_URL: relayApiUrl } : {}) };
+    return { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, OPENAI_API_KEY: 'fixture-no-provider', AUTOHAND_API_URL: `http://127.0.0.1:${upstream.address().port}`, AUTOHAND_SITE_URL: `http://127.0.0.1:${upstream.address().port}`, ...(relayApiUrl ? { AUTOHAND_SQUAD_API_URL: relayApiUrl } : {}) };
   } });
     const closeBridge = bridge.close;
     bridge.close = async () => { try { await closeBridge(); } finally { await new Promise(resolve => upstream.close(resolve)); } };

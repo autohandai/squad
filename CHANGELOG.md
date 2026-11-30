@@ -13,6 +13,8 @@ list to the section for that version.
 ### Added
 
 - **Members dream between chats.** After 15 quiet minutes (you can change the time, choose after every reply, or turn it off), or when memory is nearly full, a member reads what you typed since last time and tidies its own memory in a separate session: it adds what you said, takes out what you said is out of date, puts dates that have passed into the past tense, and moves detail into notes by topic. It only ever quotes your own typed words, never pasted text, its replies or other members, and Squad's checks refuse anything else. Each member's new Dreaming page shows what every run added (green) and took out (red); set the default for everyone in Settings › Memory.
+- **Change a member's engine, model and reasoning effort from your iPhone.** A member's profile on the phone lists the engines this computer has (Autohand Code, Codex, Claude Code and the ACP agents), with the models and reasoning levels each one offers, and saves the choice here. If the chosen engine isn't installed or can't start, the member's fallback answers so the squad keeps running, and the phone says which one and why ("Using Autohand Code · fallback, Codex isn't installed"). A member with no fallbacks gets the automatic ones when you change its engine from the phone.
+- **Your iPhone onboarding answers are linked to your Autohand account.** When Squad for iPhone pairs with this computer, it hands over the id it sent its onboarding answers with, and this computer links that id to the account you're signed in with on autohand.ai. Your answers stay optional on the phone, which says so before the first question; the computer sends autohand.ai only that id, and your sign-in never reaches the phone.
 - **Publish to the Marketplace from your iPhone.** Squad for iPhone can publish a member to the Marketplace through this computer: it shows exactly what will be public, blocks anything that looks like a secret, and lists what you've published with its status, so you can unpublish from the phone too.
 
 ### Fixed
@@ -22,6 +24,7 @@ list to the section for that version.
 
 ### Changed
 
+- **A member whose engine isn't installed shows who answers instead.** The chat header used to name the saved engine even when it wasn't installed on this computer; it now names the fallback that answers, as it already did while an engine was over its usage limit. A model the engine refuses now tries that engine's default model before moving to another engine.
 - **Squad starts on one screen.** Opening Squad used to show three screens in a row: a dark one, a dark one laid out differently, then a light checklist. Now one screen stays from the first frame until Squad is ready, in the theme you chose in Settings even when your Mac is set otherwise. The logo and the three birds stay put and only the line under them says what Squad is doing. A problem at startup shows on that same screen, with Retry.
 
 ## [0.1.26] - 2026-11-27
@@ -35,6 +38,7 @@ list to the section for that version.
 - **Other computers in your account** lists the computers you've connected through the relay, by name and when each last connected.
 - **Member profiles live in your Autohand account.** When you're signed in, each member's name, role, description, instructions, personality, skills, bird and voice are kept in your account and follow you to your other computers, and to your phone through either one. Edit a member on one computer and the other picks it up within half a minute. If both changed the same thing, Settings › Cloud sync shows both and lets you keep this computer's or use your account's; nothing is overwritten unseen. Members you have on another computer are listed there with Add to this computer. Folders, permissions, model settings and memories stay on each computer. Turn it off with Keep member profiles in your Autohand account. A Squad owned by a team keeps profiles with the team only after you turn it on.
 - **Change a member's avatar, personality and skills from your iPhone.** In Squad for iPhone, a member's Edit Profile now also picks one of Squad's 300 birds, edits the personality and chooses skills from the ones on this computer. The change is saved here, like an edit made in this window.
+- Birds notice you: hover a member's avatar in the chat header, the member tiles or the conversation list and it turns its head to follow the mouse, then settles back when you leave. Landing on it gets a chirp: two quick pecks. Nothing moves if your system is set to reduce motion.
 
 ### Changed
 
