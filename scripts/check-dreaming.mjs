@@ -185,6 +185,26 @@ function fakeScheduler({ mode = 'idle', idleMinutes = 15, pending = { count: 1, 
   f.release(); await next;
 }
 
+{
+  // A failed run leaves its messages waiting; it must not become a model call a minute.
+  let t = 0, status = 'failed'; const started = [], pending = { count: 1, lastAt: 0 };
+  const scheduler = createDreamScheduler({ now: () => t, members: async () => ['eva'], settingsFor: async () => ({ mode: 'idle', idleMinutes: 15 }), pendingFor: async () => pending, nearlyFull: async () => false, dream: async (id, trigger) => { started.push(trigger); return { status }; } });
+  const settle = () => new Promise(done => setImmediate(done));
+  t = 15 * MIN; await scheduler.tick(); await settle();
+  for (let i = 0; i < 59; i++) { t += MIN; await scheduler.tick(); await settle(); }
+  eq(started.length, 1, 'a failed run is not retried every minute');
+  t += MIN; await scheduler.tick(); await settle();
+  eq(started.length, 2, 'it is retried after an hour');
+  status = 'tidied'; pending.lastAt = t; t += 15 * MIN; await scheduler.tick(); await settle();
+  eq(started.length, 3, 'a new message from the person retries it without waiting out the hour');
+}
+{
+  const f = fakeScheduler({ mode: 'turn', busy: true });
+  await f.scheduler.noteTurn('eva'); eq(f.started, [], 'every turn: not while the turn still reads as work');
+  f.setBusy(false); await f.scheduler.tick(); eq(f.started, ['turn'], 'a turn missed while busy is picked up by the next tick');
+  f.set({ count: 0 }); await f.scheduler.tick(); eq(f.started, ['turn'], 'once');
+}
+
 // ── 4. A real run, through the memory service the MCP tools use ─────────
 const dir = await mkdtemp(join(tmpdir(), 'squad-dreaming-'));
 try {

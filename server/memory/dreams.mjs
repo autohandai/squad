@@ -21,6 +21,7 @@ import { DEFAULT_DREAMING, memoryNearlyFull, normalizeDreamSettings, notePointer
 import { digest } from './collect.mjs';
 
 export const MAX_DREAM_RUNS = 50;
+export const DREAM_RETRY_MS = 60 * 60_000;
 const MESSAGE_BUDGET = 6000;
 const ENVELOPE_BYTES = 7800;
 const MEMBER_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -80,21 +81,32 @@ export function parseDreamProposal(reply) {
  */
 export function createDreamScheduler({ now = Date.now, members, settingsFor, pendingFor, nearlyFull, isBusy = () => false, dream, onError = () => {} }) {
   const active = new Map();
-  async function start(memberId, trigger) {
-    if (active.has(memberId) || await isBusy(memberId) || active.has(memberId)) return null;
-    const run = Promise.resolve().then(() => dream(memberId, trigger)).catch(onError).finally(() => active.delete(memberId));
+  // A failed run leaves its messages waiting: the same ones are tried again
+  // after an hour, or sooner once the person has said something new.
+  const failed = new Map();
+  // Turns that ended while the member still read as busy; the tick picks them up.
+  const missed = new Set();
+  async function start(memberId, trigger, pending) {
+    const failure = failed.get(memberId);
+    if (failure && pending.lastAt <= failure.lastAt && now() - failure.at < DREAM_RETRY_MS) return null;
+    if (active.has(memberId) || await isBusy(memberId) || active.has(memberId)) { if (trigger !== 'idle') missed.add(memberId); return null; }
+    missed.delete(memberId);
+    const run = Promise.resolve().then(() => dream(memberId, trigger)).then(result => {
+      if (result?.status === 'failed') failed.set(memberId, { lastAt: pending.lastAt, at: now() }); else failed.delete(memberId);
+    }).catch(onError).finally(() => active.delete(memberId));
     active.set(memberId, run);
     return run;
   }
   async function consider(memberId, event) {
-    if (active.has(memberId)) return null;
+    if (active.has(memberId)) { if (event === 'turn') missed.add(memberId); return null; }
     const settings = await settingsFor(memberId);
-    if (settings.mode === 'off') return null;
+    if (settings.mode === 'off') { missed.delete(memberId); return null; }
     const pending = await pendingFor(memberId);
-    if (!pending.count) return null;
-    if (event === 'turn' && settings.mode === 'turn') return start(memberId, 'turn');
-    if (event === 'turn' && await nearlyFull(memberId)) return start(memberId, 'full');
-    if (event === 'tick' && settings.mode === 'idle' && now() - pending.lastAt >= settings.idleMinutes * 60_000) return start(memberId, 'idle');
+    if (!pending.count) { missed.delete(memberId); return null; }
+    const turn = event === 'turn' || missed.has(memberId);
+    if (turn && settings.mode === 'turn') return start(memberId, 'turn', pending);
+    if (turn && await nearlyFull(memberId)) return start(memberId, 'full', pending);
+    if (event === 'tick' && settings.mode === 'idle' && now() - pending.lastAt >= settings.idleMinutes * 60_000) return start(memberId, 'idle', pending);
     return null;
   }
   return {

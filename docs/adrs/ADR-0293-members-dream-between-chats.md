@@ -84,6 +84,10 @@ Dreaming tidies the member's **private memory in the team store** (scope
   store at nine tenths of its limit and starts a dream at the end of a turn
   in either mode; off means off. A dream never starts while the member is
   working, and never twice at once for one member.
+- **Retries:** a failed run is tried again after an hour, or sooner once
+  the person types something new. A turn that ends while the member still
+  reads as busy is remembered and picked up by the next minute's check.
+  Both were missing from the first version: see Corrections.
 - **Checkpoint:** the newest message a run read. It moves only when the
   engine answered with a parsable proposal, even if every change was
   refused; an engine failure is a failed run and the same messages are read
@@ -106,7 +110,7 @@ default; Settings › Memory or the member's page turns it off.
 
 ## Evidence
 
-- `scripts/check-dreaming.mjs` (99 checks, `check:dreaming`, written before
+- `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 105 after the corrections; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
   minutes, a run at 15, a 45-minute setting, every turn, nearly full, off,
@@ -131,6 +135,24 @@ default; Settings › Memory or the member's page turns it off.
   `check-transcript`, `check-chats`, `check-chief-of-staff`,
   `check-instruction-blocks`, `check-jsx-imports`, the web build and
   `check-render` pass.
+
+## Corrections
+
+The first version, committed as 6f48be7, had two scheduling faults found
+on rereading after the merge, not by any check:
+
+- A failed run leaves the checkpoint where it was, so its messages stay
+  waiting, and the idle check saw them as due again a minute later. An
+  Autohand member on a hosted provider with no fallback (its dream always
+  fails, ADR-0071) would have made one model attempt a minute, indefinitely,
+  and filled its record with failures. "A quiet member costs nothing" was
+  true only of quiet members whose dreams succeed.
+- An after-every-turn dream started two seconds after the turn; if the
+  member still read as busy then, the turn was dropped and nothing picked
+  it up until the next turn.
+
+Both now have failing-first tests in `check-dreaming.mjs` (105 checks). The
+retry state is held in memory, so a bridge restart allows one early retry.
 
 ## Consequences
 
