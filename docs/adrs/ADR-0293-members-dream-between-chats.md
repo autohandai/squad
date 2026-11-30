@@ -132,7 +132,7 @@ default; Settings › Memory or the member's page turns it off.
 
 ## Evidence
 
-- `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections; `check:dreaming`, written before
+- `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections, 192 with sharing; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
   minutes, a run at 15, a 45-minute setting, every turn, nearly full, off,
@@ -215,6 +215,16 @@ The owner decided on 1 December to drop plan mode for dreams only:
 `createProjectObserverReview` takes `planMode` (on for the observer, off for
 dreams, which pass `--permission-mode default`). Tools and MCP servers stay
 empty. The observer still pays the swap.
+
+Verified once on 1 December, Claude Code 2.1.332, member set to haiku, a
+scratch store, the dream service called directly with no bridge running:
+modelUsage lists claude-haiku-5-5 only, 1,620 input, 2,818 cache write, 649
+cache read, 1,061 output (875 thinking), $0.00126259. Init: `tools: []`, no
+MCP servers. The inputs were close to the first measurement's but not the
+same (one message rather than two, two memory lines rather than three), so
+the two costs show the size of the difference, not an exact ratio. It added
+"I'm vegan.", which the first rule refused. One run; other models and
+engines were not measured.
 
 The same demo wrote both added lines as the person's words, removed one line
 with their words as the reason, changed one past date, refused "I'm vegan."
