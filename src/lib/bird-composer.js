@@ -247,7 +247,8 @@ export function composeFace(spec) {
     // Small marks that sit on the beak or below it come after the beak.
     (['wattle', 'casque'].includes(kind) ? late : layers).push(layer);
   }
-  layers.push(...beak(g, spec.beak?.[1] || DARK, spec.beak?.[2]));
+  const beakLayers = beak(g, spec.beak?.[1] || DARK, spec.beak?.[2]);
+  layers.push(...beakLayers);
   layers.push(...late);
 
   // The eyes (see the rule at the top of this file).
@@ -265,5 +266,8 @@ export function composeFace(spec) {
     eyes: g.ex.map(x => [x, g.ey]),
     ...(spec.eye ? { eye: spec.eye } : {}),
     layers: layers.map(({ covers, ...layer }) => layer),
+    // Which layers are the beak, for the hover chirp (ADR-0275). Not drawn:
+    // birdFaceSvg never reads it, so the face's SVG is unchanged.
+    ...(beakLayers.length ? { beak: { layers: beakLayers.map(layer => layers.indexOf(layer)), side: Boolean(g.side) } } : {}),
   };
 }

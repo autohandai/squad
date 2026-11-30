@@ -201,6 +201,7 @@
     "check:team": "node scripts/check-team.mjs && node scripts/check-team-operations.mjs && node scripts/check-team-wait-budget.mjs && node scripts/check-member-management.mjs && node scripts/check-member-default-routing.mjs && node scripts/check-member-avatar.mjs",
     "check:member-avatar": "node scripts/check-member-avatar.mjs",
     "check:bird-picker:browser": "node scripts/check-bird-picker-browser.mjs",
+    "check:face-follow:browser": "node scripts/check-face-follow-browser.mjs",
     "check:group-chats": "node scripts/check-group-chats.mjs",
     "check:group-chats:browser": "node scripts/check-group-chats-browser.mjs",
     "check:channel-replies": "node scripts/check-channel-replies.mjs",

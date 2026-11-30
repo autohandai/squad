@@ -52,7 +52,8 @@ import { LAYOUTS, LAYOUT_STORAGE_KEY, isLayoutId, resolveLayoutId } from "@/lib/
 import { LayoutGlyph } from "@/components/onboarding/LayoutStep";
 import { blobForMember, blobSvg } from "@/lib/blob-avatar";
 import { birdFromAvatar, paintedAvatarSrc } from "@/lib/bird-cast";
-import { AVATAR_STYLES, DEFAULT_AVATAR_STYLE, birdFaceSvg, isAvatarStyle } from "@/lib/bird-faces";
+import { AVATAR_STYLES, DEFAULT_AVATAR_STYLE, birdBeak, birdFaceSvg, isAvatarStyle } from "@/lib/bird-faces";
+import { followPointer } from "@/lib/face-follow";
 import { REACTION_ACTIONS, reactionFlowDraft, reactionName } from "@/lib/reactions";
 import { presenceFor, presenceMeta } from "@/lib/presence-states";
 import { channelTranscript } from "@/lib/channel-transcript";
@@ -13737,7 +13738,7 @@ function SidebarContent({
         const meta = presenceMeta(entryForPresence(agent).state, copy);
         return { ...meta, className: meta.dotClassName, working: entryForPresence(agent).state === "working" };
       }}
-      renderAvatar={(agent, className) => <AgentAvatar agent={agent} className={className} />}
+      renderAvatar={(agent, className, options) => <AgentAvatar agent={agent} className={className} follow={options?.follow === true} />}
       onNavigate={{
         search: onSearch,
         // The row is called Needs you and carries the Needs you count; it
@@ -14236,19 +14237,32 @@ function CanvasWorkspace({ ownerType, ownerId, canvases = [], activeCanvasId = "
   );
 }
 
-function AgentAvatar({ agent, large = false, className }) {
+// `follow` makes a bird's face turn toward the pointer and chirp when the
+// pointer lands on it (ADR-0275). Opt-in: the chat header, the sidebar's
+// member tiles and its conversation rows. The tile itself never moves.
+function AgentAvatar({ agent, large = false, className, follow = false }) {
   const skin = useContext(SkinContext);
   const avatarStyle = useContext(AvatarStyleContext);
   const face = memberAvatar(agent, skin);
+  const tileRef = useRef(null);
+  const follows = follow && face.kind === "blob" && Boolean(face.bird);
+  // A painted 3D or clay picture, when one is installed for this bird (ADR-0271).
+  const painted = face.kind === "blob" && face.bird ? paintedAvatarSrc(face.bird, avatarStyle, large ? 512 : 256) : "";
+  // Only a drawn face has a beak to open; a painted picture is one image.
+  const beak = follows && !painted ? birdBeak(face.bird) : null;
+  useEffect(() => (follows && tileRef.current ? followPointer(tileRef.current, beak) : undefined), [follows, beak, painted]);
+  // React 19 writes innerHTML again whenever this object is a new one, even
+  // with the same markup, which would wipe an opening beak mid-chirp (and
+  // re-parse every face on every render). Same markup, same object.
+  const drawnHtml = face.kind === "blob" && !painted ? (face.bird ? birdFaceSvg(face.bird, { title: agent?.name || "", style: avatarStyle }) : face.svg || blobSvg({ ...face.blob, title: agent?.name || "" })) : "";
+  const drawn = useMemo(() => ({ __html: drawnHtml }), [drawnHtml]);
   // A bird face is drawn, not fetched, and is the same in every skin
   // (ADR-0240). What adapts is the tile: the skin's muted surface and avatar
   // corner (data-slot="avatar" picks up --skin-avatar-radius), light or dark.
   // The eyes are holes, so they take the tile's colour in either theme.
-  // A painted 3D or clay picture, when one is installed for this bird (ADR-0271).
-  const painted = face.kind === "blob" && face.bird ? paintedAvatarSrc(face.bird, avatarStyle, large ? 512 : 256) : "";
   if (painted) {
     return (
-      <span data-slot="avatar" data-bird={face.bird} data-painted={avatarStyle} className={cn("member-face inline-block shrink-0 overflow-hidden rounded-full bg-muted", large ? "size-24" : "size-8", className)}>
+      <span ref={tileRef} data-slot="avatar" data-bird={face.bird} data-painted={avatarStyle} data-face-follow={follows ? "" : undefined} className={cn("member-face inline-block shrink-0 overflow-hidden rounded-full bg-muted", large ? "size-24" : "size-8", className)}>
         <img src={painted} alt={agent?.name || "Squad member"} className="size-full object-cover" draggable={false} />
       </span>
     );
@@ -14256,11 +14270,13 @@ function AgentAvatar({ agent, large = false, className }) {
   if (face.kind === "blob") {
     return (
       <span
+        ref={tileRef}
         data-slot="avatar"
         data-bird={face.bird}
+        data-face-follow={follows ? "" : undefined}
         className={cn("member-face inline-block shrink-0 overflow-hidden rounded-full bg-muted", large ? "size-24" : "size-8", className)}
         // eslint-disable-next-line react/no-danger
-        dangerouslySetInnerHTML={{ __html: face.bird ? birdFaceSvg(face.bird, { title: agent?.name || "", style: avatarStyle }) : face.svg || blobSvg({ ...face.blob, title: agent?.name || "" }) }}
+        dangerouslySetInnerHTML={drawn}
       />
     );
   }
@@ -15614,7 +15630,7 @@ function Conversation({
                 aria-label={`Preview ${agent.name}'s profile`}
                 className="flex min-w-0 max-w-full items-start gap-3 rounded-md text-left outline-none transition-colors hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/40"
               >
-                <AgentAvatar agent={agent} className="size-9 shrink-0" />
+                <AgentAvatar agent={agent} follow className="size-9 shrink-0" />
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="truncate text-[15px] font-semibold leading-5">{agent.name}</span>
                   <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
