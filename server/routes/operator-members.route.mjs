@@ -8,12 +8,13 @@ import { KALE_VOICES, defaultVoiceFor, voiceById } from '../../src/lib/member-vo
 import { BUILT_IN_TOOL_POLICY_GROUPS, builtInPoliciesForRank } from '../../src/lib/permission-policy.js';
 import { cleanMemoryText } from '../team/store.mjs';
 import { projectsWithFolder } from '../../src/lib/folder-access.js';
-import { initialMemberExecution, normalizeModelRouting } from '../../src/lib/model-routing.js';
+import { initialMemberExecution, normalizeModelRouting, runtimeRouting } from '../../src/lib/model-routing.js';
+import { effortLevelsFor, harnessLabel, harnessTakesModel, normalizeHarnessAssignment, normalizeHarnessId } from '../../src/lib/harness.js';
 import { patchedMemberCopy, patchedProfileText } from './member-shaping.route.mjs';
 import { birdAvatarSrc, birdById } from '../../src/lib/bird-cast.js';
 
 export const name = 'operator-members';
-const MEMBER = /^\/api\/control-plane\/members\/([a-z0-9][a-z0-9_-]{0,79})(?:\/(directories|workspace|avatar))?$/;
+const MEMBER = /^\/api\/control-plane\/members\/([a-z0-9][a-z0-9_-]{0,79})(?:\/(directories|workspace|avatar|runtime))?$/;
 const CAPABILITIES = ['shell.read', 'shell.dev', 'shell.package', 'shell.git_write', 'shell.destructive', 'file.read', 'search.text', 'patch.apply', 'workspace.outside', 'browser.local', 'web.fetch', 'github.remote', 'mcp.connectors'];
 const TOOLS = [...new Set(BUILT_IN_TOOL_POLICY_GROUPS.flatMap(group => group.tools.map(([id]) => id)))];
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -112,6 +113,41 @@ async function createMember(ctx, input) {
     note: `Saved without starting work or enabling routines. Review permissions before assigning work.${saved.agent.modelRouting?.fallbacks.length ? '' : ' No other connected engine is available for automatic failover; connect one in Settings and edit Model settings.'}` };
 }
 
+/**
+ * A member's engine, model and reasoning effort as the person chose them on
+ * the phone (ADR-0291), checked against what this computer has: the engine
+ * must be one the catalog lists (installed or not: a missing one is saved and
+ * the fallbacks answer), the model one that engine reports (or its default),
+ * the effort one that engine and model take.
+ */
+export async function runtimeChoice(ctx, agent, input) {
+  keys(input, ['harness', 'model', 'effort', 'expectedRevision']);
+  if (typeof input.harness !== 'string' || !input.harness.trim()) throw fail('Choose an engine.');
+  const id = normalizeHarnessId(input.harness);
+  const catalog = await ctx.memberHarnesses();
+  const engine = catalog.find(item => item.id === id);
+  if (!engine || (id === 'autohand' && !['autohand', 'autohand-code', 'autohandai'].includes(input.harness.trim().toLowerCase()))) throw fail('Choose an engine this computer knows.');
+  const model = String(input.model ?? '').trim(), effort = String(input.effort ?? '').trim().toLowerCase();
+  if (model.length > 200 || effort.length > 20) throw fail('Choose a model and effort from the lists.');
+  let models = [];
+  if (model) {
+    if (!harnessTakesModel(id)) throw fail(`${harnessLabel(id)} chooses its own model.`);
+    const listed = await ctx.modelCatalog.get({ id, workspace: agent.workspace || undefined }).catch(() => null);
+    models = Array.isArray(listed?.models) ? listed.models : [];
+    if (!models.some(row => row.id === model)) throw fail(models.length ? `${harnessLabel(id)} doesn't offer ${model} on this computer. Choose one of its models.` : `${harnessLabel(id)} hasn't reported its models on this computer; keep its default model.`);
+  }
+  if (effort) {
+    const row = models.find(item => item.id === model);
+    const levels = Array.isArray(row?.efforts) && row.efforts.length ? row.efforts.map(String) : effortLevelsFor(id, engine, model);
+    if (!levels.includes(effort)) throw fail(levels.length ? `Choose a reasoning effort ${harnessLabel(id)} takes: ${levels.join(', ')}.` : `${harnessLabel(id)}${model ? ` with ${model}` : ''} has no reasoning effort to choose.`);
+  }
+  const previous = normalizeHarnessAssignment(agent.harness);
+  // Same engine: keep its pinned executable and access; another: start clean.
+  const harness = normalizeHarnessAssignment({ ...(previous.id === id ? previous : { access: previous.access }), id, model, effort });
+  const routing = runtimeRouting(agent.modelRouting, { previous, next: harness, catalog });
+  return { harness, modelRouting: routing.modelRouting, seeded: routing.seeded, swapped: routing.swapped };
+}
+
 function abilityPatch(agent, input) {
   keys(input, ['capabilities', 'tool_policies', 'workspace']);
   const permissions = structuredClone(agent.permissions || {});
@@ -199,6 +235,14 @@ export async function handle(req, res, url, ctx) {
       await ctx.agentChannelActions.setAccess(memberId, { agent: access.agent, profilePatch: { avatar: birdAvatarSrc(chosen.id) }, avatarActor: 'person', expectedProfileRevision: body.expectedRevision });
       const saved = await accessFor(ctx, memberId);
       ctx.json(res, 200, { success: true, data: { ...publicProfile(ctx, memberId, saved.agent), avatar: saved.agent.avatar || '' } }); return true;
+    } else if (action === 'runtime' && req.method === 'PUT') {
+      // The engine is part of the revisioned profile (ADR-0291), so a stale
+      // phone never overwrites a newer choice made on the desktop.
+      if (await registryFor(ctx).get(memberId)) throw fail('This member runs on another computer. Change its engine on that computer.', 409);
+      const choice = await runtimeChoice(ctx, access.agent, body);
+      next = { ...structuredClone(access.agent), harness: choice.harness, modelRouting: choice.modelRouting };
+      const data = await save(ctx, memberId, access, next, profile, body.expectedRevision);
+      ctx.json(res, 200, { success: true, data: { ...data, fallbacksSeeded: choice.seeded, fallbackSwapped: choice.swapped } }); return true;
     } else if (!action && req.method === 'PATCH') {
       keys(body, ['expectedRevision', 'name', 'role', 'description', 'responsibilities', 'instructions', 'personality', 'skills', 'memories', 'abilities', 'voice']);
       const { expectedRevision: _revision, abilities, skills, memories: memory, voice, ...fields } = body;

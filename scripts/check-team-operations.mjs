@@ -15,7 +15,7 @@ let team;
 try {
   const stale = { id: "a", name: "Eva", role: "QA", profileRevision: 1, harness: { id: "codex" } };
   const saved = { id: "a", name: "Viggas", role: "Release QA", description: "Owns releases.", profileRevision: 2, harness: { id: "claude" } };
-  assert.deepEqual(mergeMemberProfile(stale, saved), { ...stale, name: "Viggas", role: "Release QA", description: "Owns releases.", profileRevision: 2 }, "canonical profile fields converge without overwriting engine configuration");
+  assert.deepEqual(mergeMemberProfile(stale, saved), { ...stale, name: "Viggas", role: "Release QA", description: "Owns releases.", harness: { id: "claude" }, profileRevision: 2 }, "canonical profile fields converge, the engine included: a newer saved engine (a phone's, ADR-0291) wins over an older window's");
   assert.equal(mergeMemberProfile(saved, stale).name, "Viggas");
   assert.equal(profileReceipts([{ type: "profile", status: "failed", patch: { name: "Wrong" } }]).length, 0);
   const members = [{ id: "a", name: "Alex" }, { id: "b", name: "Blair" }, { id: "c", name: "Casey" }];

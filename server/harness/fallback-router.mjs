@@ -13,6 +13,9 @@ export function routingFailure(error) {
   if (error?.code === 'SQUAD_PROVIDER_CREDENTIALS') return { kind: 'sign-in', immediate: true, label: 'needs credentials' };
   if (error?.code === 'SQUAD_PROVIDER_SETUP') return { kind: 'startup', immediate: true, label: 'needs setup' };
   const status = Number(error?.status || error?.statusCode || error?.code);
+  // A model the engine doesn't offer (renamed, not on this plan, typo'd from
+  // a phone, ADR-0291): the same engine on its default model is tried next.
+  if (/\bmodel\b[^.\n]{0,80}(?:not found|not available|unavailable|does not exist|doesn't exist|is not supported|not supported|unknown|invalid)|(?:unknown|invalid|unsupported|unrecognized) model/i.test(text)) return { kind: 'model', immediate: true, label: "can't use that model" };
   if (error?.name === 'AutohandAuthError' || [401, 403].includes(status) || /not signed in|signed out|needs sign.in|sign.in required|authentication|unauthori[sz]ed|token.*expired/i.test(text)) return { kind: 'sign-in', immediate: true, label: 'needs sign-in' };
   if (status === 429 || /rate.?limit|quota|usage limit|out of usage|credit.*(?:exhaust|insufficient)|limit.*(?:reached|exceed)|reached.*limit/i.test(text)) return { kind: 'quota', immediate: true, label: 'reached its usage limit' };
   if ([503, 529].includes(status) || /overloaded|over.capacity|too many requests/i.test(text)) return { kind: 'overload', immediate: true, label: 'is overloaded' };
@@ -120,6 +123,9 @@ export function createFallbackRouter({ stateDir, now = Date.now, cooldownMs = FA
             if(!failure.immediate&&retry<MAX_ROUTE_ATTEMPTS-1&&!useful){note(`${label} ${failure.label}; retrying (${retry+2}/${MAX_ROUTE_ATTEMPTS}).`);continue;}
             await mutate(state=>{const member=state.members[memberId]||{routes:{}};member.routes[key]={blockedUntil:now()+cooldownMs,reason:failure.kind};member.updatedAt=now();state.members[memberId]=member;});
             note(`${label} ${failure.label}.`);
+            // The engine works but not with that model: its default model is
+            // the next stand-in, before another company's engine.
+            if(failure.kind==='model'&&route.harness.model){const stand={...route,harness:{...route.harness,model:''}};const standKey=routeKey(stand);if(!seen.has(standKey)){seen.add(standKey);routes.splice(index+1,0,stand);}}
             break;
           } finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);}
         }

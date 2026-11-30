@@ -143,10 +143,15 @@ try {
   let engine = await engineOf();
   assert.equal(engine.primary, 'Codex'); assert.equal(engine.reason, 'quota'); assert.equal(engine.inUse, null, 'no fallback configured: nothing answers instead');
   assert.equal(Date.parse(engine.retryAt), until5);
-  const withFallback = await bridge.api(`/api/members/${member.id}/channel-access`, 'PUT', { agent: { ...member, modelRouting: { fallbacks: [{ harness: { id: 'claude', model: '', effort: '' } }], allowAgentChanges: false } }, profile: '', profilePatch: {} });
+  // A fallback answers only when this computer has it ready (ADR-0291, as the
+  // desktop's header); which engines are ready depends on the machine.
+  const engineCatalog = (await bridge.api("/api/harnesses")).data.harnesses;
+  const standIn = ['autohand', 'claude'].find(id => engineCatalog.find(row => row.id === id)?.status === 'ready');
+  const withFallback = await bridge.api(`/api/members/${member.id}/channel-access`, 'PUT', { agent: { ...member, modelRouting: { fallbacks: [{ harness: { id: standIn || 'claude', model: '', effort: '' } }], allowAgentChanges: false } }, profile: '', profilePatch: {} });
   assert.equal(withFallback.success, true, withFallback.error);
   engine = await engineOf();
-  assert.equal(engine.inUse, 'Claude Code', 'the phone hears which fallback is answering');
+  assert.equal(engine.inUse, standIn ? { autohand: 'Autohand Code', claude: 'Claude Code' }[standIn] : null, 'the phone hears which fallback is answering');
+  assert.equal(engine.fallback, true);
   await bridge.api(`/api/members/${member.id}/model-routing/reset`, 'POST', {});
   assert.deepEqual(await engineOf(), { primary: 'Codex' }, 'Switch back returns the phone to the primary');
   const news = await request('announcements', { appVersion: '0.2.0' });
