@@ -3,12 +3,21 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createFallbackRouter,routingFailure} from '../server/harness/fallback-router.mjs';
-import {normalizeModelRouting} from '../src/lib/model-routing.js';
+import {normalizeModelRouting,runtimeRouting} from '../src/lib/model-routing.js';
 import {createAgentChannelActions} from '../server/agent-channel-actions.mjs';
 import {createChannelsStore} from '../server/channels-store.mjs';
 import {modelRows} from '../server/harness/model-catalog.mjs';
 import {SdkSessionPool} from '../server/sdk-sessions.mjs';
 
+// Switching the primary onto a fallback's engine (the phone, the header's
+// engine menu: ADR-0291, ADR-0299) puts the old Autohand primary in its place
+// with its provider, so its model is still that provider's.
+{
+  const swapped=runtimeRouting({fallbacks:[{harness:{id:'codex',model:'codex-recovery'}}]},{previous:{id:'autohand',model:'fixture-fantail',provider:'openrouter'},next:{id:'codex'}});
+  assert.deepEqual(swapped.modelRouting.fallbacks.map(route=>[route.harness.id,route.harness.model,route.provider]),[['autohand','fixture-fantail','openrouter']]);
+  const other=runtimeRouting({fallbacks:[{harness:{id:'autohand'}}]},{previous:{id:'claude',model:'opus',provider:'ignored'},next:{id:'autohand'}});
+  assert.equal(other.modelRouting.fallbacks[0].provider,undefined,'only an Autohand route carries a provider');
+}
 const directory=await mkdtemp(join(tmpdir(),'squad-routing-'));
 try{
   let now=1000;

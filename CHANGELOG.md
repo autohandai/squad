@@ -19,6 +19,8 @@ list to the section for that version.
 
 ### Fixed
 
+- **Change the main engine and model from the chat header.** The engine menu under a member's name now changes the main engine, its model and its reasoning effort, the same way as its fallbacks. Each choice saves as you make it, and the menu is reachable in a narrow window too. Before, the model needed the full profile, and the engine only saved with a button at the bottom of the menu.
+- **A model chosen for Autohand Code is the model that runs.** For a member with no fallbacks, the model picked as its engine's model was saved and then ignored. A change of reasoning effort now also applies to an open chat's next message.
 - **Channels with a long history save again.** Squad used to send a channel's whole history, with every agent's work details, each time anything changed, and once that passed 16 MB every save failed with "request body too large" (#87). Squad now sends only what changed, a few hundred bytes for a typical change.
 - **Typing stays quick in a long channel.** Each keystroke used to redraw every message in the channel with its work details, so after days of history typing could lag by seconds (#86). Typing now only redraws the message box.
 

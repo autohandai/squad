@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,7 @@ export function HarnessModelSelect({ api, harness = 'autohand', provider = '', e
   const [state, setState] = useState({ status: 'loading', models: [] });
   const [refresh, setRefresh] = useState(0);
   const [custom, setCustom] = useState(false);
+  const toCustom = useRef(false);
   const key = JSON.stringify([harness, provider, executablePath, workspace]);
   useEffect(() => {
     let active = true;
@@ -34,13 +35,13 @@ export function HarnessModelSelect({ api, harness = 'autohand', provider = '', e
     return <div className="grid min-w-0 gap-1">
       <Select value={customInput ? '__custom' : value || (allowDefault ? '__default' : '')} disabled={disabled || catalog.status === 'loading' || engineManaged} onValueChange={next => {
         if (next === '__refresh') { setRefresh(currentValue => currentValue + 1); return; }
-        if (next === '__custom') { setCustom(true); return; }
+        if (next === '__custom') { toCustom.current = true; setCustom(true); return; }
         setCustom(false); onChange(next === '__default' ? '' : next);
       }}>
         <SelectTrigger aria-label={label} title={unavailable ? `Models unavailable: ${catalog.detail || ''}` : current ? current.id : undefined} className="h-8 w-full min-w-0 text-xs">
           {value && !customInput ? <span className="truncate">{current?.label || value}</span> : <SelectValue placeholder={placeholder} />}
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent onCloseAutoFocus={event => { if (!toCustom.current) return; toCustom.current = false; event.preventDefault(); }}>
           {allowDefault ? <SelectItem value="__default">Engine default{catalog.defaultModel ? ` · ${catalog.defaultModel}` : ''}</SelectItem> : null}
           {catalog.models.map(model => <SelectItem key={model.id} value={model.id}>{model.label}{model.label !== model.id ? <span className="text-muted-foreground"> · {model.id}</span> : null}</SelectItem>)}
           {value && !known ? <SelectItem value={value}>{value} · saved ID</SelectItem> : null}
@@ -48,7 +49,8 @@ export function HarnessModelSelect({ api, harness = 'autohand', provider = '', e
           <SelectItem value="__refresh">Refresh model list</SelectItem>
         </SelectContent>
       </Select>
-      {customInput ? <Input aria-label={`Custom ${label.toLowerCase()} ID`} className="h-8 text-xs" value={value} onChange={event => onChange(event.target.value)} placeholder="Exact model ID" /> : null}
+      {/* Compact choices save at once, so an ID is committed when typed, not per key. */}
+      {customInput ? <Input autoFocus key={value} aria-label={`Custom ${label.toLowerCase()} ID`} className="h-8 text-xs" defaultValue={value} onBlur={event => { const next = event.target.value.trim(); if (next !== value) onChange(next); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }} placeholder="Exact model ID, then Enter" /> : null}
       {unavailable ? <p className="truncate text-[11px] text-muted-foreground" title={catalog.detail}>Couldn’t list models. It will use its default.</p> : null}
     </div>;
   }

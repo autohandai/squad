@@ -86,7 +86,7 @@ import { attachmentPrompt, autohandPromptInput, readAttachmentBytes, resolveAtta
 import { proxyBinary } from "./server/remote/proxy.mjs";
 import { createModelCatalog } from "./server/harness/model-catalog.mjs";
 import { createFallbackRouter, routingFailure } from "./server/harness/fallback-router.mjs";
-import { normalizeModelRouting } from "./src/lib/model-routing.js";
+import { normalizeModelRouting, securedModel } from "./src/lib/model-routing.js";
 import { AUTO_RETRY_MS, admitChat, retryRun } from "./server/routes/queues.route.mjs";
 import { serveVoiceEngine } from "./server/routes/voice.route.mjs";
 import { assignMemberTask } from "./server/routes/work.route.mjs";
@@ -3455,7 +3455,14 @@ async function ensureAgentRuntimeInner(input, workspace) {
     provider: harnessAssignment.id, label: getAdapter(harnessAssignment).label,
     model: String(input.model || harnessAssignment.model || ""), baseUrl: "", source: "harness",
   } : await (async () => {
-    if (!input._routeTarget) return resolveProviderForAgent(agent);
+    if (!input._routeTarget) {
+      // With no fallbacks the router adds no route, and the engine's own model
+      // used to be ignored here (ADR-0299). Same precedence as primaryRoute.
+      if (!harnessAssignment.model || securedModel(agent)) return resolveProviderForAgent(agent);
+      const assignment = modelAssignmentFromAgent(agent);
+      const provider = assignment.mode === "override" ? assignment.provider : (await readProviderSettings()).defaultProvider;
+      return resolveProviderForAgent({ ...agent, modelAssignment: { mode: "override", provider, model: harnessAssignment.model } });
+    }
     const settings = await readProviderSettings();
     const provider = input._routeTarget.provider || settings.defaultProvider;
     return resolveProviderForAgent({ ...agent, modelAssignment: { mode: "override", provider, model: input._routeTarget.harness.model || settings.providers?.[provider]?.model || "" } });

@@ -80,6 +80,17 @@ export function normalizeModelRouting(value, { strict = false } = {}) {
   return { version: 1, fallbacks, allowAgentChanges: source.allowAgentChanges === true };
 }
 
+/**
+ * The model Model Security holds an Autohand member to ("for runs that must
+ * not change model"), or ''. No picker, and no engine model, may change it
+ * (ADR-0299).
+ */
+export function securedModel(agent) {
+  const permissions = agent?.permissions;
+  if (normalizeHarnessId(agent?.harness?.id) !== 'autohand' || permissions?.modelSecurityEnabled !== true) return '';
+  return String(permissions.modelSecurity?.model || '').trim();
+}
+
 export function primaryRoute(payload) {
   const harness = normalizeHarnessAssignment(payload.agent?.harness);
   return { harness: { ...harness, model: String(payload.model || harness.model || (harness.id === 'autohand' && payload.agent?.modelAssignment?.mode === 'override' ? payload.agent.modelAssignment.model : '') || ''), effort: String(payload.effort || harness.effort || '') }, ...(harness.id === 'autohand' && payload.agent?.modelAssignment?.mode === 'override' ? { provider: payload.agent.modelAssignment.provider } : {}) };
@@ -130,7 +141,7 @@ export function runtimeRouting(routing, { previous, next, catalog = [] } = {}) {
     if (route.harness.id !== nextId) return [route];
     if (swapped || hasPrevious || previousId === nextId) return [];
     swapped = true;
-    return [{ harness: normalizeHarnessAssignment({ id: previousId, model: previous?.model || '', effort: previous?.effort || '' }) }];
+    return [{ harness: normalizeHarnessAssignment({ id: previousId, model: previous?.model || '', effort: previous?.effort || '' }), ...(previousId === 'autohand' && previous?.provider ? { provider: previous.provider } : {}) }];
   });
   return { modelRouting: normalizeModelRouting({ ...current, fallbacks }), seeded: false, swapped };
 }

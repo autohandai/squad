@@ -65,7 +65,7 @@ export function HarnessSelect({
   workspace = "",
   id = "member-harness",
   label = "Runs with",
-  description = "The engine that executes this member. Personality, model, and permissions stay the same when you change it.",
+  description = "The engine that executes this member. Personality and permissions stay the same when you change it; the model starts at the new engine's default.",
   showAdvanced = true,
   compact = false,
   defaultAdvancedOpen = false,
