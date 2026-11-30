@@ -7,7 +7,7 @@
 // Memory holds the squad-wide default. Screenshots land in
 // .codex-artifacts/dreaming/.
 import assert from 'node:assert/strict';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
@@ -17,6 +17,20 @@ const shots = join(process.cwd(), '.codex-artifacts/dreaming');
 await mkdir(shots, { recursive: true });
 const bridge = await startBridge();
 let browser;
+// This member's engine is a fake that answers only --version, --help and
+// auth, and logs and fails anything else. The member has no project or
+// workspace (the observer takes a workspace as a project), and the project
+// observer, on by default and due 30 s after start, is turned off before any
+// member exists. Not covered: the bridge may still detect real engines
+// installed on the computer; the shared hermetic helper is to replace this.
+const fake = join(bridge.directory, 'fake-claude'), callsFile = join(bridge.directory, 'fake-calls.log');
+const engineCalls = async () => (await readFile(callsFile, 'utf8').catch(() => '')).split('\n').filter(Boolean);
+async function assertNoEngine(when) {
+  const observer = await bridge.api('/api/project-observer');
+  assert.equal(observer.data?.settings?.observeAssignedProjects, false, `the project observer is off ${when}`);
+  assert.ok(Object.values(observer.data.observations || []).every(item => !item.lastAttemptAt), `the observer attempted no review ${when}`);
+  assert.deepEqual(await engineCalls(), [], `no engine was asked to work ${when}`);
+}
 
 /** The bridge's state folder: where channels.json lives. */
 async function stateDir(root) {
@@ -27,7 +41,19 @@ async function stateDir(root) {
 }
 
 try {
-  const eva = { id: 'dream-eva', name: 'Eva', role: 'Research analyst', status: 'online', workspace: process.cwd(), projects: [{ path: process.cwd() }], harness: { id: 'claude' }, permissions: {}, createdAt: '2026-01-01T00:00:00Z' };
+  const eva = { id: 'dream-eva', name: 'Eva', role: 'Research analyst', status: 'online', workspace: '', projects: [], harness: { id: 'claude', executablePath: fake }, permissions: {}, createdAt: '2026-01-01T00:00:00Z' };
+  await writeFile(fake, `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('1.0.0 (fake)'); process.exit(0); }
+if (args[0] === '--help') { console.log('fake'); process.exit(0); }
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'fake' })); process.exit(0); }
+require('node:fs').appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(args).slice(0, 300) + '\\n');
+process.exit(1);
+`);
+  await chmod(fake, 0o700);
+  const off = await bridge.api('/api/project-observer', 'PUT', { settings: { observeAssignedProjects: false } });
+  assert.ok(off.success, off.error);
+  await assertNoEngine('at the start');
   browser = await startBrowser();
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
   await seedOwnedBrowserFixture(bridge, browser, { members: [eva] });
@@ -96,6 +122,7 @@ try {
   assert.equal(await browser.evaluate("document.querySelector('[aria-label=\"Quiet minutes before dreaming\"]')?.value"), '30');
   await browser.evaluate("document.querySelector('section[aria-label=Dreaming]').scrollIntoView({ block: 'center' })");
   await browser.screenshot(join(shots, 'settings-memory-dreaming.png'));
+  await assertNoEngine('at the end');
   console.log(`dreaming browser: passed; screenshots in ${shots}`);
 } catch (error) {
   console.error(bridge.logs.slice(-3000));
