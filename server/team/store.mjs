@@ -72,7 +72,7 @@ export function createTeamStore({ stateDir }) {
     return next;
   }
 
-  async function remember({ text, scope = "team", memberId = "", workspace = "", authorId = "", authorName = "", source = "member" }) {
+  async function remember({ text, scope = "team", memberId = "", workspace = "", authorId = "", authorName = "", source = "member", dream = false }) {
     const clean = cleanMemoryText(text);
     if (!MEMORY_SCOPES.includes(scope)) throw new Error("Memory scope must be team, member or project.");
     const kind = scope;
@@ -83,7 +83,7 @@ export function createTeamStore({ stateDir }) {
       const key = memoryKey(clean);
       const same = state.memory.find((entry) => entry.scope === kind && (kind !== "member" || entry.memberId === memberId) && (kind !== "project" || entry.workspace === folder) && memoryKey(entry.text) === key);
       if (same) return { ...same, duplicate: true };
-      const entry = { id: `tm_${randomUUID()}`, scope: kind, memberId: kind === "member" ? memberId : "", ...(folder ? { workspace: folder } : {}), text: clean, authorId, authorName, source, createdAt: at() };
+      const entry = { id: `tm_${randomUUID()}`, scope: kind, memberId: kind === "member" ? memberId : "", ...(folder ? { workspace: folder } : {}), text: clean, authorId, authorName, source, ...(dream && kind === "member" ? { dream: true } : {}), createdAt: at() };
       state.memory.push(entry);
       return entry;
     });
@@ -100,6 +100,8 @@ export function createTeamStore({ stateDir }) {
       if (duplicate) throw new Error(`That fact is already saved as ${duplicate.id}; forget the duplicate instead.`);
       entry.text = clean;
       // Who changed the wording, when it was not the author: a dream's tense change (ADR-0293).
+      // Only a line still as the dream left it is a dream line, which sharing follows.
+      if (editedBy?.via !== "dream") delete entry.dream;
       if (editedBy) entry.editedBy = { ...editedBy, at: at() };
       else if (person) delete entry.editedBy;
       entry.updatedAt = at();

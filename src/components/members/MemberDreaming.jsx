@@ -3,6 +3,7 @@ import { Eye, MessageSquareQuote, Moon, PlusCircle, ShieldCheck } from "lucide-r
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { DEFAULT_DREAMING, minutesLabel, normalizeDreamSettings } from "@/lib/dreaming";
@@ -46,6 +47,12 @@ export function DreamingChoice({ value, onChange, disabled = false, inherit = nu
 export function describeDreaming(value) {
   const settings = normalizeDreamSettings(value);
   return settings.mode === "idle" ? `When idle for ${minutesLabel(settings.idleMinutes)}` : MODE_LABELS[settings.mode];
+}
+
+/** What sharing does, said plainly wherever the switch is. */
+export function dreamSharingText(name = "") {
+  const who = name || "A member";
+  return `Your other members on this computer can look up the lines ${name ? `${name}’s` : "a member’s"} dreams add, in your words, and the note lines they write. They can’t change them. Other members may run on a different engine or provider, which then sees what they look up, and may repeat it in a reply. ${who}’s other memories, the record and what was not saved stay private. Turning this off withdraws them at once.`;
 }
 
 function Explainer({ name, idleMinutes }) {
@@ -141,6 +148,13 @@ export function MemberDreaming({ agent, api, formatTime = (at) => at }) {
     finally { setSaving(false); }
   }
 
+  async function chooseShare(share) {
+    setSaving(true);
+    try { await api(`${base}/settings`, { method: "PATCH", body: JSON.stringify({ share }) }); await load(); }
+    catch (failure) { setError(failure?.message || "The sharing choice was not saved."); }
+    finally { setSaving(false); }
+  }
+
   const settings = record?.settings || squad || DEFAULT_DREAMING;
   const runs = record?.runs || [];
   const notes = Object.entries(record?.notes || {});
@@ -161,6 +175,17 @@ export function MemberDreaming({ agent, api, formatTime = (at) => at }) {
             <span className="text-muted-foreground">{record.failures.count >= 3 ? `${agent.name} will try again when you send it a message or change its engine.` : `It will try again in ${record.failures.count === 1 ? "an hour" : "four hours"}, or sooner when you send it a message.`}</span>
           </p>
         ) : null}
+      </section>
+
+      <section className="grid gap-2" aria-labelledby="dreaming-share">
+        <label className="flex items-start justify-between gap-6">
+          <span>
+            <span id="dreaming-share" className="block text-sm font-semibold">Share dreams with other members</span>
+            <span className="mt-1 block max-w-2xl text-sm leading-6 text-muted-foreground">{dreamSharingText(agent.name)}</span>
+          </span>
+          <Switch aria-label="Share dreams with other members" checked={record?.share === true} disabled={!record || saving} onCheckedChange={chooseShare} className="mt-0.5 shrink-0" />
+        </label>
+        {record && typeof record.ownShare === "boolean" ? <Button variant="link" size="sm" className="h-auto justify-self-start p-0 text-xs text-muted-foreground" disabled={saving} onClick={() => chooseShare(null)}>Use the squad default</Button> : record ? <p className="text-xs text-muted-foreground">Following the squad default.</p> : null}
       </section>
 
       <section className="grid gap-1" aria-labelledby="dreaming-record">

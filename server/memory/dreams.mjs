@@ -46,7 +46,7 @@ const MESSAGE_BUDGET = 6000;
 const ENVELOPE_BYTES = 7800;
 const MEMBER_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-const empty = () => ({ version: 1, settings: null, checkpoint: '', notes: {}, runs: [], failures: null });
+const empty = () => ({ version: 1, settings: null, share: null, checkpoint: '', notes: {}, runs: [], failures: null });
 
 const PROPOSAL_SCHEMA = { type: 'object', additionalProperties: false, properties: {
   add: { type: 'array', maxItems: 30, items: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', maxLength: 500 } } } },
@@ -161,6 +161,16 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
   async function setSettings(memberId, value) {
     return mutate(memberId, async saved => { saved.settings = value === null ? null : normalizeDreamSettings(value, await defaults()); return saved.settings; });
   }
+  /** Whether other local members may read what this member's dreams add: its own choice, or the squad default (on). */
+  async function shares(memberId) {
+    const { share } = await read(memberId);
+    return typeof share === 'boolean' ? share : (await library.settings())?.shareDreams !== false;
+  }
+  async function setShare(memberId, value) {
+    await mutate(memberId, saved => { saved.share = typeof value === 'boolean' ? value : null; });
+    library.invalidate?.();
+    return shares(memberId);
+  }
   /** The member's own private memory: what squad_remember with scope "me" saves. */
   async function ownMemory(memberId) {
     return (await teamStore.memoryFor(memberId)).filter(entry => entry.scope === 'member' && entry.memberId === memberId).map(({ id, text }) => ({ id, text }));
@@ -185,7 +195,7 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
   }
   async function record(memberId) {
     const saved = await read(memberId);
-    return { settings: await settings(memberId), own: saved.settings, checkpoint: saved.checkpoint, notes: saved.notes, runs: saved.runs, failures: saved.failures || null };
+    return { settings: await settings(memberId), own: saved.settings, share: await shares(memberId), ownShare: saved.share, checkpoint: saved.checkpoint, notes: saved.notes, runs: saved.runs, failures: saved.failures || null };
   }
   async function ask(person, input) {
     // The member's engine first, then its saved fallbacks, as a chat would.
@@ -202,19 +212,21 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
     const done = { added: [], removed: [], changed: [], noted: [], rejected: [...result.rejected] };
     const attempt = async (kind, text, work) => { try { await work(); return true; } catch (error) { done.rejected.push({ kind, text, reason: error.message }); return false; } };
     const pointers = new Set((await ownMemory(memberId)).map(entry => entry.text));
-    const toNote = (topic, text) => { (saved.notes[topic] ||= []).push({ text, at }); done.noted.push({ topic, text }); };
+    const dreamt = new Set((await teamStore.memoryFor(memberId)).filter(entry => entry.dream === true).map(entry => entry.id));
+    // Sharing follows the line: a private line moved into a note stays private.
+    const toNote = (topic, text, dream) => { (saved.notes[topic] ||= []).push({ text, at, ...(dream ? { dream: true } : {}) }); done.noted.push({ topic, text }); };
     for (const item of result.tense) if (await attempt('pastTense', item.to, () => library.update(item.id, item.to, actor, { expectedText: item.from, editedBy: { memberId, name, via: 'dream' } }))) done.changed.push({ from: item.from, to: item.to });
     for (const item of result.remove) if (await attempt('remove', item.text, () => library.forget(item.id, actor))) done.removed.push({ text: item.text, reason: 'out of date', because: item.because });
-    for (const item of result.add) if (await attempt('add', item.text, () => library.remember({ text: item.text, scope: 'me' }, actor))) done.added.push({ text: item.text });
+    for (const item of result.add) if (await attempt('add', item.text, () => library.remember({ text: item.text, scope: 'me' }, actor, { dream: true }))) done.added.push({ text: item.text });
     for (const item of result.move) {
       const pointer = notePointer(item.topic);
       if (!pointers.has(pointer)) {
         if (!await attempt('move', item.text, () => library.remember({ text: pointer, scope: 'me' }, actor))) continue;
         pointers.add(pointer); done.added.push({ text: pointer });
       }
-      if (await attempt('move', item.text, () => library.forget(item.id, actor))) { toNote(item.topic, item.text); done.removed.push({ text: item.text, reason: `moved to ${item.topic}` }); }
+      if (await attempt('move', item.text, () => library.forget(item.id, actor))) { toNote(item.topic, item.text, dreamt.has(item.id)); done.removed.push({ text: item.text, reason: `moved to ${item.topic}` }); }
     }
-    for (const item of result.note) toNote(item.topic, item.text);
+    for (const item of result.note) toNote(item.topic, item.text, true);
     return done;
   }
   /** One run. Never throws: a failure is a run in the record. */
@@ -269,9 +281,13 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
       for (const [topic, lines] of Object.entries(saved.notes)) {
         if (!lines.length) continue;
         records.push({ id: `note:${digest(`${id}\0${topic}`)}`, title: topic, text: lines.map(line => line.text).join('\n'), kind: 'memory', tags: ['note'], scope: 'member', ownerId: id, authorId: id, workspace: '', sourceType: 'note', sourceKey: `note:${id}`, sourceLabel: 'Dream note', sourceRef: topic, createdAt: lines[0].at || '', updatedAt: lines.at(-1).at || '' });
+        // What other members may read of it, when sharing is on: only lines a
+        // dream wrote, without the topic, which the engine worded.
+        const open = lines.filter(line => line.dream === true);
+        if (open.length) records.push({ id: `note-shared:${digest(`${id}\0${topic}`)}`, sharedCopy: true, title: open[0].text.slice(0, 100), text: open.map(line => line.text).join('\n'), kind: 'memory', tags: [], scope: 'member', ownerId: id, authorId: id, workspace: '', sourceType: 'note', sourceKey: `note:${id}`, sourceLabel: 'Dream note', sourceRef: '', createdAt: open[0].at || '', updatedAt: open.at(-1).at || '' });
       }
     }
     return records;
   }
-  return { settings, setSettings, record, dream, pendingFor, mayRetry, nearlyFull, noteRecords, ownMemory };
+  return { settings, setSettings, shares, setShare, record, dream, pendingFor, mayRetry, nearlyFull, noteRecords, ownMemory };
 }

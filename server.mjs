@@ -696,6 +696,9 @@ const memoryLibrary = createMemoryService({
   emit: emitBridgeEvent,
   artifacts: () => artifacts.memoryRecords(),
   notes: () => dreams.noteRecords(),
+  sharesDreams: (memberId) => dreams.shares(memberId),
+  // A member that runs on another computer uses that computer's library.
+  localMember: async (memberId) => !(await resolveRemote({ squadStateDir }, memberId)),
 });
 // Dreaming (ADR-0293): between chats a member tidies its own memory in a
 // separate tool-free session on its own engine, through this memory library.
@@ -1036,7 +1039,8 @@ async function isMemberWorking(memberId) {
 const observerRunStarts = new Map();
 let observerAccountTransition = false;
 // The observer's isolated answer-only runtime, reused for dreams (ADR-0293).
-const dreamReview = createProjectObserverReview({ prepareAutohandRuntime: prepareProjectObserverRuntime, timeoutMs: 120_000 });
+// Not in plan mode: Claude Code moves a Haiku member to Sonnet there. Tools and MCP servers are empty either way.
+const dreamReview = createProjectObserverReview({ prepareAutohandRuntime: prepareProjectObserverRuntime, timeoutMs: 120_000, planMode: false });
 const projectObserver = new ProjectObserver({
   squadStateDir,
   getRuntimeState: projectObserverRuntimeState,

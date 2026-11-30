@@ -95,7 +95,7 @@ export async function runBlueprintObservation({cliPath,configPath,envVars={},mod
   });
 }
 
-export function createProjectObserverReview({prepareAutohandRuntime,readiness=assertHarnessReady,timeoutMs=90_000,execCommand=exec,runHarness=runExternalHarness,spawnProcess=spawnOwnedEngine}={}){
+export function createProjectObserverReview({prepareAutohandRuntime,readiness=assertHarnessReady,timeoutMs=90_000,execCommand=exec,runHarness=runExternalHarness,spawnProcess=spawnOwnedEngine,planMode=true}={}){
   // A caller with its own answer-only request (Dreaming, ADR-0293) passes its envelope.
   return async({member,workspace,observation,prompt,envelope,signal})=>{
     const assignment=harnessAssignmentFromAgent(member);
@@ -120,7 +120,7 @@ export function createProjectObserverReview({prepareAutohandRuntime,readiness=as
         args.push(prompt);
       }else if(assignment.id==='claude'){
         await requireFlags(executable,['--tools','--safe-mode','--strict-mcp-config','--no-session-persistence','--disable-slash-commands','--restricted'],{execCommand});
-        args=['-p',prompt,'--output-format','stream-json','--verbose','--include-partial-messages','--safe-mode','--restricted','--tools','','--disable-slash-commands','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--no-session-persistence','--permission-mode','plan'];
+        args=['-p',prompt,'--output-format','stream-json','--verbose','--include-partial-messages','--safe-mode','--restricted','--tools','','--disable-slash-commands','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--no-session-persistence','--permission-mode',planMode?'plan':'default'];
         if(assignment.model)args.push('--model',assignment.model);
       }else throw unsupportedObserver('This selected harness has no verified read-only project observation mode.');
       if(signal?.aborted)throw new Error('Project observation stopped.');

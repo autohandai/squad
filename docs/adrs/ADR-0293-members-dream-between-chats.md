@@ -106,6 +106,22 @@ Dreaming tidies the member's **private memory in the team store** (scope
   settings. `GET /api/memory/dreams/:id`, `PATCH …/settings`, and a
   read-only `squad_dream_log` tool on the existing autohand-squad MCP server
   read it; no second MCP server.
+- **Sharing** (asked for on 1 December: "they also share with each other
+  their dreams"): a line a dream adds carries `dream: true` and stays in the
+  dreamer's private scope. Which other members may read it is worked out on
+  every read, in the memory service's one authorization boundary, from the
+  dreamer's `share` choice or the squad default `shareDreams`, so turning it
+  off withdraws at once, by id too. On by default. Readers see the line and
+  "Shared from Eva's dreams" through the same memory tools; not titles, tags
+  or groups put on it, and they cannot change it. It is not put in their
+  prompt. Re-tensed, moved and removed lines follow the original; a line
+  rewritten by the person or a tool is no longer a dream line. Notes follow
+  the switch line by line: only lines a dream wrote or moved from a dream
+  line are shared, in a separate record without the engine-worded topic; a
+  private line moved into the same note is neither shown nor searchable. The
+  record, pointer lines and refused list are never shared. Members that run
+  on another computer are not readers. Dreams are never shown shared lines
+  and may quote only what was typed to that member, so nothing echoes.
 - **UI:** a Dreaming page in the member profile, after Memory: the five-line
   explainer in Squad's words, the one setting, and the record as divider
   rows with soft green and rose lines; refusals behind a text toggle. Settings
@@ -195,12 +211,10 @@ mode"). The init message still names Haiku. That Sonnet wrote the answer is
 inferred: Haiku's 20 non-thinking output tokens cannot hold the JSON that
 came back. What Haiku's own request was for is not known.
 
-Dropping plan mode for dreams would remove the swap: tools are already empty
-(`tools: []` and no MCP servers in the init message). It is not done here,
-because the observer shares the flag as a second guard and the change cannot
-be verified without a model call. Until then a Claude member set to Haiku
-pays Sonnet prices for each dream and the observer for each review; members
-on other models are not known to be affected.
+The owner decided on 1 December to drop plan mode for dreams only:
+`createProjectObserverReview` takes `planMode` (on for the observer, off for
+dreams, which pass `--permission-mode default`). Tools and MCP servers stay
+empty. The observer still pays the swap.
 
 The same demo wrote both added lines as the person's words, removed one line
 with their words as the reason, changed one past date, refused "I'm vegan."
@@ -237,3 +251,18 @@ replies were canned and its paste was a simulated paste event.
   changes, even if the provider recovers on its own; the page says to send
   a message or change the engine.
 - `dist/` is not rebuilt in this change; it is rebuilt when the lane merges.
+- Sharing on by default means something the person told one member, in
+  confidence, can be looked up by every other local member, on engines and
+  providers the person did not pick for that conversation. The page says so
+  beside the switch; nobody is asked first.
+- Sharing adds no path off this computer: cloud sync sends `team` lines,
+  backups and `squad_export_member` take a member's own lines, marketplace
+  and team files read MEMORY.md, and none of these see another member's
+  lines. Squad cannot stop a member repeating what it read: in a chat,
+  a channel that syncs, Telegram, or by saving it as team memory, which
+  cloud sync does send. The owner's "never leaves" holds for Squad's own
+  copying, not for what members say. A turn asked for from outside (relay,
+  a shared computer) by a local member can also read shared lines.
+- `squad_share_memory` is separate: a line shared that way stays shared.
+- Notes live only in the dream record, which backups do not include: a
+  line moved into a note is lost on restore. Not fixed here.

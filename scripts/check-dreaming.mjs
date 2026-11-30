@@ -23,6 +23,8 @@ import { createDreamScheduler, createDreams, dreamPrompt, parseDreamProposal, re
 import { createMemoryService } from '../server/memory/service.mjs';
 import { createTeamStore, TEAM_MEMORY_LIMIT } from '../server/team/store.mjs';
 import { createTeamService } from '../server/team/service.mjs';
+import { collectMemories } from '../server/memory/collect.mjs';
+import { createProjectObserverReview } from '../server/project-observer-review.mjs';
 
 let checks = 0;
 const ok = (value, message) => { assert.ok(value, message); checks++; };
@@ -372,6 +374,116 @@ try {
   eq(raw.version, 1);
 } finally {
   await rm(dir, { recursive: true, force: true });
+}
+
+// ── 5. Dreams leave Claude's plan mode; the observer keeps it ───────────
+{
+  const flags = '--tools --safe-mode --strict-mcp-config --no-session-persistence --disable-slash-commands --restricted';
+  const argsFor = async options => {
+    let seen;
+    const review = createProjectObserverReview({ ...options, readiness: async () => ({ executablePath: process.execPath, version: '1.0.0' }), execCommand: async () => ({ stdout: flags }), runHarness: async input => { seen = input.args; return { events: [{ type: 'message_end', content: '{}' }] }; } });
+    await review({ member: { id: 'eva', harness: { id: 'claude', model: 'haiku' } }, prompt: 'x', observation: { evidence: [] } });
+    return seen;
+  };
+  const observer = await argsFor({}), dream = await argsFor({ planMode: false });
+  eq(observer[observer.indexOf('--permission-mode') + 1], 'plan', 'the project observer is unchanged');
+  eq(dream[dream.indexOf('--permission-mode') + 1], 'default', 'a dream is not in plan mode, which moves Haiku to Sonnet');
+  eq(dream.filter((item, index) => item !== 'plan' && item !== 'default'), observer.filter(item => item !== 'plan' && item !== 'default'), 'nothing else differs');
+  eq([dream[dream.indexOf('--tools') + 1], dream[dream.indexOf('--mcp-config') + 1]], ['', '{"mcpServers":{}}'], 'still no tools and no MCP servers');
+}
+
+// ── 6. Sharing dreams with the owner's other local members ──────────────
+{
+  const root = await mkdtemp(join(tmpdir(), 'squad-dream-share-'));
+  try {
+    const teamStore = createTeamStore({ stateDir: root });
+    const people = [{ id: 'eva', name: 'Eva', harness: { id: 'claude' } }, { id: 'noah', name: 'Noah', harness: { id: 'codex' } }, { id: 'away', name: 'Away' }];
+    let dreams, answer = {}, failShare = false, seen;
+    const library = createMemoryService({ stateDir: root, rootDir: root, agentsDir: join(root, 'agents'), members: async () => people, teamStore, vectorClient: { request: async () => { throw new Error('none'); }, close() {} },
+      notes: () => dreams.noteRecords(), sharesDreams: async id => { if (failShare) throw new Error('unreadable'); return dreams.shares(id); }, localMember: async id => id !== 'away' });
+    const runs = [];
+    dreams = createDreams({ stateDir: root, library, teamStore, runs: () => runs, member: async id => people.find(item => item.id === id), review: async input => { seen = input; return JSON.stringify(answer); }, now: () => Date.parse('2026-12-01T09:00:00Z') });
+    const say = (agentId, text, minute) => runs.push({ id: `${agentId}${minute}`, agentId, kind: 'chat', person: true, status: 'completed', startedAt: new Date(Date.parse('2026-12-01T08:00:00Z') + minute * MIN).toISOString(), personPrompt: text });
+    const eva = { memberId: 'eva' }, noah = { memberId: 'noah' }, away = { memberId: 'away' };
+    const secretPlan = await library.remember({ text: 'Private: my review is on Monday.', scope: 'me' }, eva);
+    say('eva', 'Exports go to the archive bucket. I’m vegan. The trip is on 2 November 2026. Deploys need two reviewers.', 1);
+    answer = { add: [{ text: 'Exports go to the archive bucket.' }, { text: 'I’m vegan.' }, { text: 'The trip is on 2 November 2026.' }], note: [{ topic: 'Deploys', text: 'Deploys need two reviewers.' }] };
+    await dreams.dream('eva', 'idle');
+    const texts = async (actor, query = '') => (await library.list({ actor, query })).records.map(item => item.text).sort();
+    const find = async (actor, text) => (await library.list({ actor })).records.find(item => item.text === text);
+
+    eq(await dreams.shares('eva'), true, 'sharing is on unless switched off');
+    eq(await texts(noah), ['Deploys need two reviewers.', 'Exports go to the archive bucket.', 'I’m vegan.', 'The trip is on 2 November 2026.'].sort(), 'another local member reads the lines Eva’s dream added, and the note line it wrote');
+    ok(!(await texts(noah)).includes(secretPlan.text), 'never a line the dream did not add');
+    eq(await texts(noah, 'private review'), [], 'nor can a search find it');
+    eq(await texts(away), [], 'a member that runs on another computer reads none');
+    const line = await find(noah, 'I’m vegan.');
+    eq(line.sourceLabel, 'Shared from Eva’s dreams', 'attributed to the dreamer');
+    eq((await library.get(line.id, noah)).text, 'I’m vegan.', 'and readable by id');
+    for (const [name, attempt] of [['update', () => library.update(line.id, 'I eat everything.', noah)], ['forget', () => library.forget(line.id, noah)], ['curate', () => library.curate(line.id, { title: 'x' }, noah)], ['share on', () => library.share(line.id, 'away', noah)]]) { await assert.rejects(attempt(), undefined, name); checks++; }
+    eq((await find(eva, 'I’m vegan.')).sourceLabel, 'Squad MCP', 'the dreamer’s own view is unchanged');
+    eq((await library.list({})).records.filter(item => item.text === 'Deploys need two reviewers.').length, 1, 'the person’s library shows a note once');
+
+    await library.curate(line.id, { title: 'Surgery prep', tags: ['hospital'] });
+    ok(!JSON.stringify(await library.get(line.id, noah)).match(/Surgery|hospital/), 'a title or tag added to a shared line is not shared');
+    eq(await texts(noah, 'hospital'), [], 'nor searchable by readers');
+    // Through the same MCP tools, and never in another member's prompt by itself.
+    const team = createTeamService({ stateDir: root, rootDir: process.cwd(), bridgeUrl: 'http://127.0.0.1:1', members: async () => people, memoryLibrary: () => library, dreams: () => dreams, emit: () => {} });
+    const work = await team.openWork({ memberId: 'noah', runId: 'r' });
+    const mcp = async (name, args) => (await team.dispatch(work.mcpServer.env.AUTOHAND_SQUAD_TEAM_TOKEN, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }));
+    ok((await mcp('squad_search_memory', { query: 'vegan' })).structuredContent.memories.some(item => item.source === 'Shared from Eva’s dreams'), 'squad_search_memory finds it, attributed');
+    eq((await mcp('squad_read_memory', { id: line.id })).structuredContent.text, 'I’m vegan.', 'squad_read_memory reads it');
+    ok((await mcp('squad_forget', { id: line.id })).isError && (await mcp('squad_update_memory', { id: line.id, text: 'No longer.' })).isError, 'and the writing tools refuse it');
+    ok(!work.instructions.includes('vegan'), 'it is not put in the other member’s prompt');
+    eq((await mcp('squad_dream_log', {})).structuredContent.runs.length, 0, 'the dream record and its refused list are the member’s own');
+
+    // No echo: what Noah reads is not the person's words to Noah.
+    say('noah', 'Please book the room.', 2);
+    answer = { add: [{ text: 'I’m vegan.' }, { text: 'Exports go to the archive bucket.' }] };
+    const echo = await dreams.dream('noah', 'idle');
+    ok(!seen.prompt.includes('vegan') && !JSON.stringify(seen.envelope).includes('vegan'), 'a dream is not shown other members’ shared lines');
+    eq([echo.added.length, echo.rejected.map(item => item.reason)], [0, ['not the person\'s own words', 'not the person\'s own words']], 'and cannot save them as the person’s words');
+
+    // Re-tensing, moving and removing follow the original.
+    const ids = Object.fromEntries((await teamStore.memoryFor('eva')).map(entry => [entry.text, entry.id]));
+    say('eva', 'Forget the archive bucket. I am not vegan any more. Exports go to the archive bucket no longer.', 3);
+    answer = { pastTense: [{ id: ids['The trip is on 2 November 2026.'], text: 'The trip was on 2 November 2026.' }], remove: [{ id: ids['Exports go to the archive bucket.'], because: 'Forget the archive bucket' }], move: [{ id: ids['I’m vegan.'], topic: 'Food' }, { id: secretPlan.id, topic: 'Food' }] };
+    await dreams.dream('eva', 'idle');
+    const after = await texts(noah);
+    ok(after.includes('The trip was on 2 November 2026.') && !after.includes('The trip is on 2 November 2026.'), 'a re-tensed line changes for readers');
+    ok(!after.includes('Exports go to the archive bucket.'), 'a removed line is gone for readers');
+    ok(after.includes('I’m vegan.'), 'a moved dream line stays readable, in its note');
+    ok(!after.some(text => text.includes('Private:')), 'a private line moved into the same note stays private');
+    eq(await texts(noah, 'Private Monday'), [], 'and cannot be found through the shared part of that note');
+    ok((await library.list({ actor: eva, query: 'Private Monday' })).records.length > 0, 'while Eva still reads all of it');
+    await library.update(ids['The trip is on 2 November 2026.'], 'The trip was for my surgery.');
+    ok(!(await texts(noah)).some(text => text.includes('surgery')), 'a line the person rewrites is theirs, and no longer shared');
+
+    // Off withdraws at once, by id as well; per member, or for the squad; unreadable settings share nothing.
+    const held = (await library.list({ actor: noah })).records[0];
+    await dreams.setShare('eva', false);
+    eq(await texts(noah), [], 'switching off withdraws what was already shared');
+    await assert.rejects(library.get(held.id, noah), /not available/); checks++;
+    ok((await texts(eva)).length > 0, 'and leaves the dreamer’s own memory alone');
+    await dreams.setShare('eva', null);
+    ok((await texts(noah)).length > 0, 'following the squad default shares again');
+    await library.updateSettings({ shareDreams: false });
+    eq([await dreams.shares('eva'), await texts(noah)], [false, []], 'the squad default off withdraws everyone’s');
+    await dreams.setShare('eva', true);
+    ok((await texts(noah)).length > 0, 'a member’s own choice wins');
+    failShare = true; eq(await texts(noah), [], 'when the choice cannot be read, nothing is shared'); failShare = false;
+    people.splice(0, 1, { ...people[0], removed: true });
+    eq(await texts(noah), [], 'a removed member’s lines are withdrawn');
+    people.splice(0, 1, { ...people[0], removed: false });
+
+    // The ways out of this computer read the store by scope, where sharing changes nothing.
+    const saved = (await teamStore.read()).memory;
+    eq(saved.filter(entry => entry.scope === 'team').length, 0, 'cloud sync sends team lines; sharing makes none');
+    ok(saved.every(entry => entry.scope === 'member' && entry.memberId === 'eva'), 'every shared line is still Eva’s private line');
+    const backup = await collectMemories({ members: async () => [people[1]], teamStore: { read: async () => ({ memory: saved.filter(entry => entry.scope === 'member' && entry.memberId === 'noah') }) }, settings: { team: true }, agentsDir: root });
+    eq(backup.records.length, 0, 'a backup of the reader holds none of it');
+    eq((await teamStore.memoryFor('noah')).length, 0, 'nor does the memory put in the reader’s prompt');
+  } finally { await rm(root, { recursive: true, force: true }); }
 }
 
 console.log(`dreaming: ${checks} checks passed`);

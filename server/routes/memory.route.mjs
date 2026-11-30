@@ -22,7 +22,8 @@ export async function handle(req, res, url, ctx) {
     } else if (/^\/api\/memory\/dreams\/[^/]+\/settings$/.test(path) && req.method === 'PATCH') {
       if (!ctx.dreams) throw Object.assign(new Error('Dreaming is not available in this runtime.'), { status: 503 });
       const body = await ctx.readBody(req);
-      data = await ctx.dreams.setSettings(decodeURIComponent(path.split('/').at(-2)), body?.settings ?? null);
+      const memberId = decodeURIComponent(path.split('/').at(-2));
+      data = 'share' in (body || {}) ? { share: await ctx.dreams.setShare(memberId, body.share) } : await ctx.dreams.setSettings(memberId, body?.settings ?? null);
     }
     else if (path === '/api/memory/groups' && req.method === 'POST') { data = await memory.group(await ctx.readBody(req)); status = 201; }
     else if (/^\/api\/memory\/groups\/[^/]+$/.test(path) && req.method === 'DELETE') data = await memory.removeGroup(decodeURIComponent(path.split('/').at(-1)));
