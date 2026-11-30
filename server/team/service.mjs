@@ -226,6 +226,12 @@ const TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "squad_dream_log",
+    description: "Read your Dreaming record: when you last tidied your memory between chats, what each run added, removed, moved into notes or had rejected by Squad's checks, and your note topics. Read-only; notes themselves are found with squad_search_memory. To change a memory, the person tells you and you use squad_remember, squad_update_memory or squad_forget.",
+    inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 20 } }, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "squad_share_memory",
     description: "Share a memory you own or authored with a named teammate, or revoke that explicit share. Does not send a message or change the original scope. Use squad_message when they should act on it.",
     inputSchema: { type: "object", properties: { id: { type: "string", maxLength: 256 }, teammate_id: { type: "string", maxLength: 256 }, revoke: { type: "boolean" } }, required: ["id", "teammate_id"], additionalProperties: false },
@@ -459,7 +465,7 @@ export function teamInstructions({ memory = [], memberId = "", depth = 0 } = {})
   return sections.join("\n\n");
 }
 
-export function createTeamService({ replyEmail = null, emailPolicyFor = null, reportFeedback = null, recipes = null, stateDir, rootDir, bridgeUrl, nodePath = process.execPath, members, isBusy, deliver, runAction, assignTask, getProfile, getWorkPlan, getModels, setFallbacks, setAvatar, memoryLibrary, artifacts, ownedData, manageMembers, channels = {}, chats = null, askPerson = null, emit = () => {} }) {
+export function createTeamService({ replyEmail = null, emailPolicyFor = null, reportFeedback = null, recipes = null, stateDir, rootDir, bridgeUrl, nodePath = process.execPath, members, isBusy, deliver, runAction, assignTask, getProfile, getWorkPlan, getModels, setFallbacks, setAvatar, memoryLibrary, dreams = () => null, artifacts, ownedData, manageMembers, channels = {}, chats = null, askPerson = null, emit = () => {} }) {
   const store = createTeamStore({ stateDir });
   const sessions = new Map();
   const byToken = new Map();
@@ -773,6 +779,12 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
           const entry = library ? await library.update(args.id, args.text, { memberId: session.memberId, workspace: session.workspace }) : await store.updateMemory(args.id, args.text, { actorId: session.memberId });
           emit("team.memory.changed", { memberId: session.memberId, id: entry.id });
           return text({ updated: entry.id, text: entry.text, scope: entry.scope });
+        }
+        case "squad_dream_log": {
+          const log = dreams?.();
+          if (!log) return failure("Dreaming is not available in this Squad.");
+          const record = await log.record(session.memberId);
+          return text({ settings: record.settings, checkpoint: record.checkpoint || null, notes: Object.keys(record.notes), runs: record.runs.slice(0, args.limit || 5) });
         }
         case "squad_search_memory":
         case "squad_memory_graph":

@@ -35,6 +35,7 @@ import { recipeStoreFor } from "./server/recipes/store.mjs";
 import { AUTOHAND_TEAM_WAIT_SECONDS, TEAM_MCP_SERVER_NAME, createTeamService, teamMessagePrompt } from "./server/team/service.mjs";
 import { createSquadManagement } from './server/team/member-management.mjs';
 import { createMemoryService } from "./server/memory/service.mjs";
+import { createDreams, createDreamScheduler } from "./server/memory/dreams.mjs";
 import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
 import { createSquadCloud } from "./server/squad-cloud/service.mjs";
@@ -616,6 +617,7 @@ const team = createTeamService({
   bridgeUrl: privateOwnerContext.publicUrl,
   members: teamMembers,
   memoryLibrary: () => memoryLibrary,
+  dreams: () => dreams,
   artifacts,
   ownedData,
   // Email replies (ADR-0267): sent through this bridge's /api/mail/reply, under the member's rules.
@@ -693,7 +695,26 @@ const memoryLibrary = createMemoryService({
   members: async () => Object.entries((await readChannelsState())?.agentChannelAccess || {}).filter(([id]) => !isUtilityAgent(id)).map(([id, access]) => ({ ...access.agent, id, removed: Boolean(access.removed) })),
   emit: emitBridgeEvent,
   artifacts: () => artifacts.memoryRecords(),
+  notes: () => dreams.noteRecords(),
 });
+// Dreaming (ADR-0293): between chats a member tidies its own memory in a
+// separate tool-free session on its own engine, through this memory library.
+const dreams = createDreams({
+  stateDir: squadStateDir, library: memoryLibrary, teamStore: team.store, runs: () => runs.values(),
+  member: async (memberId) => { const access = await agentChannelActions.memberAccess(memberId).catch(() => null); return access?.agent && !access.removed ? { ...access.agent, id: memberId } : null; },
+  review: (input) => dreamReview(input),
+  emit: (type, data) => { emitBridgeEvent(type, data); if (type === "member.dreamed") memoryLibrary.invalidate(); },
+});
+const dreamScheduler = createDreamScheduler({
+  members: async () => Object.entries((await readChannelsState())?.agentChannelAccess || {}).filter(([id, access]) => !isUtilityAgent(id) && access?.agent && !access.removed).map(([id]) => id),
+  settingsFor: (memberId) => dreams.settings(memberId),
+  pendingFor: (memberId) => dreams.pendingFor(memberId),
+  nearlyFull: () => dreams.nearlyFull(),
+  isBusy: (memberId) => isMemberBusy(memberId),
+  dream: (memberId, trigger) => dreams.dream(memberId, trigger),
+  onError: (error) => logEvent(SEVERITY.WARN, `dream not run: ${error?.message || error}`, { "event.name": "member.dream.warn" }),
+});
+let dreamTimer = null;
 bridgeEvents.on("team.memory.changed", () => memoryLibrary.invalidate());
 bridgeEvents.on("artifacts.changed", () => memoryLibrary.invalidate());
 const cloud = createSquadCloud({ stateDir: squadStateDir, store: team.store, readIdentityToken: () => {
@@ -1013,6 +1034,8 @@ async function isMemberWorking(memberId) {
 
 const observerRunStarts = new Map();
 let observerAccountTransition = false;
+// The observer's isolated answer-only runtime, reused for dreams (ADR-0293).
+const dreamReview = createProjectObserverReview({ prepareAutohandRuntime: prepareProjectObserverRuntime, timeoutMs: 120_000 });
 const projectObserver = new ProjectObserver({
   squadStateDir,
   getRuntimeState: projectObserverRuntimeState,
@@ -4860,6 +4883,7 @@ function shutdownServer() {
   shuttingDown = true;
   computerUse.close();
   projectObserver.stop();
+  if (dreamTimer) clearInterval(dreamTimer);
   logEvent(SEVERITY.INFO, "bridge shutting down");
   void runHistory.flush();
   void otel.close();
@@ -8350,6 +8374,10 @@ function withTeamReceipts(result, receipts = []) {
   return { ...result, reply: [String(result.reply || "").trim(), ...lines].filter(Boolean).join("\n\n"), channelActions: [...(Array.isArray(result.channelActions) ? result.channelActions : []), ...receipts] };
 }
 
+function boundedPasted(value) {
+  return (Array.isArray(value) ? value : []).filter(item => typeof item === "string" && item).slice(0, 20).map(item => item.slice(0, 20000));
+}
+
 function beginChatRun(payload, workId, startedAt) {
   assertTaskNotDeleted(payload);
   const assignment = harnessAssignmentFromAgent(payload.agent);
@@ -8367,6 +8395,8 @@ function beginChatRun(payload, workId, startedAt) {
     requestId: String(payload.requestId || ""),
     person: isPersonTurn(payload),
     personPrompt: String(payload.personPrompt || "").slice(0, 20000),
+    // What the person pasted into that message: Dreaming never quotes it (ADR-0293).
+    personPasted: boundedPasted(payload.personPasted),
     mode: "chat",
     kind: "chat",
     // The caller's id for this turn (a channel reply's message id), so a
@@ -8726,6 +8756,9 @@ async function executeChatTurnInner(payload, options = {}) {
   try { return await executeChatTurnOnEngine(payload, options); }
   finally {
     if (memberId && payload?.dryRun !== true) void memberFiles.recordTurn({ memberId, roots: memberFileRoots(payload), since }).catch(error => logEvent(SEVERITY.WARN, `member files not recorded: ${error.message}`, { "event.name": "member.files.warn" }));
+    // After every turn or once memory is nearly full, per the member's Dreaming setting (ADR-0293);
+    // a moment later, so the finished turn no longer reads as work in progress.
+    if (memberId && payload?.dryRun !== true && isPersonTurn(payload) && privateOwnerContext.canWrite) setTimeout(() => void dreamScheduler.noteTurn(memberId).catch(() => {}), 2000).unref?.();
   }
 }
 
@@ -8947,6 +8980,8 @@ function routeContext() {
     vault,
     team,
     memoryLibrary,
+    dreams,
+    dreamScheduler,
     artifacts,
     memberFiles,
     cloud,
@@ -10147,6 +10182,7 @@ server.listen(port, host, () => {
   console.log(`autohandSWE listening on http://${host}:${port}`);
   loadRoutePlugins(routeContext(), { log: console.log }).catch((error) => console.error(`route plug-ins failed: ${error?.message || error}`));
   if (privateOwnerContext.canWrite) projectObserver.start().catch(error => console.error(`project observer could not start: ${error.message}`));
+  if (privateOwnerContext.canWrite) { dreamTimer = setInterval(() => void dreamScheduler.tick().catch(() => {}), 60_000); dreamTimer.unref?.(); }
   logEvent(SEVERITY.INFO, `bridge listening on http://${host}:${port}`, {
     "server.address": host,
     "server.port": port,

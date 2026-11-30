@@ -96,7 +96,8 @@ export async function runBlueprintObservation({cliPath,configPath,envVars={},mod
 }
 
 export function createProjectObserverReview({prepareAutohandRuntime,readiness=assertHarnessReady,timeoutMs=90_000,execCommand=exec,runHarness=runExternalHarness,spawnProcess=spawnOwnedEngine}={}){
-  return async({member,workspace,observation,prompt,signal})=>{
+  // A caller with its own answer-only request (Dreaming, ADR-0293) passes its envelope.
+  return async({member,workspace,observation,prompt,envelope,signal})=>{
     const assignment=harnessAssignmentFromAgent(member);
     const scratch=await mkdtemp(join(tmpdir(),'squad-project-review-'));
     try{
@@ -106,7 +107,7 @@ export function createProjectObserverReview({prepareAutohandRuntime,readiness=as
         const runtime=await prepareAutohandRuntime({member,workspace});
         if(!runtime?.cliPath||!runtime.configPath)throw unsupportedObserver('An isolated Autohand configuration is required for project observation.');
         await requireFlags(runtime.cliPath,['--answer-only','--client-context','--restricted'],{execCommand});
-        return await runBlueprintObservation({...runtime,workspace:scratch,envelope:blueprintObservationEnvelope(member,observation),signal,timeoutMs,spawnProcess});
+        return await runBlueprintObservation({...runtime,workspace:scratch,envelope:envelope||blueprintObservationEnvelope(member,observation),signal,timeoutMs,spawnProcess});
       }
       const ready=await readiness(assignment);const executable=ready.executablePath;
       let args;

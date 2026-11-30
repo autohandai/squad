@@ -14,6 +14,16 @@ export async function handle(req, res, url, ctx) {
     else if (path === '/api/memory/settings' && req.method === 'GET') data = await memory.settings();
     else if (path === '/api/memory/settings' && req.method === 'PATCH') data = await memory.updateSettings(await ctx.readBody(req));
     else if (path === '/api/memory/reindex' && req.method === 'POST') data = await memory.reindex();
+    // Dreaming (ADR-0293): a member's record (read-only) and its own setting; null follows the squad default.
+    else if (/^\/api\/memory\/dreams\/[^/]+$/.test(path) && req.method === 'GET') {
+      if (!ctx.dreams) throw Object.assign(new Error('Dreaming is not available in this runtime.'), { status: 503 });
+      const memberId = decodeURIComponent(path.split('/').at(-1));
+      data = { ...await ctx.dreams.record(memberId), running: Boolean(ctx.dreamScheduler?.running(memberId)) };
+    } else if (/^\/api\/memory\/dreams\/[^/]+\/settings$/.test(path) && req.method === 'PATCH') {
+      if (!ctx.dreams) throw Object.assign(new Error('Dreaming is not available in this runtime.'), { status: 503 });
+      const body = await ctx.readBody(req);
+      data = await ctx.dreams.setSettings(decodeURIComponent(path.split('/').at(-2)), body?.settings ?? null);
+    }
     else if (path === '/api/memory/groups' && req.method === 'POST') { data = await memory.group(await ctx.readBody(req)); status = 201; }
     else if (/^\/api\/memory\/groups\/[^/]+$/.test(path) && req.method === 'DELETE') data = await memory.removeGroup(decodeURIComponent(path.split('/').at(-1)));
     else if (path === '/api/memory/links' && req.method === 'POST') { data = await memory.relate(await ctx.readBody(req)); status = 201; }

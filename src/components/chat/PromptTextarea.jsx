@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
  * mention insert, clear on send) it passes a new `value`; the field adopts it
  * whenever it differs from what the field last reported.
  */
-export const PromptTextarea = forwardRef(function PromptTextarea({ value = "", onDraft, onKeyDown, onSelect, onClick, onKeyUp, control: Control = Textarea, ...props }, ref) {
+export const PromptTextarea = forwardRef(function PromptTextarea({ value = "", onDraft, onKeyDown, onSelect, onClick, onKeyUp, onPaste, onPasteText, control: Control = Textarea, ...props }, ref) {
   const [local, setLocal] = useState(value);
   const lastReported = useRef(value);
   const innerRef = useRef(null);
@@ -50,6 +50,12 @@ export const PromptTextarea = forwardRef(function PromptTextarea({ value = "", o
         report(event.currentTarget);
       }}
       onSelect={onSelect}
+      // Pasted text is reported apart from what was typed (ADR-0293).
+      onPaste={(event) => {
+        const text = event.clipboardData?.getData("text/plain") || "";
+        if (text.trim()) onPasteText?.(text);
+        onPaste?.(event);
+      }}
       {...props}
     />
   );

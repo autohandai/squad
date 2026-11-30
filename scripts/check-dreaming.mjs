@@ -1,0 +1,314 @@
+// Dreaming (ADR-0293): a member tidies its own memory between chats, in a
+// session of its own, and fixed checks decide what it may save.
+//
+//   1. The rules: what it adds quotes the person's own typed words (pasted
+//      text, replies and other members never count), it never rewrites a
+//      line except to put a passed date in the past tense, moves are word
+//      for word into a topic note with one pointer line per topic, and size
+//      limits hold. A rejected proposal is logged, never applied.
+//   2. When it runs, on a fake clock: idle for N minutes (15 by default),
+//      after every turn, once memory is nearly full, never twice at once
+//      for one member, never while the member is busy, never when off.
+//   3. The record: each run is logged with what was added, removed, moved
+//      and rejected; the checkpoint moves only when the run succeeded; the
+//      changes go through the same memory service the squad_* MCP tools use,
+//      and notes are collected into the memory library.
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { DEFAULT_DREAMING, memoryNearlyFull, normalizeDreamSettings, notePointer, noteTopic, typedText, validateDream } from '../src/lib/dreaming.js';
+import { createDreamScheduler, createDreams, dreamPrompt, parseDreamProposal } from '../server/memory/dreams.mjs';
+import { createMemoryService } from '../server/memory/service.mjs';
+import { createTeamStore, TEAM_MEMORY_LIMIT } from '../server/team/store.mjs';
+import { createTeamService } from '../server/team/service.mjs';
+
+let checks = 0;
+const ok = (value, message) => { assert.ok(value, message); checks++; };
+const eq = (actual, expected, message) => { assert.deepEqual(actual, expected, message); checks++; };
+
+// ── 1. Settings ─────────────────────────────────────────────────────────
+eq(DEFAULT_DREAMING, { mode: 'idle', idleMinutes: 15 }, 'idle for 15 minutes is the default');
+eq(normalizeDreamSettings({ mode: 'turn' }), { mode: 'turn', idleMinutes: 15 }, 'after every turn keeps the default interval');
+eq(normalizeDreamSettings({ mode: 'idle', idleMinutes: 45 }), { mode: 'idle', idleMinutes: 45 }, 'the interval is configurable');
+eq(normalizeDreamSettings({ mode: 'idle', idleMinutes: 0 }), { mode: 'idle', idleMinutes: 1 }, 'at least one minute');
+eq(normalizeDreamSettings({ mode: 'idle', idleMinutes: 99999 }), { mode: 'idle', idleMinutes: 1440 }, 'at most a day');
+eq(normalizeDreamSettings({ mode: 'sometimes' }, { mode: 'off', idleMinutes: 20 }), { mode: 'off', idleMinutes: 20 }, 'an unknown mode falls back to the default given');
+ok(memoryNearlyFull(Math.ceil(TEAM_MEMORY_LIMIT * 0.9), TEAM_MEMORY_LIMIT), 'nine tenths of the limit is nearly full');
+ok(!memoryNearlyFull(10, TEAM_MEMORY_LIMIT), 'ten lines is not nearly full');
+
+// ── 2. Only the person's typed words ────────────────────────────────────
+const pasteBlock = 'Error: build failed at step 4 because the cache was stale';
+eq(typedText(`My dog is called Pixel.\n${pasteBlock}\nPlease keep replies short.`, [pasteBlock]).replace(/\s+/g, ' ').trim(), 'My dog is called Pixel. Please keep replies short.', 'pasted text is taken out of what the person typed');
+eq(typedText('Nothing pasted here', []), 'Nothing pasted here');
+eq(typedText('Pasted only', ['Pasted only']).trim(), '', 'a message that is all paste has no typed words');
+
+const today = '2026-11-30';
+const memory = [
+  { id: 'tm_1', text: 'I am flying to Sydney on 3 November 2026.' },
+  { id: 'tm_2', text: 'The launch is on 12 December 2026.' },
+  { id: 'tm_3', text: 'Use the staging bucket for exports.' },
+  { id: 'tm_4', text: 'The design review is every Tuesday at 10am with Ana and Tom.' },
+  { id: 'tm_5', text: `${'Travel'}: see the note “Travel”.` },
+  { id: 'tm_6', text: 'The offsite is on 1 October 2026 in Napier.' },
+];
+const typed = [
+  'Please keep replies short and in plain English.',
+  'We stopped using the staging bucket, exports go to the archive bucket now.',
+  'My partner Sam is allergic to peanuts, so no peanut recipes.',
+];
+const notes = { Travel: ['Book aisle seats on long flights.'] };
+const result = validateDream({
+  today, memory, notes, typed,
+  proposal: {
+    add: [
+      { text: 'Please keep replies short and in plain English.' },                // verbatim: kept
+      { text: 'Igor prefers short replies.' },                                     // a paraphrase: rejected
+      { text: 'Error: build failed at step 4 because the cache was stale' },      // pasted, not typed: rejected
+      { text: 'short' },                                                           // too short to be a memory
+      { text: 'Please keep replies short and in plain English.' },                // same again: rejected
+    ],
+    remove: [
+      { id: 'tm_3', because: 'We stopped using the staging bucket' },              // out of date, with the person's words: kept
+      { id: 'tm_4', because: 'the review moved' },                                 // reason not in typed text: rejected
+      { id: 'tm_404', because: 'We stopped using the staging bucket' },            // no such line
+      { id: 'tm_5', because: 'We stopped using the staging bucket' },              // a note pointer stays while its note does
+    ],
+    pastTense: [
+      { id: 'tm_1', text: 'I was flying to Sydney on 3 November 2026.' },          // passed date, is/am→was: kept
+      { id: 'tm_2', text: 'The launch was on 12 December 2026.' },                 // date not passed: rejected
+      { id: 'tm_6', text: 'The offsite was on 1 October 2026 in Rotorua.' },     // rewrites a word too: rejected
+    ],
+    move: [
+      { id: 'tm_4', topic: 'Meetings' },                                           // moved word for word
+      { id: 'tm_1', topic: 'Travel' },                                             // already changed this run: rejected
+    ],
+    note: [
+      { topic: 'Family', text: 'My partner Sam is allergic to peanuts' },          // verbatim into a note
+      { topic: 'Family', text: 'Sam hates peanuts' },                              // paraphrase: rejected
+      { topic: '../../etc', text: 'My partner Sam is allergic to peanuts' },        // a topic is cleaned to words
+    ],
+  },
+});
+eq(result.add.map(item => item.text), ['Please keep replies short and in plain English.'], 'only the verbatim typed quote is added');
+eq(result.remove.map(item => item.id), ['tm_3'], 'removal needs the person\'s own words saying it is out of date');
+eq(result.tense, [{ id: 'tm_1', from: memory[0].text, to: 'I was flying to Sydney on 3 November 2026.' }], 'only a passed date is put in the past tense, and nothing else changes');
+eq(result.move, [{ id: 'tm_4', topic: 'Meetings', text: memory[3].text }], 'a move carries the line word for word, never the model\'s wording');
+eq(result.note.map(item => [item.topic, item.text]), [['Family', 'My partner Sam is allergic to peanuts'], ['etc', 'My partner Sam is allergic to peanuts']], 'a note line quotes the person; a topic is cleaned to plain words');
+const reasons = result.rejected.map(item => `${item.kind}:${item.reason}`);
+for (const expected of ['add:not the person\'s own words', 'add:too short', 'add:already remembered', 'remove:not the person\'s own words', 'remove:no such memory', 'remove:points to a note', 'pastTense:the date has not passed', 'pastTense:changes more than the tense', 'move:already changed in this run', 'note:not the person\'s own words']) {
+  ok(reasons.includes(expected), `rejected and logged: ${expected} (got ${reasons.join(', ')})`);
+}
+eq(result.rejected.filter(item => item.kind === 'add').length, 4, 'every rejected add is logged');
+eq(notePointer('Travel'), memory[4].text, 'one pointer line per topic, in one fixed wording');
+eq(noteTopic('  meetings & 1:1s!! '), 'meetings 1 1s', 'topics are plain words');
+eq(noteTopic('x'.repeat(80)).length, 40, 'topics are short');
+
+// Limits.
+const many = validateDream({ today, memory: [], notes: {}, typed: ['one two three four five six seven eight nine ten'], proposal: { add: Array.from({ length: 40 }, (_, i) => ({ text: `one two three ${i}` })) } });
+ok(many.rejected.some(item => item.reason === 'too many changes in one run'), 'a run makes at most a bounded number of changes');
+const long = 'word '.repeat(150).trim();
+eq(validateDream({ today, memory: [], notes: {}, typed: [long], proposal: { add: [{ text: long }] } }).rejected[0]?.reason, 'longer than a memory line', 'a line over the memory limit is refused (move detail to a note instead)');
+const secret = 'my api key is sk-abcdefghijklmnopqrstuvwxyz123456';
+eq(validateDream({ today, memory: [], notes: {}, typed: [secret], proposal: { add: [{ text: secret }] } }).rejected[0]?.reason, 'looks like a secret', 'secrets are never remembered, even when typed');
+const fullNotes = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Topic ${i}`, ['a line']]));
+eq(validateDream({ today, memory: [{ id: 'm', text: 'A detail to move somewhere' }], notes: fullNotes, typed: [], proposal: { move: [{ id: 'm', topic: 'One more' }] } }).rejected[0]?.reason, 'too many notes', 'topics are bounded');
+eq(validateDream({ today, memory: [], notes: {}, typed: [], proposal: 'nonsense' }).rejected, [], 'an empty or malformed proposal changes nothing');
+
+// Parsing the engine's answer.
+eq(parseDreamProposal('```json\n{"add":[{"text":"x"}]}\n```'), { add: [{ text: 'x' }] });
+eq(parseDreamProposal({ result: { add: [] } }), { add: [] }, 'the Blueprint answer shape');
+assert.throws(() => parseDreamProposal('I tidied things up!'), /no structured/); checks++;
+ok(dreamPrompt({ member: { name: 'Eva' }, memory, notes, typed, today, nearlyFull: true }).includes('nearly full'), 'the prompt says when memory is nearly full');
+
+// ── 3. When it runs (fake clock) ────────────────────────────────────────
+const MIN = 60_000;
+function fakeScheduler({ mode = 'idle', idleMinutes = 15, pending = { count: 1, lastAt: 0 }, full = false, busy = false, slow = false } = {}) {
+  let t = 0;
+  const started = [];
+  let release;
+  const scheduler = createDreamScheduler({
+    now: () => t,
+    members: async () => ['eva'],
+    settingsFor: async () => ({ mode, idleMinutes }),
+    pendingFor: async () => pending,
+    nearlyFull: async () => full,
+    isBusy: () => busy,
+    dream: async (id, trigger) => { started.push(trigger); if (slow) await new Promise(done => { release = done; }); },
+  });
+  return { scheduler, started, advance: ms => { t += ms; }, set: patch => Object.assign(pending, patch), release: () => release?.(), setBusy: value => { busy = value; } };
+}
+{
+  const f = fakeScheduler();
+  await f.scheduler.tick(); eq(f.started, [], 'idle: nothing before the quiet time');
+  f.advance(14 * MIN); await f.scheduler.tick(); eq(f.started, [], 'idle: not at 14 minutes');
+  f.advance(1 * MIN); await f.scheduler.tick(); eq(f.started, ['idle'], 'idle: runs after 15 quiet minutes');
+  f.set({ count: 0 }); f.advance(30 * MIN); await f.scheduler.tick(); eq(f.started, ['idle'], 'idle: nothing new from the person, nothing to do');
+  await f.scheduler.noteTurn('eva'); eq(f.started, ['idle'], 'idle: a turn does not start one by itself');
+}
+{
+  const f = fakeScheduler({ idleMinutes: 45 });
+  f.advance(15 * MIN); await f.scheduler.tick(); eq(f.started, [], 'a 45-minute setting waits past 15');
+  f.advance(30 * MIN); await f.scheduler.tick(); eq(f.started, ['idle'], 'and runs at 45');
+}
+{
+  const f = fakeScheduler({ mode: 'turn' });
+  await f.scheduler.noteTurn('eva'); eq(f.started, ['turn'], 'every turn: runs when a turn ends');
+  f.advance(60 * MIN); await f.scheduler.tick(); eq(f.started, ['turn'], 'every turn: the idle clock does not also run it');
+}
+{
+  const f = fakeScheduler({ full: true });
+  await f.scheduler.noteTurn('eva'); eq(f.started, ['full'], 'nearly full: runs at the end of a turn without waiting for quiet');
+}
+{
+  const f = fakeScheduler({ mode: 'off', full: true });
+  f.advance(60 * MIN); await f.scheduler.tick(); await f.scheduler.noteTurn('eva'); eq(f.started, [], 'off means off, even when memory is nearly full');
+}
+{
+  const f = fakeScheduler({ busy: true });
+  f.advance(60 * MIN); await f.scheduler.tick(); eq(f.started, [], 'never while the member is working');
+  f.setBusy(false); await f.scheduler.tick(); eq(f.started, ['idle'], 'and runs once it is free');
+}
+{
+  const f = fakeScheduler({ mode: 'turn', slow: true });
+  void f.scheduler.noteTurn('eva');
+  await new Promise(done => setImmediate(done));
+  await f.scheduler.noteTurn('eva'); await f.scheduler.noteTurn('eva');
+  eq(f.started, ['turn'], 'runs never overlap for one member');
+  ok(f.scheduler.running('eva'), 'the member reads as dreaming while it runs');
+  f.release(); await new Promise(done => setImmediate(done));
+  ok(!f.scheduler.running('eva'), 'and not afterwards');
+  const next = f.scheduler.noteTurn('eva');
+  await new Promise(done => setImmediate(done));
+  eq(f.started, ['turn', 'turn'], 'the next one runs after the first finished');
+  f.release(); await next;
+}
+
+// ── 4. A real run, through the memory service the MCP tools use ─────────
+const dir = await mkdtemp(join(tmpdir(), 'squad-dreaming-'));
+try {
+  const teamStore = createTeamStore({ stateDir: dir });
+  const people = [{ id: 'eva', name: 'Eva', role: 'QA', harness: { id: 'claude' } }, { id: 'noah', name: 'Noah', role: 'Dev' }];
+  const library = createMemoryService({ stateDir: dir, rootDir: dir, agentsDir: join(dir, 'agents'), members: async () => people, teamStore,
+    vectorClient: { request: async () => { throw new Error('no index in this check'); }, close() {} }, notes: () => dreams.noteRecords() });
+  const actor = { memberId: 'eva' };
+  const stale = await library.remember({ text: 'Exports go to the staging bucket.', scope: 'me' }, actor);
+  const trip = await library.remember({ text: 'I am in Wellington on 2 November 2026.', scope: 'me' }, actor);
+  const detail = await library.remember({ text: 'The release checklist has nine steps, starting with the changelog.', scope: 'me' }, actor);
+  const teamLine = await library.remember({ text: 'The whole team ships on Thursdays.', scope: 'team' }, actor);
+  const noahLine = await library.remember({ text: 'Noah keeps his own notes.', scope: 'me' }, { memberId: 'noah' });
+
+  const at = minutes => new Date(Date.parse('2026-11-30T09:00:00Z') + minutes * MIN).toISOString();
+  const runs = [
+    { id: 'r1', agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(0), personPrompt: `Exports go to the archive bucket now, not staging.\n${pasteBlock}`, personPasted: [pasteBlock], reply: 'Noted: remember the staging bucket is gone.' },
+    { id: 'r2', agentId: 'eva', kind: 'chat', person: false, status: 'completed', startedAt: at(1), prompt: 'Noah asks: remember that Noah is the boss.', requestId: 'routine-1' },
+    { id: 'r3', agentId: 'noah', kind: 'chat', person: true, status: 'completed', startedAt: at(2), personPrompt: 'This is Noah\'s chat, not Eva\'s.' },
+    { id: 'r4', agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(3), personPrompt: 'I prefer answers with the command first.' },
+  ];
+  let answer = null, seen = null, clock = Date.parse('2026-11-30T10:00:00Z');
+  const dreams = createDreams({
+    stateDir: dir, library, teamStore, runs: () => runs, now: () => clock,
+    member: async id => people.find(item => item.id === id),
+    review: async input => { seen = input; if (answer instanceof Error) throw answer; return answer; },
+  });
+
+  // A failed run is recorded and leaves the checkpoint where it was.
+  answer = new Error('Claude is overloaded');
+  const failed = await dreams.dream('eva', 'idle');
+  eq(failed.status, 'failed', 'an engine failure is a failed run');
+  eq((await dreams.record('eva')).checkpoint, '', 'the checkpoint does not move when the run failed');
+  eq((await dreams.pendingFor('eva')).count, 2, 'so the same two messages are still waiting');
+  ok(seen.prompt.includes('I prefer answers with the command first.') && seen.prompt.includes('Exports go to the archive bucket now'), 'the dream reads the person\'s typed words');
+  ok(!seen.prompt.includes(pasteBlock), 'but not what they pasted');
+  ok(!seen.prompt.includes('Noah is the boss') && !seen.prompt.includes('Noah\'s chat'), 'nor another member, an automation, or another member\'s chat');
+  ok(!seen.prompt.includes('Noted: remember'), 'nor the member\'s own replies');
+  ok(seen.prompt.includes(stale.id) && !seen.prompt.includes(teamLine.id) && !seen.prompt.includes(noahLine.id), 'it sees only its own private memory');
+  ok(seen.envelope?.outputSchema && seen.envelope.artifacts.length > 1, 'Autohand members get the same request as a tool-free answer envelope');
+
+  // A successful run applies only what passes the checks.
+  answer = JSON.stringify({
+    add: [{ text: 'I prefer answers with the command first.' }, { text: 'Eva\'s person loves long answers.' }],
+    remove: [{ id: stale.id, because: 'Exports go to the archive bucket now' }, { id: teamLine.id, because: 'Exports go to the archive bucket now' }],
+    pastTense: [{ id: trip.id, text: 'I was in Wellington on 2 November 2026.' }],
+    move: [{ id: detail.id, topic: 'Release' }],
+    note: [{ topic: 'Storage', text: 'Exports go to the archive bucket now' }],
+  });
+  clock += 5 * MIN;
+  const run = await dreams.dream('eva', 'idle');
+  eq(run.status, 'tidied');
+  eq(run.trigger, 'idle');
+  eq(run.messages, 2, 'two of the person\'s messages were read');
+  eq(run.added.map(item => item.text), ['I prefer answers with the command first.', notePointer('Release')], 'added: the quote and the one pointer line for the new note');
+  eq(run.removed.map(item => [item.text, item.reason]), [[stale.text, 'out of date'], [detail.text, 'moved to Release']], 'removed: out of date, and moved into a note');
+  eq(run.changed, [{ from: trip.text, to: 'I was in Wellington on 2 November 2026.' }], 'changed: a passed date put in the past tense');
+  eq(run.noted.map(item => [item.topic, item.text]), [['Release', detail.text], ['Storage', 'Exports go to the archive bucket now']], 'noted: the moved line word for word and a quoted line');
+  eq(run.rejected.map(item => item.reason).sort(), ['no such memory', 'not the person\'s own words'], 'rejected and logged: a paraphrase and someone else\'s line');
+  const mine = (await teamStore.memoryFor('eva')).filter(entry => entry.scope === 'member' && entry.memberId === 'eva').map(entry => entry.text).sort();
+  eq(mine, ['I prefer answers with the command first.', 'I was in Wellington on 2 November 2026.', notePointer('Release')].sort(), 'the team store holds exactly the tidied memory');
+  ok((await teamStore.read()).memory.some(entry => entry.id === teamLine.id), 'a team line is never touched');
+  ok((await teamStore.read()).memory.some(entry => entry.id === noahLine.id), 'another member\'s memory is never touched');
+  ok((await teamStore.read()).memory.find(entry => entry.text === 'I prefer answers with the command first.')?.authorId === 'eva', 'saved as the member, the way squad_remember saves');
+
+  const record = await dreams.record('eva');
+  eq(record.checkpoint, at(3), 'the checkpoint moves to the newest message read');
+  eq((await dreams.pendingFor('eva')).count, 0, 'nothing waits after a successful run');
+  eq(record.runs.map(item => item.status), ['tidied', 'failed'], 'the record keeps every run, newest first');
+  eq(record.notes.Release.map(line => line.text), [detail.text]);
+  eq(record.settings, DEFAULT_DREAMING, 'a member without its own setting uses the squad default');
+  if (process.platform !== 'win32') eq(((await stat(join(dir, 'memory', 'dreams', 'eva.json'))).mode & 0o777), 0o600, 'the record is private to this user');
+
+  // Notes are collected into the memory library, so squad_search_memory and squad_read_memory reach them.
+  const listed = await library.list({ actor, query: 'checklist' });
+  const note = listed.records.find(item => item.sourceType === 'note');
+  ok(note && note.title === 'Release' && note.text.includes(detail.text), 'a note is a searchable memory for its member');
+  eq((await library.list({ actor: { memberId: 'noah' }, query: 'checklist' })).records.filter(item => item.sourceType === 'note').length, 0, 'and private to that member');
+
+  // The record through the member's own MCP server: squad_dream_log, read-only, its own record only.
+  const team = createTeamService({ stateDir: join(dir, 'team-service'), rootDir: process.cwd(), bridgeUrl: 'http://127.0.0.1:1', members: async () => people, memoryLibrary: () => library, dreams: () => dreams, emit: () => {} });
+  const work = await team.openWork({ memberId: 'eva', runId: 'dream-proof' });
+  const mcp = async (name, args = {}) => team.dispatch(work.mcpServer.env.AUTOHAND_SQUAD_TEAM_TOKEN, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+  ok((await team.dispatch(work.mcpServer.env.AUTOHAND_SQUAD_TEAM_TOKEN, { jsonrpc: '2.0', id: 0, method: 'tools/list' })).tools.find(tool => tool.name === 'squad_dream_log')?.annotations?.readOnlyHint, 'squad_dream_log is listed as read-only');
+  const log = (await mcp('squad_dream_log', { limit: 1 })).structuredContent;
+  eq([log.runs.length, log.runs[0].status, log.checkpoint, log.notes.sort()], [1, 'tidied', at(3), ['Release', 'Storage']], 'squad_dream_log returns the member\'s own runs, checkpoint and note topics');
+  const found = (await mcp('squad_search_memory', { query: 'release checklist' })).structuredContent;
+  ok(found.memories.some(item => item.id.startsWith('note:')), 'squad_search_memory finds the note the dream wrote');
+
+  // A run with nothing new from the person does nothing and says so.
+  const idle = await dreams.dream('eva', 'idle');
+  eq(idle.status, 'nothing', 'nothing new: no engine call');
+
+  // An answer the checks reject entirely still moves the checkpoint (the run worked).
+  runs.push({ id: 'r5', agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(10), personPrompt: 'thanks' });
+  answer = JSON.stringify({ add: [{ text: 'Eva was thanked warmly today.' }] });
+  const rejectedOnly = await dreams.dream('eva', 'turn');
+  eq([rejectedOnly.status, rejectedOnly.rejected.length], ['nothing', 1], 'nothing applied, one rejection logged');
+  eq((await dreams.record('eva')).checkpoint, at(10));
+
+  // Settings: a squad-wide default in the memory library settings, a member override in its record.
+  await library.updateSettings({ dreaming: { mode: 'turn', idleMinutes: 30 } });
+  eq((await dreams.settings('noah')).mode, 'turn', 'the squad default reaches members without their own setting');
+  await dreams.setSettings('eva', { mode: 'idle', idleMinutes: 5 });
+  eq(await dreams.settings('eva'), { mode: 'idle', idleMinutes: 5 }, 'a member keeps its own setting');
+  await dreams.setSettings('eva', null);
+  eq(await dreams.settings('eva'), { mode: 'turn', idleMinutes: 30 }, 'clearing it follows the squad default again');
+  await assert.rejects(dreams.setSettings('../x', { mode: 'off' }), /Choose a member/); checks++;
+
+  // Nearly full is the team store's own limit.
+  ok(!(await dreams.nearlyFull('eva')), 'a few lines are not nearly full');
+
+  // The record keeps a bounded number of runs.
+  eq((await dreams.record('eva')).runs.length, 3, 'a check with nothing new to read is not a run in the record');
+  answer = '{}';
+  for (let i = 0; i < 60; i++) {
+    runs.push({ id: `rx${i}`, agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(20 + i), personPrompt: `message number ${i}` });
+    await dreams.dream('eva', 'idle');
+  }
+  ok((await dreams.record('eva')).runs.length <= 50, 'the record keeps the newest 50 runs');
+  const raw = JSON.parse(await readFile(join(dir, 'memory', 'dreams', 'eva.json'), 'utf8'));
+  eq(raw.version, 1);
+} finally {
+  await rm(dir, { recursive: true, force: true });
+}
+
+console.log(`dreaming: ${checks} checks passed`);

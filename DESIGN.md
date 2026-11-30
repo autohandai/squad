@@ -347,6 +347,8 @@
 
 - Relay is a divider-row section: URL, Token, Workspace, one Save, the enable switch, a one-sentence status and a ghost Sync now.
 
+- Dreaming (ADR-0293) is a member profile page after Memory and a record, not an editor: the five explainer lines (icon, title, one muted paragraph) as divider rows, one "When … dreams" select (Squad default / Off / After every turn / When idle, with a minutes field) and one muted status line, then each run as a divider row: a title (Tidied / Nothing to change / Could not tidy in the destructive colour on the text) with a muted meta line (time · trigger · messages read · engine), and its changes as soft green (added) and soft rose (taken out) lines with a short muted reason; a past-tense change is its rose line then its green line. Refusals are one text toggle ("2 not saved by Squad’s checks") that opens to the line and its reason. Notes are a divider list of topics that open to their lines. No inputs on a run, no cards or badges; to change a memory the person tells the member. The squad-wide default is a Dreaming section in Settings › Memory.
+
 - Memory shows shared, personal and assigned-project memories as divider rows under “What … knows”, with author/time and quiet Edit/Forget actions. One inline add row chooses Whole team, Only <name>, or Current project; project rows identify the folder. Failed writes keep the draft. Memories save immediately when the person asks (ADR-0134).
 
 - What a team tool did in a turn ("Asked Eva", "Remembered for the team: …", "Robert is now called Rob") is one quiet line under the reply, the same line a profile change uses; never a card.

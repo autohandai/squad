@@ -68,6 +68,7 @@ export function historyRecord(run) {
     requestId: String(run.requestId || ""),
     person: run.person === true,
     personPrompt: String(run.personPrompt || "").slice(0, 20000),
+    personPasted: Array.isArray(run.personPasted) ? run.personPasted.filter(item => typeof item === "string").slice(0, 20).map(item => item.slice(0, 20000)) : [],
     launch: liveChat || run.status === "interrupted" || run.status === "failed" ? (isPlainObject(run.launch) ? run.launch : null) : null,
     autoRetryAt: String(run.autoRetryAt || ""),
     interrupted: run.interrupted === true,

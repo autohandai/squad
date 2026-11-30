@@ -4,6 +4,7 @@ import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs'
 import { cleanMemoryText, looksSecret } from '../team/store.mjs';
 import { collectMemories, digest, teamMemoryRecord } from './collect.mjs';
 import { createMemoryVectorClient } from './vector-client.mjs';
+import { normalizeDreamSettings } from '../../src/lib/dreaming.js';
 
 export const MEMORY_KINDS = Object.freeze(['memory', 'lesson', 'decision', 'preference', 'discovery', 'artifact']);
 export const MEMORY_RELATIONS = Object.freeze(['references', 'supports', 'contradicts']);
@@ -22,7 +23,7 @@ function canChange(record, actor) {
 }
 
 /** One collection, one authorization boundary for the app and managed MCP. */
-export function createMemoryService({ stateDir, rootDir, agentsDir, members, teamStore, emit = () => {}, vectorClient, artifacts = async () => [] } = {}) {
+export function createMemoryService({ stateDir, rootDir, agentsDir, members, teamStore, emit = () => {}, vectorClient, artifacts = async () => [], notes = async () => [] } = {}) {
   const file = join(stateDir, 'memory', 'library.json');
   const vectors = vectorClient || createMemoryVectorClient({ rootDir, stateDir });
   let mutation = Promise.resolve(), collection;
@@ -56,6 +57,8 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
         collected.records.push(...await artifacts());
         collected.sources.push({ id: 'artifacts', label: 'Member artifacts', enabled: true });
       }
+      // Notes a member keeps when it dreams (ADR-0293), private to that member.
+      if (saved.settings.members) collected.records.push(...await notes());
       const records = collected.records.map(item => ({ ...item, ...(saved.metadata[item.id] || {}), sourceTitle: item.title, title: saved.metadata[item.id]?.title || item.title, sharedWith: saved.metadata[item.id]?.sharedWith || [], tags: [...new Set([...(item.tags || []), ...(saved.metadata[item.id]?.tags || [])])] }));
       // Source fields and visibility cannot be replaced by curation metadata.
       return { ...collected, records, groups: saved.groups, settings: saved.settings, links: saved.links };
@@ -156,6 +159,8 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
           return { id: `folder:${digest(resolve(path))}`, label: label(folder.label) || folderName(path), path: resolve(path) };
         });
       }
+      // Dreaming's squad-wide default (ADR-0293); a member may keep its own.
+      if ('dreaming' in input) next.dreaming = normalizeDreamSettings(input.dreaming);
       saved.settings = next;
       return next;
     });

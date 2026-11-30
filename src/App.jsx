@@ -41,6 +41,7 @@ import { KeepWorkingSwitch } from "@/components/members/KeepWorkingSwitch";
 import { AgendaLine } from "@/components/chat/AgendaLine";
 import { RoutineRunList, RoutineRunRow } from "@/components/members/RoutineRunRow";
 import { TeamMemorySection } from "@/components/members/TeamMemorySection";
+import { MemberDreaming } from "@/components/members/MemberDreaming";
 import { RoutineProposalCard } from "@/components/members/RoutineProposalCard";
 import { browserTimeZone, formatInZone, routineDraft, routineDraftFromAutomation, routinePayloadFromAutomation, scheduleActionInstruction, scheduleFromDraft, scheduleKindLabel, taskActionInstruction } from "@/lib/routines";
 import { AppInformation } from "@/components/app-info/AppInformation";
@@ -2040,6 +2041,8 @@ const MEMBER_SECTIONS = [
   { id: "task", label: "Tasks", icon: CalendarCheck2 },
   { id: "library", label: "Library", icon: BookOpen },
   { id: "memory", label: "Memory", icon: BrainCog },
+  // What the member did when it tidied its own memory between chats (ADR-0293).
+  { id: "dreaming", label: "Dreaming", icon: Moon },
   { id: "history", label: "History", icon: History },
   { id: "model", label: "Model", icon: Brain },
   { id: "harness", label: "Harness", icon: Cpu },
@@ -7946,6 +7949,7 @@ function App() {
       // What the person typed, for the transcript another window reads
       // (ADR-0163); `prompt` above carries the briefing as well.
       personPrompt: prompt,
+      personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [],
       workspace: selectedWorkspace,
       policy: launch.policy,
       model: launch.model,
@@ -14501,6 +14505,11 @@ function Conversation({
   const chatSendingRef = useRef({});
   const activeChatControllerRef = useRef({});
   const promptRef = useRef(null);
+  // What the person pasted into the draft, per member: Dreaming quotes only
+  // typed words, so each message says which parts were pasted (ADR-0293).
+  const pastedRef = useRef({});
+  const notePaste = (text) => { const list = pastedRef.current[agent.id] || []; pastedRef.current = { ...pastedRef.current, [agent.id]: [...list, text].slice(-20) }; };
+  const takePasted = (agentId, prompt) => { const list = (pastedRef.current[agentId] || []).filter((text) => prompt.includes(text)); pastedRef.current = { ...pastedRef.current, [agentId]: [] }; return list; };
   const attachmentDraft = useAttachments(`member:${agent.id}`, api);
   const messagesEndRef = useRef(null);
   const [mentionState, setMentionState] = useState(null);
@@ -15035,6 +15044,7 @@ function Conversation({
           requestId: sourceLaunch.requestId,
           retryOf: sourceLaunch.retryOf,
           attachments: sourceLaunch.attachments || [],
+          personPasted: sourceLaunch.personPasted || takePasted(targetAgentId, submittedPrompt),
           collaboration: sourceLaunch.collaboration,
           interruptQueue: sourceLaunch.interruptQueue === true,
           signal: controller.signal,
@@ -15574,7 +15584,7 @@ function Conversation({
             <AttachmentList files={attachmentDraft.entries} onRemove={attachmentDraft.remove} onRetry={attachmentDraft.retry} className="px-3 pt-2" />
             {mentionOpen ? <MentionPicker items={mentionItems} loading={mentionLoading} error={mentionError} selectedIndex={mentionIndex} onSelect={selectMentionItem} /> : null}
             <div className="relative">
-              <PromptTextarea ref={promptRef} value={prompt} onDraft={updatePrompt} onKeyDown={handlePromptKeyDown} placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-label={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-describedby="quick-chat-composer-hint" className="peer max-h-32 min-h-[2.75rem] resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-[15px] leading-6 shadow-none focus-visible:ring-0" />
+              <PromptTextarea ref={promptRef} value={prompt} onDraft={updatePrompt} onPasteText={notePaste} onKeyDown={handlePromptKeyDown} placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-label={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-describedby="quick-chat-composer-hint" className="peer max-h-32 min-h-[2.75rem] resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-[15px] leading-6 shadow-none focus-visible:ring-0" />
               <p id="quick-chat-composer-hint" className="pointer-events-none hidden px-3.5 pb-1 text-[11px] text-muted-foreground peer-placeholder-shown:peer-focus:block">
                 {chatSending && !isGoalRunning(currentGoal) ? "Enter queues" : "Enter sends"} · Shift Enter for a new line
               </p>
@@ -15881,6 +15891,7 @@ function Conversation({
                   ref={promptRef}
                   value={prompt}
                   onDraft={updatePrompt}
+                  onPasteText={notePaste}
                   onKeyDown={handlePromptKeyDown}
                   placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })}
                   className="peer max-h-64 min-h-[3.25rem] resize-none border-0 bg-transparent px-3.5 py-3 text-base leading-6 shadow-none focus-visible:ring-0 md:text-[15px]"
@@ -23065,6 +23076,17 @@ function SquadMemberSectionPage({
 
   if (section === "library") {
     return <MemberLibrary agent={agent} api={api} navigate={navigate} />;
+  }
+
+  if (section === "dreaming") {
+    return (
+      <div className="min-h-screen bg-background">
+        <PageTitle title={sectionLabel} />
+        <div className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 lg:px-8">
+          <MemberDreaming agent={agent} api={api} formatTime={(at) => formatRelativeTime(at, locale)} />
+        </div>
+      </div>
+    );
   }
 
   if (section === "memory") {

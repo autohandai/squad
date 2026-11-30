@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **Members dream between chats.** After 15 quiet minutes (you can change the time, choose after every reply, or turn it off), or when memory is nearly full, a member reads what you typed since last time and tidies its own memory in a separate session: it adds what you said, takes out what you said is out of date, puts dates that have passed into the past tense, and moves detail into notes by topic. It only ever quotes your own typed words, never pasted text, its replies or other members, and Squad's checks refuse anything else. Each member's new Dreaming page shows what every run added (green) and took out (red); set the default for everyone in Settings › Memory.
 - **Publish to the Marketplace from your iPhone.** Squad for iPhone can publish a member to the Marketplace through this computer: it shows exactly what will be public, blocks anything that looks like a secret, and lists what you've published with its status, so you can unpublish from the phone too.
 
 ### Fixed

@@ -1,0 +1,159 @@
+# ADR-0293: Members dream between chats
+
+Status: Accepted
+Date: 2026-11-30
+
+## Context
+
+The owner asked that members "dream": between chats, a member tidies its own
+memory from what the person said, in a session of its own, with fixed checks
+deciding what it may save. Their brief, from a reference panel they shared:
+it runs after N quiet minutes (15 by default, configurable) or after every
+turn, or once memory is nearly full; it adds memories (green) and takes out
+ones that went out of date or moved into a note (red); what it adds quotes
+something the person typed, never pasted text, the member's replies or other
+members; it never rewrites what the person wrote except to put a passed date
+into the past tense; before memory fills it moves detail word for word into
+notes by topic, keeping one line per topic that points to the note; and a
+tab only shows what it did. It had to go through the existing memory
+workflows and MCP, not a parallel system.
+
+What already existed, read before writing anything:
+
+- **Two memory homes.** The member profile's `memory` list (up to 100 lines,
+  saved through the revisioned profile, ADR-0048/0057) and the team store's
+  entries (`team.json`, ADR-0134), where `squad_remember` with scope `me`
+  saves a member's private memory. The team store holds 200 entries of up to
+  500 characters across the whole squad and refuses a save when full
+  ("Team memory is full (200 entries)"). Every squad_* memory tool
+  (`squad_recall`, `squad_forget`, `squad_update_memory`,
+  `squad_search_memory`, `squad_read_memory`) goes through the memory
+  service (`server/memory/service.mjs`) with the member as the actor.
+- **What the person typed.** The bridge's runs keep `person` and
+  `personPrompt` for every direct message (ADR-0163), with the newest 200
+  restored after a restart; `isPersonRun` already tells a person's message
+  from a goal, automation, observer or channel turn. Nothing recorded which
+  part of a message was pasted: the composer had no paste handler at all.
+- **A separate, tool-free session on the member's engine.** The project
+  observer (ADR-0071) already runs one: Autohand's answer-only Blueprint RPC
+  with an attested tool-free profile, Claude with `--tools ''`,
+  `--safe-mode`, `--strict-mcp-config` and no session persistence, Codex
+  with `exec --sandbox read-only --ephemeral`. It took only the observer's
+  own envelope.
+- **An after-turn seam.** `executeChatTurnInner` sees the end of every turn
+  on every engine (ADR-0287 records member files there).
+
+## Decision
+
+Dreaming tidies the member's **private memory in the team store** (scope
+`member`), the memory its own MCP tools read and write, and nothing else.
+
+- **Rules** (`src/lib/dreaming.js`, pure, shared by bridge and browser):
+  the engine proposes `{ add, remove, pastTense, move, note }` and
+  `validateDream` decides. An added line or note line must be a verbatim
+  quote (whitespace aside, a trailing full stop allowed) of one typed
+  message, at least three words, at most 500 characters, and not look like a
+  secret. A removal must quote the person saying the line is out of date. A
+  past-tense change is allowed only for a line naming a full date before
+  today, and only through a fixed list of word swaps (is→was, are→were,
+  will be→was/were, has/have→had, …); every other word must be identical. A
+  move carries the line's own text, never the model's. A pointer line
+  ("Release: see the note “Release”.") is written by Squad, one per topic,
+  and cannot be removed while its note exists. At most 30 changes a run, 30
+  topics, 100 lines a note. Every refusal is kept with its reason.
+- **Typed words only.** `PromptTextarea` reports pasted text; the chat sends
+  it as `personPasted` beside `personPrompt`; the run and its history keep
+  it; `typedText` takes it out before the dream reads the message. The
+  member's replies, other members, automations and other members' chats
+  never reach the dream, because only `isPersonRun` runs for that member are
+  read.
+- **Applying** goes through the memory service as the member
+  (`remember` with scope `me`, `update` with `expectedText`, `forget`), the
+  calls the squad_* tools make, so authorship, duplicates, secrets and the
+  store's limit are enforced in the same place.
+- **Notes** live in the member's dream record and are collected into the
+  memory library as private records (`sourceType: note`), through a `notes`
+  source added beside `artifacts`, so `squad_search_memory` and
+  `squad_read_memory` find them.
+- **Session:** `createProjectObserverReview` now accepts an `envelope`, and
+  a dream reuses the observer's isolated runtime: the member's engine first,
+  then its saved fallbacks in order (ADR-0155), until one answers.
+- **When** (`createDreamScheduler`): off, after every turn, or when idle
+  for N minutes (default 15, 1–1440), checked once a minute against the
+  time of the person's newest unread message. "Nearly full" is the team
+  store at nine tenths of its limit and starts a dream at the end of a turn
+  in either mode; off means off. A dream never starts while the member is
+  working, and never twice at once for one member.
+- **Checkpoint:** the newest message a run read. It moves only when the
+  engine answered with a parsable proposal, even if every change was
+  refused; an engine failure is a failed run and the same messages are read
+  again next time. A run reads at most about 6,000 characters, oldest first;
+  the rest wait for the next run.
+- **Record:** `<stateDir>/memory/dreams/<memberId>.json` (0600) keeps the
+  member's own setting (or null for the squad default), checkpoint, notes
+  and newest 50 runs with what was added, removed, changed, noted and
+  rejected. The squad-wide default is `dreaming` in the memory library
+  settings. `GET /api/memory/dreams/:id`, `PATCH …/settings`, and a
+  read-only `squad_dream_log` tool on the existing autohand-squad MCP server
+  read it; no second MCP server.
+- **UI:** a Dreaming page in the member profile, after Memory: the five-line
+  explainer in Squad's words, the one setting, and the record as divider
+  rows with soft green and rose lines; refusals behind a text toggle. Settings
+  › Memory holds the default.
+
+Dreaming is on by default (idle, 15 minutes), as the brief described the
+default; Settings › Memory or the member's page turns it off.
+
+## Evidence
+
+- `scripts/check-dreaming.mjs` (99 checks, `check:dreaming`, written before
+  the code and seen failing on the missing modules): the validator rules and
+  every refusal reason; the scheduler on a fake clock (nothing at 14
+  minutes, a run at 15, a 45-minute setting, every turn, nearly full, off,
+  busy then free, no overlap); a real team store and memory service where a
+  failed run leaves the checkpoint and a successful one applies exactly the
+  passing changes, leaves team lines and another member's lines alone, and
+  writes notes that `squad_search_memory` finds through the team service,
+  and `squad_dream_log` returns the member's own record. Breaking the quote
+  rule, or moving the checkpoint on failure, each made it fail.
+- `scripts/check-dreaming-browser.mjs` (`check:dreaming:browser`): the page
+  in a real browser against an isolated bridge, green and red lines, the
+  refusal toggle, read-only rows, the member and squad settings.
+  Screenshots in `.codex-artifacts/dreaming/`.
+- A live run through the real Claude CLI (haiku) against a scratch store:
+  given "Heads up: exports go to the archive bucket now, we stopped using
+  staging. Also please keep replies short and in plain English." with a
+  pasted error line, it removed "Exports go to the staging bucket." quoting
+  the person, added the two quoted lines, put "I am in Wellington on
+  2 November 2026." into the past tense, and the pasted line never appeared.
+- `check-project-observer`, `check-project-observer-bridge`, `check-team`
+  (tool list pin updated), `check-control-plane`, `check-permission-policy`,
+  `check-transcript`, `check-chats`, `check-chief-of-staff`,
+  `check-instruction-blocks`, `check-jsx-imports`, the web build and
+  `check-render` pass.
+
+## Consequences
+
+- The profile's own memory list ("What … knows", up to 100 lines) and team
+  or project lines are not tidied. Dreaming tidies what the member's MCP
+  tools own; touching the profile list would mean writing the revisioned
+  profile from the bridge, which another lane is reshaping.
+- Quotes are verbatim, so added memories read as the person wrote them,
+  lower case and mid-sentence included ("please keep replies short and in
+  plain English"). That is the price of "only your words".
+- Past tense covers auxiliary verbs only. "I fly to Sydney on 3 December
+  2026" cannot become "I flew …"; it stays until the person says otherwise
+  or it is moved to a note.
+- Paste tracking covers the member chat composer. Messages from Quick Chat
+  in the menu bar, the phone, Telegram or a queued item restored after a
+  restart carry no paste record, so pasted text in them counts as typed.
+- "Nearly full" is the team store's squad-wide limit, not a per-member
+  budget: one busy member can start dreams for itself, but only its own
+  lines can be moved out.
+- Autohand members on a hosted provider get the observer's
+  `inference_destination_blocked` refusal from Blueprint (ADR-0071), so
+  their dreams fail unless a fallback engine answers; the failure is in the
+  record and nothing is lost.
+- Each dream is a model call on the member's engine. Idle dreams wait for
+  new typed messages, so a quiet member costs nothing.
+- `dist/` is not rebuilt in this change; it is rebuilt when the lane merges.
