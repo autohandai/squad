@@ -14,6 +14,20 @@ export async function handle(req, res, url, ctx) {
     else if (path === '/api/memory/settings' && req.method === 'GET') data = await memory.settings();
     else if (path === '/api/memory/settings' && req.method === 'PATCH') data = await memory.updateSettings(await ctx.readBody(req));
     else if (path === '/api/memory/reindex' && req.method === 'POST') data = await memory.reindex();
+    // Dream dialogs (ADR-0304): the record, the squad switch and daily limit, a member's parts, and the owner's say on a suggested link.
+    else if (path.startsWith('/api/memory/dialogs')) {
+      const dialogs = ctx.dreamDialogs;
+      if (!dialogs) throw Object.assign(new Error('Dream dialogs are not available in this runtime.'), { status: 503 });
+      const parts = path.match(/^\/api\/memory\/dialogs\/parts\/([^/]+)$/), proposal = path.match(/^\/api\/memory\/dialogs\/proposals\/([^/]+)$/);
+      if (path === '/api/memory/dialogs' && req.method === 'GET') {
+        const value = await dialogs.list();
+        const text = async id => { try { return (await memory.get(id)).text; } catch { return ''; } };
+        data = { ...value, audit: undefined, proposals: await Promise.all(value.proposals.map(async item => ({ ...item, fromText: await text(item.from), toText: await text(item.to) }))) };
+      } else if (path === '/api/memory/dialogs/settings' && req.method === 'PATCH') data = await dialogs.setSettings(await ctx.readBody(req));
+      else if (parts && req.method === 'PUT') data = await dialogs.setParts(decodeURIComponent(parts[1]), await ctx.readBody(req));
+      else if (proposal && req.method === 'POST') data = await dialogs.decide(decodeURIComponent(proposal[1]), (await ctx.readBody(req))?.decision);
+      else throw Object.assign(new Error('Memory route not found.'), { status: 404 });
+    }
     // Dreaming (ADR-0293): a member's record (read-only) and its own setting; null follows the squad default.
     else if (/^\/api\/memory\/dreams\/[^/]+$/.test(path) && req.method === 'GET') {
       if (!ctx.dreams) throw Object.assign(new Error('Dreaming is not available in this runtime.'), { status: 503 });
@@ -23,7 +37,8 @@ export async function handle(req, res, url, ctx) {
       if (!ctx.dreams) throw Object.assign(new Error('Dreaming is not available in this runtime.'), { status: 503 });
       const body = await ctx.readBody(req);
       const memberId = decodeURIComponent(path.split('/').at(-2));
-      data = 'share' in (body || {}) ? { share: await ctx.dreams.setShare(memberId, body.share) } : await ctx.dreams.setSettings(memberId, body?.settings ?? null);
+      if ('share' in (body || {})) { data = { share: await ctx.dreams.setShare(memberId, body.share) }; ctx.emit?.('dream.sharing.changed', { memberId }); }
+      else data = await ctx.dreams.setSettings(memberId, body?.settings ?? null);
     }
     else if (path === '/api/memory/groups' && req.method === 'POST') { data = await memory.group(await ctx.readBody(req)); status = 201; }
     else if (/^\/api\/memory\/groups\/[^/]+$/.test(path) && req.method === 'DELETE') data = await memory.removeGroup(decodeURIComponent(path.split('/').at(-1)));

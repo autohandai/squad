@@ -276,8 +276,44 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
       return link;
     });
   }
+  // ── Dream dialogs (ADR-0304) ──────────────────────────────────────────
+  // What a member may bring: its dream lines others may read now, and the
+  // links between two of them (relation only; evidence is free text).
+  async function shareableParts(memberId, readerId = '') {
+    const data = await collect();
+    const lines = data.records.filter(record => record.ownerId === memberId && record.sourceType === 'team' && record.scope === 'member' && !record.sharedCopy
+      && (record.dreamReaders || []).length && (!readerId || record.dreamReaders.includes(readerId))).map(record => ({ id: record.id, text: record.text }));
+    const ids = new Set(lines.map(line => line.id));
+    const links = data.links.filter(link => ids.has(link.from) && ids.has(link.to)).map(({ from, to, relation }) => ({ from, to, relation }));
+    return { lines, links };
+  }
+  // A single-use, in-process permission for one dialog call to read another
+  // member's chosen lines. It cannot come from a tool, a request or a file:
+  // only the object this returns works, once, and sharing is checked again.
+  const grants = new Map();
+  let audit = () => {};
+  const refuse = (dialogId, reason, status = 403) => { audit({ dialogId, outcome: 'refused', reason }); return error(reason, status); };
+  async function issueDialogGrant({ readerId, ownerId, ids, dialogId }) {
+    const open = new Set((await shareableParts(ownerId, readerId)).lines.map(line => line.id));
+    if (!readerId || readerId === ownerId || !ids.length || ids.some(id => !open.has(id))) throw refuse(dialogId, 'These lines are not shared with that member.');
+    const grant = Object.freeze({ dialogId });
+    grants.set(grant, { readerId, ownerId, ids: [...ids], dialogId, expiresAt: Date.now() + 5 * 60_000, used: false });
+    audit({ dialogId, outcome: 'issued', readerId, ownerId, ids: [...ids] });
+    return grant;
+  }
+  async function useDialogGrant(grant) {
+    const held = grants.get(grant);
+    if (!held) throw refuse(grant?.dialogId || '', 'That is not a grant this Squad issued.');
+    if (held.used || Date.now() > held.expiresAt) throw refuse(held.dialogId, 'This grant was already used or has expired.');
+    held.used = true;
+    const lines = (await shareableParts(held.ownerId, held.readerId)).lines;
+    const chosen = held.ids.map(id => lines.find(line => line.id === id));
+    if (chosen.some(line => !line)) throw refuse(held.dialogId, 'These lines are not shared with that member any more.');
+    audit({ dialogId: held.dialogId, outcome: 'used', readerId: held.readerId, ownerId: held.ownerId, ids: held.ids });
+    return chosen;
+  }
   async function removeLink(id) { return mutate(saved => { saved.links = saved.links.filter(item => item.id !== id); return { id }; }); }
-  return { list, get, remember, update, forget, curate, group, removeGroup, updateSettings, share, relate, removeLink,
+  return { shareableParts, issueDialogGrant, useDialogGrant, onDialogGrant: fn => { audit = typeof fn === 'function' ? fn : () => {}; }, list, get, remember, update, forget, curate, group, removeGroup, updateSettings, share, relate, removeLink,
     invalidate: () => { collection = undefined; },
     settings: async () => (await state()).settings,
     reindex: async () => { const data = await collect(); return index(data.records); },

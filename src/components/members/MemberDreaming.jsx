@@ -4,6 +4,7 @@ import { Eye, MessageSquareQuote, Moon, PlusCircle, ShieldCheck } from "lucide-r
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { DEFAULT_DREAMING, minutesLabel, normalizeDreamSettings } from "@/lib/dreaming";
@@ -122,6 +123,77 @@ function DreamRun({ run, formatTime }) {
   );
 }
 
+const ENGINE_NAMES = { claude: "Claude Code", codex: "Codex", autohand: "Autohand" };
+const engineName = (message) => [ENGINE_NAMES[message.engine] || message.engine, message.model, message.provider].filter(Boolean).join(", ");
+const PART_LABELS = [["lines", "Dream lines"], ["links", "Links between them"], ["topics", "Note topics"]];
+
+/** Dream dialogs (ADR-0304): what this member brings, and every conversation it had, read-only. */
+function DreamDialogs({ agent, api, formatTime, names }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try { setData(await api("/api/memory/dialogs")); setError(""); } catch (failure) { setError(failure?.message || "Dialogs could not be loaded."); }
+  }, [api]);
+  useEffect(() => { void load(); }, [load]);
+  async function send(path, method, body) {
+    try { await api(path, { method, body: JSON.stringify(body) }); await load(); } catch (failure) { setError(failure?.message || "That was not saved."); }
+  }
+  if (!data) return error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null;
+  const parts = { lines: true, links: true, topics: false, ...data.parts?.[agent.id] };
+  const dialogs = data.dialogs.filter((dialog) => dialog.members.includes(agent.id));
+  const waiting = data.proposals.filter((item) => item.status === "waiting" && dialogs.some((dialog) => dialog.id === item.dialogId));
+  const nameOf = (dialog, id) => dialog.names?.[id] || names[id] || id;
+  return (
+    <section className="grid gap-2" aria-labelledby="dreaming-dialogs">
+      <h3 id="dreaming-dialogs" className="text-sm font-semibold">Dialogs with other members</h3>
+      <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+        {data.settings.enabled
+          ? `After a dream, ${agent.name} may talk about it with one other member: a question and an answer each way. It brings only what you choose below. Each dialog is three model calls on your accounts, at most ${data.settings.cap} dialogs a day for the whole squad (${data.usage.exchanges} today, ${data.usage.calls} calls). Nothing said is remembered; a link either suggests waits for you.`
+          : "Members don’t talk about their dreams. Turn dialogs on in Settings › Memory; each one is paid model calls on your accounts."}
+      </p>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm" role="group" aria-label={`What ${agent.name} brings`}>
+        <span className="text-muted-foreground">{agent.name} brings:</span>
+        {PART_LABELS.map(([key, label]) => (
+          <label key={key} className="flex items-center gap-2">
+            <Checkbox checked={parts[key] === true} onCheckedChange={(checked) => send(`/api/memory/dialogs/parts/${encodeURIComponent(agent.id)}`, "PUT", { ...parts, [key]: checked === true })} aria-label={label} />
+            {label}
+          </label>
+        ))}
+      </div>
+      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+      {waiting.map((item) => (
+        <div key={item.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-y border-border/70 py-2.5 text-sm" data-testid="dialog-proposal">
+          <span className="min-w-0 flex-1">{`Suggested link: “${item.fromText || "a line"}” ${item.relation} “${item.toText || "a line"}”`}</span>
+          <Button type="button" variant="ghost" size="sm" onClick={() => send(`/api/memory/dialogs/proposals/${encodeURIComponent(item.id)}`, "POST", { decision: "accept" })}>Accept</Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => send(`/api/memory/dialogs/proposals/${encodeURIComponent(item.id)}`, "POST", { decision: "reject" })}>Reject</Button>
+        </div>
+      ))}
+      {dialogs.length ? (
+        <div className="divide-y divide-border/70 border-y border-border/70">
+          {dialogs.map((dialog) => {
+            const brought = dialog.members.map((id) => `${nameOf(dialog, id)}: ${dialog.parts?.[id]?.lines?.length || 0} lines, ${dialog.parts?.[id]?.links?.length || 0} links${dialog.parts?.[id]?.topics?.length ? `, topics ${dialog.parts[id].topics.join(", ")}` : ""}`).join(" · ");
+            const readers = [...new Set(dialog.messages.map((message) => `${nameOf(dialog, message.from)} on ${engineName(message)}`))].join("; ");
+            return (
+              <article key={dialog.id} className="grid gap-1.5 py-4" data-testid="dream-dialog">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <h4 className={cn("text-sm font-medium", dialog.status === "failed" && "text-destructive")}>{dialog.members.map((id) => nameOf(dialog, id)).join(" and ")}</h4>
+                  <span className="text-xs text-muted-foreground">{[formatTime(dialog.at), `${dialog.messages.length} calls`, dialog.status === "withdrawn" ? "withdrawn" : dialog.status === "failed" ? "stopped" : ""].filter(Boolean).join(" · ")}</span>
+                </div>
+                {dialog.status === "withdrawn" ? <p className="text-sm text-muted-foreground">Withdrawn: something it brought is no longer shared, so its text was deleted. What the engines received can’t be recalled.</p> : dialog.messages.map((message, index) => (
+                  <p key={index} className="text-sm leading-6"><span className="font-medium">{nameOf(dialog, message.from)}:</span> {message.text || <span className="text-muted-foreground">{message.refused ? `(not kept: ${message.refused})` : "(nothing)"}</span>}</p>
+                ))}
+                {dialog.status === "failed" ? <p className="text-sm text-destructive">{dialog.error || "An engine did not answer."}</p> : null}
+                <p className="text-xs text-muted-foreground">{`Brought: ${brought}.`}</p>
+                <p className="text-xs text-muted-foreground">{`Read by: ${readers || "nobody yet"}. Those engines’ providers received what was brought.`}</p>
+              </article>
+            );
+          })}
+        </div>
+      ) : <p className="text-sm text-muted-foreground">{`${agent.name} hasn’t talked to another member about its dreams yet.`}</p>}
+    </section>
+  );
+}
+
 export function MemberDreaming({ agent, api, formatTime = (at) => at }) {
   const [record, setRecord] = useState(null);
   const [squad, setSquad] = useState(null);
@@ -187,6 +259,8 @@ export function MemberDreaming({ agent, api, formatTime = (at) => at }) {
         </label>
         {record && typeof record.ownShare === "boolean" ? <Button variant="link" size="sm" className="h-auto justify-self-start p-0 text-xs text-muted-foreground" disabled={saving} onClick={() => chooseShare(null)}>Use the squad default</Button> : record ? <p className="text-xs text-muted-foreground">Following the squad default.</p> : null}
       </section>
+
+      <DreamDialogs agent={agent} api={api} formatTime={formatTime} names={{}} />
 
       <section className="grid gap-1" aria-labelledby="dreaming-record">
         <h3 id="dreaming-record" className="text-sm font-semibold">Record{runs.length ? <span className="ml-2 font-normal text-muted-foreground">{runs.length}</span> : null}</h3>

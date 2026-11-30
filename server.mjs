@@ -36,6 +36,7 @@ import { AUTOHAND_TEAM_WAIT_SECONDS, TEAM_MCP_SERVER_NAME, createTeamService, te
 import { createSquadManagement } from './server/team/member-management.mjs';
 import { createMemoryService } from "./server/memory/service.mjs";
 import { createDreams, createDreamScheduler } from "./server/memory/dreams.mjs";
+import { createDreamDialogs } from "./server/memory/dream-dialogs.mjs";
 import { OWNER_TURN, markOwnerTurn } from "./server/memory/owner-turn.mjs";
 import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
@@ -711,8 +712,26 @@ const dreams = createDreams({
   stateDir: squadStateDir, library: memoryLibrary, teamStore: team.store, runs: () => runs.values(),
   member: async (memberId) => { const access = await agentChannelActions.memberAccess(memberId).catch(() => null); return access?.agent && !access.removed ? { ...access.agent, id: memberId } : null; },
   review: (input) => dreamReview(input),
-  emit: (type, data) => { emitBridgeEvent(type, data); if (type === "member.dreamed") memoryLibrary.invalidate(); },
+  emit: (type, data) => {
+    emitBridgeEvent(type, data);
+    if (type !== "member.dreamed") return;
+    memoryLibrary.invalidate();
+    // A dream that added a shareable line may start one short dialog (ADR-0304), once things are quiet.
+    if (data?.status === "tidied" && data.added > 0 && privateOwnerContext.canWrite) setTimeout(() => void dreamDialogs.maybeStart(data.memberId).catch(() => {}), 60_000).unref?.();
+  },
 });
+const dreamMembers = async () => Object.entries((await readChannelsState())?.agentChannelAccess || {}).filter(([id, access]) => !isUtilityAgent(id) && access?.agent && !access.removed).map(([id, access]) => ({ ...access.agent, id }));
+const dreamDialogs = createDreamDialogs({
+  stateDir: squadStateDir, library: memoryLibrary, dreams, members: dreamMembers,
+  isBusy: (memberId) => isMemberBusy(memberId),
+  isLocal: async (memberId) => !(await resolveRemote({ squadStateDir }, memberId)),
+  review: (input) => dreamReview(input),
+  emit: emitBridgeEvent,
+});
+// Withdrawal: a dialog whose parts are no longer shared as they were loses its text.
+let dialogSweep = null;
+const sweepDreamDialogs = () => { clearTimeout(dialogSweep); dialogSweep = setTimeout(() => void dreamDialogs.sweep().catch(() => {}), 500); dialogSweep.unref?.(); };
+for (const event of ["team.memory.changed", "memory.changed", "member.dreamed", "dream.sharing.changed"]) bridgeEvents.on(event, sweepDreamDialogs);
 const dreamScheduler = createDreamScheduler({
   members: async () => Object.entries((await readChannelsState())?.agentChannelAccess || {}).filter(([id, access]) => !isUtilityAgent(id) && access?.agent && !access.removed).map(([id]) => id),
   settingsFor: (memberId) => dreams.settings(memberId),
@@ -8999,6 +9018,7 @@ function routeContext() {
     memoryLibrary,
     dreams,
     dreamScheduler,
+    dreamDialogs,
     artifacts,
     memberFiles,
     cloud,

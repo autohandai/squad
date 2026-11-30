@@ -298,7 +298,7 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
         value.failures = { count: prior + 1, at: run.at, lastAt, engine, reason: run.error };
       }).catch(() => {});
     }
-    emit('member.dreamed', { memberId, id: run.id, status: run.status });
+    emit('member.dreamed', { memberId, id: run.id, status: run.status, added: run.added?.length || 0 });
     return run;
   }
   /** Notes as memory library records, private to their member (squad_search_memory, squad_read_memory). */
