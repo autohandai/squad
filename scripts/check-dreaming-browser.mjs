@@ -36,6 +36,7 @@ try {
   const at = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
   const record = {
     version: 1, settings: null, checkpoint: at(20),
+    failures: { count: 3, at: at(10), lastAt: at(12), engine: 'claude|', reason: 'Claude is overloaded.' },
     notes: { Release: [{ text: 'The release checklist has nine steps, starting with the changelog.', at: at(20) }], Storage: [{ text: 'Exports go to the archive bucket now', at: at(20) }] },
     runs: [
       { id: 'dream_3', at: at(20), trigger: 'idle', engine: 'claude', status: 'tidied', messages: 3,
@@ -65,6 +66,7 @@ try {
   for (const expected of ['Adds and takes out', 'Only your words', 'Kept apart', 'A record', 'To change a memory, tell Eva.', 'After 15 quiet minutes', 'Tidied', 'Could not tidy', 'Claude is overloaded.', 'Nothing to change', '2 not saved by Squad’s checks', 'Squad default (when idle for 15 minutes)', 'Notes', 'Release', 'Storage']) {
     assert.ok(page.includes(expected), `the page says “${expected}”`);
   }
+  assert.equal(await browser.evaluate("document.querySelector('[data-testid=dreaming-last-failure]')?.innerText"), 'Last tidy failed: Claude is overloaded. Eva will try again when you send it a message or change its engine.', 'the page says why it stopped and what restarts it');
   const lines = await browser.evaluate("[...document.querySelectorAll('[data-testid=dream-run] p.rounded-sm')].map(p => ({ text: p.innerText, green: p.className.includes('emerald'), red: p.className.includes('rose') }))");
   assert.ok(lines.some(line => line.green && line.text.includes('I prefer answers with the command first.')), 'an added memory is a green line');
   assert.ok(lines.some(line => line.red && line.text.includes('Exports go to the staging bucket.')), 'a removed memory is a red line');

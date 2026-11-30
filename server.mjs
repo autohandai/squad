@@ -711,6 +711,7 @@ const dreamScheduler = createDreamScheduler({
   pendingFor: (memberId) => dreams.pendingFor(memberId),
   nearlyFull: () => dreams.nearlyFull(),
   isBusy: (memberId) => isMemberBusy(memberId),
+  mayRetry: (memberId) => dreams.mayRetry(memberId),
   dream: (memberId, trigger) => dreams.dream(memberId, trigger),
   onError: (error) => logEvent(SEVERITY.WARN, `dream not run: ${error?.message || error}`, { "event.name": "member.dream.warn" }),
 });

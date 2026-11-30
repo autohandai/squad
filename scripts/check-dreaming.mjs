@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { DEFAULT_DREAMING, memoryNearlyFull, normalizeDreamSettings, notePointer, noteTopic, typedText, validateDream } from '../src/lib/dreaming.js';
-import { createDreamScheduler, createDreams, dreamPrompt, parseDreamProposal } from '../server/memory/dreams.mjs';
+import { createDreamScheduler, createDreams, dreamPrompt, parseDreamProposal, retryDue } from '../server/memory/dreams.mjs';
 import { createMemoryService } from '../server/memory/service.mjs';
 import { createTeamStore, TEAM_MEMORY_LIMIT } from '../server/team/store.mjs';
 import { createTeamService } from '../server/team/service.mjs';
@@ -186,17 +186,24 @@ function fakeScheduler({ mode = 'idle', idleMinutes = 15, pending = { count: 1, 
 }
 
 {
-  // A failed run leaves its messages waiting; it must not become a model call a minute.
-  let t = 0, status = 'failed'; const started = [], pending = { count: 1, lastAt: 0 };
-  const scheduler = createDreamScheduler({ now: () => t, members: async () => ['eva'], settingsFor: async () => ({ mode: 'idle', idleMinutes: 15 }), pendingFor: async () => pending, nearlyFull: async () => false, dream: async (id, trigger) => { started.push(trigger); return { status }; } });
-  const settle = () => new Promise(done => setImmediate(done));
-  t = 15 * MIN; await scheduler.tick(); await settle();
-  for (let i = 0; i < 59; i++) { t += MIN; await scheduler.tick(); await settle(); }
-  eq(started.length, 1, 'a failed run is not retried every minute');
-  t += MIN; await scheduler.tick(); await settle();
-  eq(started.length, 2, 'it is retried after an hour');
-  status = 'tidied'; pending.lastAt = t; t += 15 * MIN; await scheduler.tick(); await settle();
-  eq(started.length, 3, 'a new message from the person retries it without waiting out the hour');
+  // Failures back off: 1 hour, then 4 hours, then stop, until the person
+  // types something new or the member's engine or fallbacks change.
+  const HOUR = 60 * MIN, at0 = Date.parse('2026-11-30T09:00:00Z'), iso = ms => new Date(ms).toISOString();
+  const failure = (count, at = at0) => ({ count, at: iso(at), lastAt: iso(at0 - MIN), engine: 'claude|' , reason: 'Claude is overloaded.' });
+  const due = (f, after, patch = {}) => retryDue(f, { lastAt: at0 - MIN, engine: 'claude|', now: at0 + after, ...patch });
+  ok(due(null, 0), 'no failure: due');
+  ok(!due(failure(1), HOUR - MIN), 'one failure: not before an hour');
+  ok(due(failure(1), HOUR), 'one failure: due after an hour');
+  ok(!due(failure(2), 4 * HOUR - MIN), 'two failures: not before four hours');
+  ok(due(failure(2), 4 * HOUR), 'two failures: due after four hours');
+  ok(!due(failure(3), 1000 * HOUR), 'three failures: stopped');
+  ok(due(failure(3), MIN, { lastAt: at0 + MIN }), 'stopped until the person types something new');
+  ok(due(failure(3), MIN, { engine: 'codex|' }), 'or the engine or fallbacks change');
+  // The scheduler asks before starting.
+  let allowed = false; const started = [];
+  const scheduler = createDreamScheduler({ now: () => at0 + HOUR, members: async () => ['eva'], settingsFor: async () => ({ mode: 'idle', idleMinutes: 15 }), pendingFor: async () => ({ count: 1, lastAt: at0 }), nearlyFull: async () => false, mayRetry: async () => allowed, dream: async (id, trigger) => { started.push(trigger); } });
+  await scheduler.tick(); eq(started, [], 'a member in back-off does not dream');
+  allowed = true; await scheduler.tick(); await new Promise(done => setImmediate(done)); eq(started, ['idle'], 'and does once it is due');
 }
 {
   const f = fakeScheduler({ mode: 'turn', busy: true });
@@ -238,6 +245,17 @@ try {
   const failed = await dreams.dream('eva', 'idle');
   eq(failed.status, 'failed', 'an engine failure is a failed run');
   eq((await dreams.record('eva')).checkpoint, '', 'the checkpoint does not move when the run failed');
+  const afterFailure = (await dreams.record('eva')).failures;
+  eq([afterFailure?.count, afterFailure?.reason, afterFailure?.engine], [1, 'Claude is overloaded', 'claude|'], 'the record keeps the failure, its reason and the engine it was on, so a restart keeps the back-off');
+  ok(!(await dreams.mayRetry('eva')), 'not retried straight away');
+  clock += 60 * MIN; ok(await dreams.mayRetry('eva'), 'retried after an hour');
+  await dreams.dream('eva', 'idle'); eq((await dreams.record('eva')).failures.count, 2, 'a second failure on the same engine counts on');
+  clock += 4 * 60 * MIN; await dreams.dream('eva', 'idle'); eq((await dreams.record('eva')).failures.count, 3);
+  clock += 100 * 60 * MIN; ok(!(await dreams.mayRetry('eva')), 'after three, it stops');
+  people[0].modelRouting = { fallbacks: [{ harness: { id: 'codex' } }] };
+  ok(await dreams.mayRetry('eva'), 'until the member gets a new fallback');
+  delete people[0].modelRouting;
+  ok(!(await dreams.mayRetry('eva')), 'and back on the old engines it is stopped again');
   eq((await dreams.pendingFor('eva')).count, 2, 'so the same two messages are still waiting');
   ok(seen.prompt.includes('I prefer answers with the command first.') && seen.prompt.includes('Exports go to the archive bucket now'), 'the dream reads the person\'s typed words');
   ok(!seen.prompt.includes(pasteBlock), 'but not what they pasted');
@@ -272,8 +290,9 @@ try {
 
   const record = await dreams.record('eva');
   eq(record.checkpoint, at(3), 'the checkpoint moves to the newest message read');
+  eq(record.failures, null, 'a run that worked clears the failure');
   eq((await dreams.pendingFor('eva')).count, 0, 'nothing waits after a successful run');
-  eq(record.runs.map(item => item.status), ['tidied', 'failed'], 'the record keeps every run, newest first');
+  eq(record.runs.map(item => item.status), ['tidied', 'failed', 'failed', 'failed'], 'the record keeps every run, newest first');
   eq(record.notes.Release.map(line => line.text), [detail.text]);
   eq(record.settings, DEFAULT_DREAMING, 'a member without its own setting uses the squad default');
   if (process.platform !== 'win32') eq(((await stat(join(dir, 'memory', 'dreams', 'eva.json'))).mode & 0o777), 0o600, 'the record is private to this user');
@@ -318,7 +337,7 @@ try {
   ok(!(await dreams.nearlyFull('eva')), 'a few lines are not nearly full');
 
   // The record keeps a bounded number of runs.
-  eq((await dreams.record('eva')).runs.length, 3, 'a check with nothing new to read is not a run in the record');
+  eq((await dreams.record('eva')).runs.length, 5, 'a check with nothing new to read is not a run in the record');
   answer = '{}';
   for (let i = 0; i < 60; i++) {
     runs.push({ id: `rx${i}`, agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(20 + i), personPrompt: `message number ${i}` });

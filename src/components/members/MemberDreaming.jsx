@@ -154,6 +154,13 @@ export function MemberDreaming({ agent, api, formatTime = (at) => at }) {
         <p className="text-xs text-muted-foreground">
           {settings.mode === "off" ? `${agent.name} does not tidy its memory.` : record?.running ? `${agent.name} is tidying its memory now.` : record?.checkpoint ? `Last read what you typed ${formatTime(record.checkpoint)}.` : "It has not tidied its memory yet."}
         </p>
+        {settings.mode !== "off" && !record?.running && record?.failures ? (
+          // Why it isn't tidying, and when it will try again (ADR-0293).
+          <p className="text-sm text-destructive" data-testid="dreaming-last-failure">
+            {`Last tidy failed: ${String(record.failures.reason || "the engine did not answer").replace(/[.\s]+$/, "")}. `}
+            <span className="text-muted-foreground">{record.failures.count >= 3 ? `${agent.name} will try again when you send it a message or change its engine.` : `It will try again in ${record.failures.count === 1 ? "an hour" : "four hours"}, or sooner when you send it a message.`}</span>
+          </p>
+        ) : null}
       </section>
 
       <section className="grid gap-1" aria-labelledby="dreaming-record">

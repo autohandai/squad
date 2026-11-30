@@ -21,12 +21,32 @@ import { DEFAULT_DREAMING, memoryNearlyFull, normalizeDreamSettings, notePointer
 import { digest } from './collect.mjs';
 
 export const MAX_DREAM_RUNS = 50;
-export const DREAM_RETRY_MS = 60 * 60_000;
+/** Back-off after failed runs in a row: 1 hour, then 4 hours, then stop. */
+export const DREAM_RETRY_MS = Object.freeze([60 * 60_000, 4 * 60 * 60_000]);
+
+/** The member's engine and fallbacks, so a change to either can end a back-off. */
+export function engineKey(person) {
+  const route = harness => `${harness?.id || 'autohand'}${harness?.model ? `:${harness.model}` : ''}`;
+  return `${route(person?.harness)}|${normalizeModelRouting(person?.modelRouting).fallbacks.map(item => route(item.harness)).join(',')}`;
+}
+
+/**
+ * Whether a member whose last runs failed may dream again. Failures stop
+ * when the person types something new (their message is newer than what the
+ * failed run read) or the engine or fallbacks change; otherwise 1 hour after
+ * the first, 4 after the second, and never after the third.
+ */
+export function retryDue(failure, { lastAt, engine, now }) {
+  if (!failure) return true;
+  if (Number(lastAt) > Date.parse(failure.lastAt) || engine !== failure.engine) return true;
+  const wait = DREAM_RETRY_MS[failure.count - 1];
+  return wait !== undefined && now - Date.parse(failure.at) >= wait;
+}
 const MESSAGE_BUDGET = 6000;
 const ENVELOPE_BYTES = 7800;
 const MEMBER_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-const empty = () => ({ version: 1, settings: null, checkpoint: '', notes: {}, runs: [] });
+const empty = () => ({ version: 1, settings: null, checkpoint: '', notes: {}, runs: [], failures: null });
 
 const PROPOSAL_SCHEMA = { type: 'object', additionalProperties: false, properties: {
   add: { type: 'array', maxItems: 30, items: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', maxLength: 500 } } } },
@@ -79,21 +99,16 @@ export function parseDreamProposal(reply) {
  * drive it with a fake clock. One run per member at a time; a member that is
  * working, or set to off, never starts one.
  */
-export function createDreamScheduler({ now = Date.now, members, settingsFor, pendingFor, nearlyFull, isBusy = () => false, dream, onError = () => {} }) {
+export function createDreamScheduler({ now = Date.now, members, settingsFor, pendingFor, nearlyFull, isBusy = () => false, mayRetry = async () => true, dream, onError = () => {} }) {
   const active = new Map();
-  // A failed run leaves its messages waiting: the same ones are tried again
-  // after an hour, or sooner once the person has said something new.
-  const failed = new Map();
   // Turns that ended while the member still read as busy; the tick picks them up.
   const missed = new Set();
   async function start(memberId, trigger, pending) {
-    const failure = failed.get(memberId);
-    if (failure && pending.lastAt <= failure.lastAt && now() - failure.at < DREAM_RETRY_MS) return null;
+    // A failed run leaves its messages waiting; the back-off is in the record (retryDue).
+    if (!await mayRetry(memberId, pending)) return null;
     if (active.has(memberId) || await isBusy(memberId) || active.has(memberId)) { if (trigger !== 'idle') missed.add(memberId); return null; }
     missed.delete(memberId);
-    const run = Promise.resolve().then(() => dream(memberId, trigger)).then(result => {
-      if (result?.status === 'failed') failed.set(memberId, { lastAt: pending.lastAt, at: now() }); else failed.delete(memberId);
-    }).catch(onError).finally(() => active.delete(memberId));
+    const run = Promise.resolve().then(() => dream(memberId, trigger)).catch(onError).finally(() => active.delete(memberId));
     active.set(memberId, run);
     return run;
   }
@@ -162,9 +177,15 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
     const list = await waiting(memberId);
     return { count: list.length, lastAt: list.length ? Date.parse(list.at(-1).at) : 0 };
   }
+  async function mayRetry(memberId) {
+    const saved = await read(memberId);
+    if (!saved.failures) return true;
+    const [pending, person] = await Promise.all([pendingFor(memberId), member(memberId).catch(() => null)]);
+    return retryDue(saved.failures, { lastAt: pending.lastAt, engine: engineKey(person), now: now() });
+  }
   async function record(memberId) {
     const saved = await read(memberId);
-    return { settings: await settings(memberId), own: saved.settings, checkpoint: saved.checkpoint, notes: saved.notes, runs: saved.runs };
+    return { settings: await settings(memberId), own: saved.settings, checkpoint: saved.checkpoint, notes: saved.notes, runs: saved.runs, failures: saved.failures || null };
   }
   async function ask(person, input) {
     // The member's engine first, then its saved fallbacks, as a chat would.
@@ -206,9 +227,9 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
     for (const message of messages) { if (included.length && size + message.text.length > MESSAGE_BUDGET) break; included.push(message); size += message.text.length; }
     const at = new Date(now()).toISOString();
     const base = { id: `dream_${digest(memberId + at + Math.random())}`, at, trigger, messages: included.length, added: [], removed: [], changed: [], noted: [], rejected: [] };
-    let run;
+    let run, person = null;
     try {
-      const person = await member(memberId);
+      person = await member(memberId);
       if (!person) throw new Error('This member is no longer available.');
       const saved = await read(memberId);
       const notes = Object.fromEntries(Object.entries(saved.notes).map(([topic, lines]) => [topic, lines.map(line => line.text)]));
@@ -221,12 +242,19 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
         const changed = done.added.length + done.removed.length + done.changed.length + done.noted.length;
         const entry = { ...base, engine, status: changed ? 'tidied' : 'nothing', ...done };
         value.checkpoint = included.at(-1).at; // only a run that worked moves it
+        value.failures = null;
         value.runs = [entry, ...value.runs].slice(0, MAX_DREAM_RUNS);
         return entry;
       });
     } catch (error) {
       run = { ...base, status: 'failed', error: String(error?.message || error).slice(0, 400) };
-      await mutate(memberId, value => { value.runs = [run, ...value.runs].slice(0, MAX_DREAM_RUNS); }).catch(() => {});
+      const engine = engineKey(person), lastAt = included.at(-1).at;
+      await mutate(memberId, value => {
+        value.runs = [run, ...value.runs].slice(0, MAX_DREAM_RUNS);
+        // Failures in a row on the same engine and the same messages count on; anything else starts again.
+        const prior = value.failures?.engine === engine && value.failures?.lastAt === lastAt ? value.failures.count : 0;
+        value.failures = { count: prior + 1, at: run.at, lastAt, engine, reason: run.error };
+      }).catch(() => {});
     }
     emit('member.dreamed', { memberId, id: run.id, status: run.status });
     return run;
@@ -245,5 +273,5 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
     }
     return records;
   }
-  return { settings, setSettings, record, dream, pendingFor, nearlyFull, noteRecords, ownMemory };
+  return { settings, setSettings, record, dream, pendingFor, mayRetry, nearlyFull, noteRecords, ownMemory };
 }

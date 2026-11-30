@@ -84,10 +84,14 @@ Dreaming tidies the member's **private memory in the team store** (scope
   store at nine tenths of its limit and starts a dream at the end of a turn
   in either mode; off means off. A dream never starts while the member is
   working, and never twice at once for one member.
-- **Retries:** a failed run is tried again after an hour, or sooner once
-  the person types something new. A turn that ends while the member still
-  reads as busy is remembered and picked up by the next minute's check.
-  Both were missing from the first version: see Corrections.
+- **Retries:** failed runs in a row back off: the next try 1 hour after the
+  first failure, 4 hours after the second, none after the third. Any of
+  them ends when the person types something new or the member's engine or
+  fallbacks change. The count, the engine it failed on and the reason are
+  kept in the member's record, so a restart does not reset it, and the
+  Dreaming page says "Last tidy failed: <reason>" with when it will try
+  again. A turn that ends while the member still reads as busy is
+  remembered and picked up by the next minute's check. See Corrections.
 - **Checkpoint:** the newest message a run read. It moves only when the
   engine answered with a parsable proposal, even if every change was
   refused; an engine failure is a failed run and the same messages are read
@@ -110,7 +114,7 @@ default; Settings › Memory or the member's page turns it off.
 
 ## Evidence
 
-- `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 105 after the corrections; `check:dreaming`, written before
+- `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 121 after the corrections; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
   minutes, a run at 15, a 45-minute setting, every turn, nearly full, off,
@@ -151,8 +155,12 @@ on rereading after the merge, not by any check:
   member still read as busy then, the turn was dropped and nothing picked
   it up until the next turn.
 
-Both now have failing-first tests in `check-dreaming.mjs` (105 checks). The
-retry state is held in memory, so a bridge restart allows one early retry.
+Both got failing-first tests in `check-dreaming.mjs` (105 checks). The
+first fix (c38b85f) retried a failed run hourly, held in memory: still 24
+attempts a day for a member whose dreams always fail, and reset by every
+restart. The owner's lead asked for 1 hour, then 4, then stop until a new
+message or an engine change, and for the reason on the page. That is the
+back-off above, kept in the record (121 checks).
 
 ## Consequences
 
@@ -177,5 +185,10 @@ retry state is held in memory, so a bridge restart allows one early retry.
   their dreams fail unless a fallback engine answers; the failure is in the
   record and nothing is lost.
 - Each dream is a model call on the member's engine. Idle dreams wait for
-  new typed messages, so a quiet member costs nothing.
+  new typed messages, so a quiet member costs nothing; a member whose
+  dreams keep failing makes at most three attempts for the same messages
+  and engines, then waits for the person.
+- A member stopped after three failures stays stopped while nothing
+  changes, even if the provider recovers on its own; the page says to send
+  a message or change the engine.
 - `dist/` is not rebuilt in this change; it is rebuilt when the lane merges.
