@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { DEFAULT_DREAMING, normalizeDreamSettings } from "@/lib/dreaming";
+import { DEFAULT_DREAMING, minutesLabel, normalizeDreamSettings } from "@/lib/dreaming";
 
 // Dreaming (ADR-0293): what a member did when it tidied its own memory
 // between chats. Read-only, like the screenshot the owner shared: the page
@@ -36,7 +36,7 @@ export function DreamingChoice({ value, onChange, disabled = false, inherit = nu
           for
           <Input type="number" min={1} max={1440} value={settings.idleMinutes} disabled={disabled} aria-label="Quiet minutes before dreaming" className="h-8 w-20 text-sm"
             onChange={(event) => onChange(normalizeDreamSettings({ ...settings, idleMinutes: event.target.value }))} />
-          minutes
+          {settings.idleMinutes === 1 ? "minute" : "minutes"}
         </label>
       ) : null}
     </div>
@@ -45,12 +45,12 @@ export function DreamingChoice({ value, onChange, disabled = false, inherit = nu
 
 export function describeDreaming(value) {
   const settings = normalizeDreamSettings(value);
-  return settings.mode === "idle" ? `When idle for ${settings.idleMinutes} minutes` : MODE_LABELS[settings.mode];
+  return settings.mode === "idle" ? `When idle for ${minutesLabel(settings.idleMinutes)}` : MODE_LABELS[settings.mode];
 }
 
 function Explainer({ name, idleMinutes }) {
   const rows = [
-    [Moon, "Tidying between chats", `After ${idleMinutes} quiet minutes (or after every turn, if you choose), or once memory is nearly full, ${name} reads what you typed since its last tidy and updates its own memory.`],
+    [Moon, "Tidying between chats", `After ${minutesLabel(idleMinutes, "quiet")} (or after every turn, if you choose), or once memory is nearly full, ${name} reads what you typed since its last tidy and updates its own memory.`],
     [PlusCircle, "Adds and takes out", "Green lines are memories it added. Red lines are ones it took out because they went out of date or moved into a note. It can also add a line to a note."],
     [MessageSquareQuote, "Only your words", `What it adds quotes something you typed yourself; pasted text, ${name}’s replies and other members don’t count. It never rewrites what you wrote, except to put a date that has passed into the past tense. Before memory fills up it moves detail, word for word, into notes by topic, keeping one line per topic that points to its note.`],
     [ShieldCheck, "Kept apart", `It runs in its own session on ${name}’s engine, away from your chat and without tools. Fixed checks in Squad decide what it may save; anything else is listed as not saved.`],

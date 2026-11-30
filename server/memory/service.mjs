@@ -210,10 +210,10 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
     emit('team.memory.changed', { id: entry.id });
     return entry;
   }
-  async function update(id, text, actor, { expectedText } = {}) {
+  async function update(id, text, actor, { expectedText, editedBy } = {}) {
     const record = await get(id, actor);
     if (record.sourceType !== 'team') throw error('This memory is collected from a source. Edit its original file or member profile, then refresh.');
-    const entry = await teamStore.updateMemory(id, text, { ...(actor ? { actorId: actor.memberId } : { person: true }), ...(expectedText !== undefined ? { expectedText } : {}) });
+    const entry = await teamStore.updateMemory(id, text, { ...(actor ? { actorId: actor.memberId } : { person: true }), ...(expectedText !== undefined ? { expectedText } : {}), ...(editedBy ? { editedBy } : {}) });
     collection = undefined;
     emit('team.memory.changed', { id }); return entry;
   }

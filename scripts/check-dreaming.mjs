@@ -18,7 +18,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { DEFAULT_DREAMING, memoryNearlyFull, normalizeDreamSettings, notePointer, noteTopic, typedText, validateDream } from '../src/lib/dreaming.js';
+import { DEFAULT_DREAMING, memoryAuthor, memoryNearlyFull, minutesLabel, normalizeDreamSettings, notePointer, noteTopic, typedText, validateDream } from '../src/lib/dreaming.js';
 import { createDreamScheduler, createDreams, dreamPrompt, parseDreamProposal, retryDue } from '../server/memory/dreams.mjs';
 import { createMemoryService } from '../server/memory/service.mjs';
 import { createTeamStore, TEAM_MEMORY_LIMIT } from '../server/team/store.mjs';
@@ -66,7 +66,7 @@ const result = validateDream({
       { text: 'Please keep replies short and in plain English.' },                // verbatim: kept
       { text: 'Igor prefers short replies.' },                                     // a paraphrase: rejected
       { text: 'Error: build failed at step 4 because the cache was stale' },      // pasted, not typed: rejected
-      { text: 'short' },                                                           // too short to be a memory
+      { text: 'short' },                                                           // one word cut out of a sentence
       { text: 'Please keep replies short and in plain English.' },                // same again: rejected
     ],
     remove: [
@@ -97,7 +97,7 @@ eq(result.tense, [{ id: 'tm_1', from: memory[0].text, to: 'I was flying to Sydne
 eq(result.move, [{ id: 'tm_4', topic: 'Meetings', text: memory[3].text }], 'a move carries the line word for word, never the model\'s wording');
 eq(result.note.map(item => [item.topic, item.text]), [['Family', 'My partner Sam is allergic to peanuts'], ['etc', 'My partner Sam is allergic to peanuts']], 'a note line quotes the person; a topic is cleaned to plain words');
 const reasons = result.rejected.map(item => `${item.kind}:${item.reason}`);
-for (const expected of ['add:not the person\'s own words', 'add:too short', 'add:already remembered', 'remove:not the person\'s own words', 'remove:no such memory', 'remove:points to a note', 'pastTense:the date has not passed', 'pastTense:changes more than the tense', 'move:already changed in this run', 'note:not the person\'s own words']) {
+for (const expected of ['add:not the person\'s own words', 'add:part of a sentence', 'add:already remembered', 'remove:not the person\'s own words', 'remove:no such memory', 'remove:points to a note', 'pastTense:the date has not passed', 'pastTense:changes more than the tense', 'move:already changed in this run', 'note:not the person\'s own words']) {
   ok(reasons.includes(expected), `rejected and logged: ${expected} (got ${reasons.join(', ')})`);
 }
 eq(result.rejected.filter(item => item.kind === 'add').length, 4, 'every rejected add is logged');
@@ -115,6 +115,22 @@ eq(validateDream({ today, memory: [], notes: {}, typed: [secret], proposal: { ad
 const fullNotes = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Topic ${i}`, ['a line']]));
 eq(validateDream({ today, memory: [{ id: 'm', text: 'A detail to move somewhere' }], notes: fullNotes, typed: [], proposal: { move: [{ id: 'm', topic: 'One more' }] } }).rejected[0]?.reason, 'too many notes', 'topics are bounded');
 eq(validateDream({ today, memory: [], notes: {}, typed: [], proposal: 'nonsense' }).rejected, [], 'an empty or malformed proposal changes nothing');
+
+// A short quote is kept when it says something and is a whole sentence of the person's.
+const said = (message, text = message) => validateDream({ today, memory: [], notes: {}, typed: [message], proposal: { add: [{ text }] } }).rejected[0]?.reason || 'kept';
+for (const message of ['I’m vegan.', "I'm vegan", 'No meetings!', 'Vegan.', 'Exports go to the archive bucket. I’m vegan.']) eq(said(message, message.includes('archive') ? 'I’m vegan.' : message), 'kept', `kept: ${message}`);
+for (const message of ['ok thanks', 'OK, thanks!', 'ok thank you so much', 'yes please', 'Sounds good.', 'go ahead', 'lgtm', 'hi there', 'no', 'great, perfect']) eq(said(message), 'nothing to remember', `not a memory: ${message}`);
+eq(said('I’m not vegan.', 'vegan'), 'part of a sentence', 'a word cut out of a sentence, which would drop the “not”');
+eq(said('I don’t like peanuts.', 'like peanuts'), 'part of a sentence', 'nor two');
+
+// One minute is singular.
+eq([minutesLabel(1), minutesLabel(15)], ['1 minute', '15 minutes']);
+eq([minutesLabel(1, 'quiet'), minutesLabel(2, 'quiet')], ['1 quiet minute', '2 quiet minutes']);
+
+// A line the dream put in the past tense is not wholly the person's any more.
+eq(memoryAuthor({ authorName: 'You' }), 'You');
+eq(memoryAuthor({ authorName: 'You', editedBy: { via: 'dream', name: 'Eva' } }), 'You, edited by Eva’s dream');
+eq(memoryAuthor({ authorName: 'You', editedBy: { via: 'dream', name: '' } }), 'You, edited by a dream');
 
 // Parsing the engine's answer.
 eq(parseDreamProposal('```json\n{"add":[{"text":"x"}]}\n```'), { add: [{ text: 'x' }] });
@@ -221,7 +237,7 @@ try {
     vectorClient: { request: async () => { throw new Error('no index in this check'); }, close() {} }, notes: () => dreams.noteRecords() });
   const actor = { memberId: 'eva' };
   const stale = await library.remember({ text: 'Exports go to the staging bucket.', scope: 'me' }, actor);
-  const trip = await library.remember({ text: 'I am in Wellington on 2 November 2026.', scope: 'me' }, actor);
+  const trip = await library.remember({ text: 'I am in Wellington on 2 November 2026.', scope: 'member', memberId: 'eva' });
   const detail = await library.remember({ text: 'The release checklist has nine steps, starting with the changelog.', scope: 'me' }, actor);
   const teamLine = await library.remember({ text: 'The whole team ships on Thursdays.', scope: 'team' }, actor);
   const noahLine = await library.remember({ text: 'Noah keeps his own notes.', scope: 'me' }, { memberId: 'noah' });
@@ -288,6 +304,10 @@ try {
   ok((await teamStore.read()).memory.some(entry => entry.id === noahLine.id), 'another member\'s memory is never touched');
   ok((await teamStore.read()).memory.find(entry => entry.text === 'I prefer answers with the command first.')?.authorId === 'eva', 'saved as the member, the way squad_remember saves');
 
+  const edited = (await teamStore.read()).memory.find(entry => entry.id === trip.id);
+  eq([edited.authorName, edited.editedBy?.memberId, edited.editedBy?.name, edited.editedBy?.via], ['You', 'eva', 'Eva', 'dream'], 'the person’s line says the dream edited it');
+  eq((await library.get(trip.id)).sourceLabel, 'Saved by you, edited by a dream', 'and so does the memory library');
+  eq((await teamStore.read()).memory.find(entry => entry.text === 'I prefer answers with the command first.').editedBy, undefined, 'an untouched line carries no edit');
   const record = await dreams.record('eva');
   eq(record.checkpoint, at(3), 'the checkpoint moves to the newest message read');
   eq(record.failures, null, 'a run that worked clears the failure');
@@ -312,6 +332,10 @@ try {
   eq([log.runs.length, log.runs[0].status, log.checkpoint, log.notes.sort()], [1, 'tidied', at(3), ['Release', 'Storage']], 'squad_dream_log returns the member\'s own runs, checkpoint and note topics');
   const found = (await mcp('squad_search_memory', { query: 'release checklist' })).structuredContent;
   ok(found.memories.some(item => item.id.startsWith('note:')), 'squad_search_memory finds the note the dream wrote');
+
+  // The person editing the line makes it theirs again.
+  await library.update(trip.id, 'I was in Wellington in November.');
+  eq((await teamStore.read()).memory.find(entry => entry.id === trip.id).editedBy, undefined, 'the person’s own edit clears the mark');
 
   // A run with nothing new from the person does nothing and says so.
   const idle = await dreams.dream('eva', 'idle');

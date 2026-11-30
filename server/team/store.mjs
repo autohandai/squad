@@ -89,7 +89,7 @@ export function createTeamStore({ stateDir }) {
     });
   }
 
-  async function updateMemory(id, text, { actorId = "", person = false, expectedText } = {}) {
+  async function updateMemory(id, text, { actorId = "", person = false, expectedText, editedBy } = {}) {
     const clean = cleanMemoryText(text);
     return mutate(state => {
       const entry = state.memory.find(item => item.id === id);
@@ -99,6 +99,9 @@ export function createTeamStore({ stateDir }) {
       const duplicate = state.memory.find(item => item.id !== id && item.scope === entry.scope && item.memberId === entry.memberId && item.workspace === entry.workspace && memoryKey(item.text) === memoryKey(clean));
       if (duplicate) throw new Error(`That fact is already saved as ${duplicate.id}; forget the duplicate instead.`);
       entry.text = clean;
+      // Who changed the wording, when it was not the author: a dream's tense change (ADR-0293).
+      if (editedBy) entry.editedBy = { ...editedBy, at: at() };
+      else if (person) delete entry.editedBy;
       entry.updatedAt = at();
       return { ...entry };
     });

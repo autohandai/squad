@@ -52,8 +52,10 @@ Dreaming tidies the member's **private memory in the team store** (scope
   the engine proposes `{ add, remove, pastTense, move, note }` and
   `validateDream` decides. An added line or note line must be a verbatim
   quote (whitespace aside, a trailing full stop allowed) of one typed
-  message, at least three words, at most 500 characters, and not look like a
-  secret. A removal must quote the person saying the line is out of date. A
+  message, at most 500 characters, and not look like a secret. It must say
+  something (one word outside a fixed list of courtesies and little words),
+  and one or two words must be a whole sentence of the person's, so a cut
+  cannot drop a "not". A removal must quote the person saying the line is out of date. A
   past-tense change is allowed only for a line naming a full date before
   today, and only through a fixed list of word swaps (is→was, are→were,
   will be→was/were, has/have→had, …); every other word must be identical. A
@@ -114,7 +116,7 @@ default; Settings › Memory or the member's page turns it off.
 
 ## Evidence
 
-- `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 121 after the corrections; `check:dreaming`, written before
+- `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
   minutes, a run at 15, a 45-minute setting, every turn, nearly full, off,
@@ -128,7 +130,8 @@ default; Settings › Memory or the member's page turns it off.
   in a real browser against an isolated bridge, green and red lines, the
   refusal toggle, read-only rows, the member and squad settings.
   Screenshots in `.codex-artifacts/dreaming/`.
-- A live run through the real Claude CLI (haiku) against a scratch store:
+- A live run on 30 November through the real Claude CLI (requested as
+  haiku, see Cost) against a scratch store:
   given "Heads up: exports go to the archive bucket now, we stopped using
   staging. Also please keep replies short and in plain English." with a
   pasted error line, it removed "Exports go to the staging bucket." quoting
@@ -162,6 +165,48 @@ restart. The owner's lead asked for 1 hour, then 4, then stop until a new
 message or an engine change, and for the reason on the page. That is the
 back-off above, kept in the record (121 checks).
 
+- The first version refused any quote under three words, which dropped
+  "I'm vegan." in the demo below while "ok thank you so much" would have
+  passed. The rule above replaced it. It still misses: filler outside the
+  English list ("gracias"), one-word orders that read as facts ("Deploy."),
+  a true answer made only of filler ("Yes please." to a question), and a
+  longer fragment that leaves out a "not" earlier in its sentence.
+- A line the dream put in the past tense still read "You" in Memory. The
+  entry now keeps `editedBy` and reads "You, edited by Eva's dream"; the
+  person's own edit clears it.
+- This record and two reports called the 30 November live run "one Haiku
+  call" and a dream "a model call". Neither was measured. See Cost.
+
+## Cost
+
+One dream measured on 1 December (demo instance, the app's own scheduler,
+member on Claude Code 2.1.332 set to haiku, two short messages, three memory
+lines), from the CLI's own result message: $0.022192. claude-haiku-5-5: 1,676
+input, 147 output (127 of them thinking), $0.000241. claude-sonnet-5-5: 2
+input, 3,848 cache write, 649 cache read, 649 output (455 thinking),
+$0.021951. So 99% of the cost was Sonnet, on a member set to Haiku.
+
+Cause, from the CLI's help and code, without another call: the project
+observer's runner, which dreams reuse, passes `--permission-mode plan`, and
+Claude Code moves a session whose model setting is `haiku` to Sonnet in plan
+mode (`ype("haiku")` returns `"sonnet"`; its bundled text: a session set to
+"'opusplan', 'opusplan[1m]' or 'haiku' runs a different model in plan
+mode"). The init message still names Haiku. That Sonnet wrote the answer is
+inferred: Haiku's 20 non-thinking output tokens cannot hold the JSON that
+came back. What Haiku's own request was for is not known.
+
+Dropping plan mode for dreams would remove the swap: tools are already empty
+(`tools: []` and no MCP servers in the init message). It is not done here,
+because the observer shares the flag as a second guard and the change cannot
+be verified without a model call. Until then a Claude member set to Haiku
+pays Sonnet prices for each dream and the observer for each review; members
+on other models are not known to be affected.
+
+The same demo wrote both added lines as the person's words, removed one line
+with their words as the reason, changed one past date, refused "I'm vegan."
+under the old rule, and kept a pasted line out of the prompt. Its chat
+replies were canned and its paste was a simulated paste event.
+
 ## Consequences
 
 - The profile's own memory list ("What … knows", up to 100 lines) and team
@@ -184,10 +229,10 @@ back-off above, kept in the record (121 checks).
   `inference_destination_blocked` refusal from Blueprint (ADR-0071), so
   their dreams fail unless a fallback engine answers; the failure is in the
   record and nothing is lost.
-- Each dream is a model call on the member's engine. Idle dreams wait for
-  new typed messages, so a quiet member costs nothing; a member whose
-  dreams keep failing makes at most three attempts for the same messages
-  and engines, then waits for the person.
+- Each dream is one engine session, not one model call: see Cost. Idle
+  dreams wait for new typed messages, so a quiet member starts none; a
+  member whose dreams keep failing starts at most three for the same
+  messages and engines, then waits for the person.
 - A member stopped after three failures stays stopped while nothing
   changes, even if the provider recovers on its own; the page says to send
   a message or change the engine.

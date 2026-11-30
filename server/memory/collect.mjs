@@ -17,7 +17,7 @@ function record(input) {
   if (!text || looksSecret(text)) return null;
   return { kind: 'memory', tags: [], createdAt: '', updatedAt: '', ...input, text, title: input.title || titleFor(text) };
 }
-export const teamMemoryRecord = entry => record({ ...entry, ownerId: entry.memberId || entry.authorId || '', sourceType: 'team', sourceKey: 'team', sourceLabel: entry.source === 'person' ? 'Saved by you' : 'Squad MCP', sourceRef: entry.id, workspace: entry.workspace || '' });
+export const teamMemoryRecord = entry => record({ ...entry, ownerId: entry.memberId || entry.authorId || '', sourceType: 'team', sourceKey: 'team', sourceLabel: `${entry.source === 'person' ? 'Saved by you' : 'Squad MCP'}${entry.editedBy?.via === 'dream' ? ', edited by a dream' : ''}`, sourceRef: entry.id, workspace: entry.workspace || '' });
 
 export function markdownMemories(content, source) {
   // Headings and paragraphs are searchable documents, rather than one enormous

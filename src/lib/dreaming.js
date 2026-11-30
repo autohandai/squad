@@ -19,6 +19,9 @@ export const MAX_DREAM_CHANGES = 30;
 export const MAX_NOTE_TOPICS = 30;
 export const MAX_NOTE_LINES = 100;
 const MIN_QUOTE_WORDS = 3;
+// Words that carry no fact on their own: courtesies, acknowledgements and the
+// little words around them. A quote made only of these is not a memory.
+const FILLER = new Set(("a ah all alright am an and are as awesome bye cheers cool do done fine go ahead good great got ha hello hey hi how i im is it its just k lgtm lol looks m me much my nice no nope now of oh ok okay one perfect please really right s so sounds sure thank thanks that the then there this to too ty u very welcome well what works wow yeah yep yes you your").split(" "));
 
 export function normalizeDreamSettings(value, fallback = DEFAULT_DREAMING) {
   const source = value && typeof value === "object" ? value : {};
@@ -28,6 +31,15 @@ export function normalizeDreamSettings(value, fallback = DEFAULT_DREAMING) {
 }
 
 export const memoryNearlyFull = (count, limit) => Number(count) >= Math.ceil(Number(limit) * NEARLY_FULL_SHARE);
+
+export const minutesLabel = (count, kind = "") => `${count} ${kind ? `${kind} ` : ""}minute${Number(count) === 1 ? "" : "s"}`;
+
+/** Who a memory line is by; a line a dream put in the past tense says so. */
+export function memoryAuthor(entry) {
+  const author = String(entry?.authorName || "");
+  if (entry?.editedBy?.via !== "dream") return author;
+  return [author, `edited by ${entry.editedBy.name ? `${entry.editedBy.name}’s` : "a"} dream`].filter(Boolean).join(", ");
+}
 
 /** What the person typed: the message with everything they pasted taken out. */
 export function typedText(prompt, pasted = []) {
@@ -89,6 +101,11 @@ function onlyTenseChanged(from, to) {
   return changed > 0;
 }
 
+/** Says something: at least one word that is not filler. */
+const saysSomething = text => lineKey(text).split(" ").some(word => word && !FILLER.has(word));
+/** One or two words must be a whole sentence of the person's, so a cut cannot drop a "not". */
+const wholeSentence = (text, typed) => typed.some(message => String(message).split(/[.!?;\n]+/).some(sentence => lineKey(sentence) === lineKey(text)));
+
 const secretLike = text => containsSecret(text) || looksLikeCredential(text);
 const list = value => (Array.isArray(value) ? value : []).filter(item => item && typeof item === "object");
 
@@ -112,8 +129,8 @@ export function validateDream({ proposal, memory = [], notes = {}, typed = [], t
   let changes = 0;
   const reject = (kind, text, reason) => out.rejected.push({ kind, text: squash(text).slice(0, lineLimit), reason });
   const budget = (kind, text) => { if (++changes > MAX_DREAM_CHANGES) { reject(kind, text, "too many changes in one run"); return false; } return true; };
-  // A quoted line: the person's words, long enough to mean something, short enough for a memory line, never a secret.
-  const quoteProblem = text => !quotes(text, typed) ? "not the person's own words" : words(text).length < MIN_QUOTE_WORDS ? "too short" : squash(text).length > lineLimit ? "longer than a memory line" : secretLike(text) ? "looks like a secret" : "";
+  // A quoted line: the person's words, saying something, whole when short, within a memory line, never a secret.
+  const quoteProblem = text => !quotes(text, typed) ? "not the person's own words" : !saysSomething(text) ? "nothing to remember" : words(text).length < MIN_QUOTE_WORDS && !wholeSentence(text, typed) ? "part of a sentence" : squash(text).length > lineLimit ? "longer than a memory line" : secretLike(text) ? "looks like a secret" : "";
   const target = (kind, id, text) => {
     const entry = byId.get(String(id || ""));
     if (!entry) { reject(kind, text || id, "no such memory"); return null; }

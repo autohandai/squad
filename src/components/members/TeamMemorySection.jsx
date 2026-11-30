@@ -4,6 +4,7 @@ import { Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { memoryAuthor } from "@/lib/dreaming";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 // Team memory (ADR-0134): what members saved for the whole team, and what
@@ -107,7 +108,7 @@ export function TeamMemorySection({ agent, request, formatTime = () => "" }) {
           ) : (
             <div className="flex items-baseline gap-3">
               <span className="min-w-0 flex-1">{entry.text}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">{[entry.authorName, entry.updatedAt || entry.createdAt ? formatTime(entry.updatedAt || entry.createdAt) : ""].filter(Boolean).join(" · ")}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{[memoryAuthor(entry), entry.updatedAt || entry.createdAt ? formatTime(entry.updatedAt || entry.createdAt) : ""].filter(Boolean).join(" · ")}</span>
               <Button type="button" variant="ghost" size="icon" className="size-6 shrink-0 self-center" aria-label={`Edit memory: ${entry.text}`} title="Edit memory" disabled={Boolean(busy)} onClick={() => { setError(""); setEditing({ id: entry.id, text: entry.text }); }}><Pencil /></Button>
               <Button type="button" variant="ghost" size="icon" className="size-6 shrink-0 self-center" aria-label={`Forget: ${entry.text}`} title="Forget" disabled={Boolean(busy)} onClick={() => remove(entry.id)}><X /></Button>
             </div>

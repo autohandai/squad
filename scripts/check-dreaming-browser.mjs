@@ -46,7 +46,7 @@ try {
         noted: [{ topic: 'Storage', text: 'Exports go to the archive bucket now' }],
         rejected: [{ kind: 'add', text: 'Igor loves long answers.', reason: "not the person's own words" }, { kind: 'add', text: 'Error: build failed at step 4', reason: "not the person's own words" }] },
       { id: 'dream_2', at: at(90), trigger: 'turn', engine: 'claude', status: 'failed', messages: 2, added: [], removed: [], changed: [], noted: [], rejected: [], error: 'Claude is overloaded.' },
-      { id: 'dream_1', at: at(300), trigger: 'full', engine: 'claude', status: 'nothing', messages: 1, added: [], removed: [], changed: [], noted: [], rejected: [{ kind: 'add', text: 'thanks', reason: 'too short' }] },
+      { id: 'dream_1', at: at(300), trigger: 'full', engine: 'claude', status: 'nothing', messages: 1, added: [], removed: [], changed: [], noted: [], rejected: [{ kind: 'add', text: 'thanks', reason: 'nothing to remember' }] },
     ],
   };
   const file = join(state, 'memory', 'dreams', `${eva.id}.json`);

@@ -197,13 +197,13 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
     }
     throw lastError || new Error('No engine could run the dream.');
   }
-  async function apply(memberId, result, saved, at) {
+  async function apply(memberId, result, saved, at, name = '') {
     const actor = { memberId };
     const done = { added: [], removed: [], changed: [], noted: [], rejected: [...result.rejected] };
     const attempt = async (kind, text, work) => { try { await work(); return true; } catch (error) { done.rejected.push({ kind, text, reason: error.message }); return false; } };
     const pointers = new Set((await ownMemory(memberId)).map(entry => entry.text));
     const toNote = (topic, text) => { (saved.notes[topic] ||= []).push({ text, at }); done.noted.push({ topic, text }); };
-    for (const item of result.tense) if (await attempt('pastTense', item.to, () => library.update(item.id, item.to, actor, { expectedText: item.from }))) done.changed.push({ from: item.from, to: item.to });
+    for (const item of result.tense) if (await attempt('pastTense', item.to, () => library.update(item.id, item.to, actor, { expectedText: item.from, editedBy: { memberId, name, via: 'dream' } }))) done.changed.push({ from: item.from, to: item.to });
     for (const item of result.remove) if (await attempt('remove', item.text, () => library.forget(item.id, actor))) done.removed.push({ text: item.text, reason: 'out of date', because: item.because });
     for (const item of result.add) if (await attempt('add', item.text, () => library.remember({ text: item.text, scope: 'me' }, actor))) done.added.push({ text: item.text });
     for (const item of result.move) {
@@ -238,7 +238,7 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
       const proposal = parseDreamProposal(reply);
       const checked = validateDream({ proposal, memory: input.memory, notes: input.notes, typed: input.typed, today: input.today, lineLimit: TEAM_MEMORY_TEXT_LIMIT });
       run = await mutate(memberId, async value => {
-        const done = await apply(memberId, checked, value, at);
+        const done = await apply(memberId, checked, value, at, String(person.name || ''));
         const changed = done.added.length + done.removed.length + done.changed.length + done.noted.length;
         const entry = { ...base, engine, status: changed ? 'tidied' : 'nothing', ...done };
         value.checkpoint = included.at(-1).at; // only a run that worked moves it

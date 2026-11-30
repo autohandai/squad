@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { memoryAuthor } from "@/lib/dreaming";
 import { ArrowUpRight, GitBranch, List, Pin, Plus, RefreshCw, Search, Settings2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,7 +62,7 @@ function MemoryInspector({ record, data, api, onChanged, onSelect, onClose, navi
       <Button variant="ghost" size="icon-sm" aria-label={record.pinned ? 'Unpin memory' : 'Pin memory'} className="ml-auto" disabled={pending} onClick={() => act(() => api(`/api/memory/${encodeURIComponent(record.id)}/metadata`, { method: 'PATCH', body: JSON.stringify({ pinned: !record.pinned }) }))}><Pin className={cn('size-3.5', record.pinned && 'fill-current')} /></Button>
     </div>
     <section className="mt-6 border-t pt-5" aria-label="Memory source">
-      <h3 className="text-xs font-medium">Source</h3><p className="mt-2 text-sm">{record.sourceLabel}</p><p className="mt-1 text-xs text-muted-foreground">{record.authorName ? `Saved by ${record.authorName} · ` : ''}{when(record.updatedAt || record.createdAt)}</p>
+      <h3 className="text-xs font-medium">Source</h3><p className="mt-2 text-sm">{record.sourceLabel}</p><p className="mt-1 text-xs text-muted-foreground">{record.authorName ? `Saved by ${memoryAuthor(record)} · ` : ''}{when(record.updatedAt || record.createdAt)}</p>
       {record.workspace ? <p className="mt-2 break-all text-xs text-muted-foreground select-text">Project: {record.workspace}</p> : null}
       {record.sourcePath ? <p className="mt-2 break-all font-mono text-[11px] leading-relaxed text-muted-foreground select-text">{record.sourcePath}{record.sourceLine ? `:${record.sourceLine}` : ''}</p> : null}
       {record.sourceHref ? <Button variant="ghost" size="sm" className="mt-2 h-7 gap-1 px-0 text-xs" onClick={() => navigate(record.sourceHref)}>{record.sourceType === 'artifact' ? 'Open artifact' : 'Open member memory'}<ArrowUpRight className="size-3" /></Button> : null}
