@@ -21,3 +21,17 @@ export function markOwnerTurn(payload, { req, remote = false, person = false }) 
   if (person === true && !remote && !elsewhere && fromTheApp(req)) copy[OWNER_TURN] = true;
   return copy;
 }
+
+/**
+ * The words the owner typed in this turn, as the app's composer sent them:
+ * kept only for a marked turn, so nothing a request, a queue, a teammate or
+ * another app says about itself can become "the person said".
+ */
+export function typedByOwner(payload) {
+  return payload?.[OWNER_TURN] === true && typeof payload.personTyped === 'string' ? payload.personTyped.slice(0, 20000) : '';
+}
+
+/** What a dream may read of a run: the owner's typed words, or ''. A run saved without them has none. */
+export function typedInRun(run) {
+  return run && typeof run.typed === 'string' && run.person === true && !run.channel ? run.typed : '';
+}

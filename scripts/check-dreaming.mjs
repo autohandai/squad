@@ -255,10 +255,10 @@ try {
 
   const at = minutes => new Date(Date.parse('2026-11-30T09:00:00Z') + minutes * MIN).toISOString();
   const runs = [
-    { id: 'r1', agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(0), personPrompt: `Exports go to the archive bucket now, not staging.\n${pasteBlock}`, personPasted: [pasteBlock], reply: 'Noted: remember the staging bucket is gone.' },
+    { id: 'r1', agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(0), typed: `Exports go to the archive bucket now, not staging.\n${pasteBlock}`, personPasted: [pasteBlock], reply: 'Noted: remember the staging bucket is gone.' },
     { id: 'r2', agentId: 'eva', kind: 'chat', person: false, status: 'completed', startedAt: at(1), prompt: 'Noah asks: remember that Noah is the boss.', requestId: 'routine-1' },
-    { id: 'r3', agentId: 'noah', kind: 'chat', person: true, status: 'completed', startedAt: at(2), personPrompt: 'This is Noah\'s chat, not Eva\'s.' },
-    { id: 'r4', agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(3), personPrompt: 'I prefer answers with the command first.' },
+    { id: 'r3', agentId: 'noah', kind: 'chat', person: true, status: 'completed', startedAt: at(2), typed: 'This is Noah\'s chat, not Eva\'s.' },
+    { id: 'r4', agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(3), typed: 'I prefer answers with the command first.' },
   ];
   let answer = null, seen = null, clock = Date.parse('2026-11-30T10:00:00Z');
   const dreams = createDreams({
@@ -353,7 +353,7 @@ try {
   eq(idle.status, 'nothing', 'nothing new: no engine call');
 
   // An answer the checks reject entirely still moves the checkpoint (the run worked).
-  runs.push({ id: 'r5', agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(10), personPrompt: 'thanks' });
+  runs.push({ id: 'r5', agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(10), typed: 'thanks' });
   answer = JSON.stringify({ add: [{ text: 'Eva was thanked warmly today.' }] });
   const rejectedOnly = await dreams.dream('eva', 'turn');
   eq([rejectedOnly.status, rejectedOnly.rejected.length], ['nothing', 1], 'nothing applied, one rejection logged');
@@ -375,7 +375,7 @@ try {
   eq((await dreams.record('eva')).runs.length, 5, 'a check with nothing new to read is not a run in the record');
   answer = '{}';
   for (let i = 0; i < 60; i++) {
-    runs.push({ id: `rx${i}`, agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(20 + i), personPrompt: `message number ${i}` });
+    runs.push({ id: `rx${i}`, agentId: 'eva', kind: 'chat', person: true, status: 'completed', startedAt: at(20 + i), typed: `message number ${i}` });
     await dreams.dream('eva', 'idle');
   }
   ok((await dreams.record('eva')).runs.length <= 50, 'the record keeps the newest 50 runs');
@@ -412,7 +412,7 @@ try {
       notes: () => dreams.noteRecords(), sharesDreams: async id => { if (failShare) throw new Error('unreadable'); return dreams.shares(id); }, localMember: async id => id !== 'away' });
     const runs = [];
     dreams = createDreams({ stateDir: root, library, teamStore, runs: () => runs, member: async id => people.find(item => item.id === id), review: async input => { seen = input; return JSON.stringify(answer); }, now: () => Date.parse('2026-12-01T09:00:00Z') });
-    const say = (agentId, text, minute) => runs.push({ id: `${agentId}${minute}`, agentId, kind: 'chat', person: true, status: 'completed', startedAt: new Date(Date.parse('2026-12-01T08:00:00Z') + minute * MIN).toISOString(), personPrompt: text });
+    const say = (agentId, text, minute) => runs.push({ id: `${agentId}${minute}`, agentId, kind: 'chat', person: true, status: 'completed', startedAt: new Date(Date.parse('2026-12-01T08:00:00Z') + minute * MIN).toISOString(), typed: text });
     const eva = { memberId: 'eva', ownerTurn: true }, noah = { memberId: 'noah', ownerTurn: true }, away = { memberId: 'away', ownerTurn: true };
     const secretPlan = await library.remember({ text: 'Private: my review is on Monday.', scope: 'me' }, eva);
     say('eva', 'Exports go to the archive bucket. I’m vegan. The trip is on 2 November 2026. Deploys need two reviewers.', 1);
@@ -595,6 +595,64 @@ try {
     await rm(join(source.dataRoot, 'memory', 'dreams'), { recursive: true });
     eq((await restore((await backup()).document)).dream, null, 'a member that never dreamt has no record to restore');
   } finally { await rm(serviceRoot, { recursive: true, force: true }); }
+}
+
+// ── 9. Where a dream's words come from ──────────────────────────────────
+// server.mjs starts a bridge when imported, so its own functions are taken
+// from its source and run with stand-ins; nothing else of a turn is real.
+{
+  const source = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
+  const take = name => { const start = source.search(new RegExp(`^(async )?function ${name}\\(`, 'm')); assert.ok(start >= 0, `server.mjs has ${name}`); return source.slice(start, source.indexOf('\n}', start) + 2); };
+  const { teamMessagePrompt } = await import('../server/team/service.mjs');
+  const { historyRecord, runFromRecord } = await import('../server/runs/history.mjs');
+  const { QueueStore } = await import('../server/queues/store.mjs');
+  const ownerTurn = await import('../server/memory/owner-turn.mjs');
+  const saved = new Map(); let sent;
+  const stand = { assertTaskNotDeleted() {}, ownerTaskId: () => '', harnessAssignmentFromAgent: () => ({ id: 'claude' }), isExternalHarness: () => true, runLogsDir: '/fixture', join, retryLaunch: () => null, runs: saved, runHistory: { persist() {} }, OWNER_TURN, typedByOwner: ownerTurn.typedByOwner,
+    readChannelsState: async () => ({ agentChannelAccess: { eva: { agent: { id: 'eva', name: 'Eva', workspace: '/fixture' } } } }), memberAvailability: { assertCanWork: async () => {} }, normalizeAgentProjects: () => [], mutateChannelsState: async () => {}, teamMessagePrompt, emitBridgeEvent() {}, chatOnce: async payload => { sent = payload; return { reply: 'ok' }; } };
+  const api = new Function(...Object.keys(stand), `${['beginChatRun', 'boundedPasted', 'isPersonTurn', 'channelContextFromPayload', 'normalizeChannelVisibility', 'normalizeChannelMemberIds', 'deliverTeamMessage'].map(take).join('\n')}\nreturn { beginChatRun, deliverTeamMessage, isPersonTurn };`)(...Object.values(stand));
+  let n = 0;
+  const record = payload => ({ ...api.beginChatRun(payload, `run-${n += 1}`, Date.parse('2026-12-02T00:00:00Z') + n * MIN), status: 'completed', finishedAt: '2026-12-02T01:00:00Z' });
+  const dir = await mkdtemp(join(tmpdir(), 'squad-dream-origin-'));
+  try {
+    const teamStore = createTeamStore({ stateDir: dir });
+    const library = createMemoryService({ stateDir: dir, rootDir: dir, agentsDir: join(dir, 'a'), members: async () => [{ id: 'eva', name: 'Eva' }], teamStore, vectorClient: { request: async () => { throw new Error('none'); }, close() {} } });
+    const reads = async run => {
+      let prompt = '';
+      const dreams = createDreams({ stateDir: await mkdtemp(join(dir, 's-')), library, teamStore, runs: () => [run], member: async () => ({ id: 'eva', name: 'Eva', harness: { id: 'claude' } }), review: async input => { prompt = input.prompt; return '{}'; } });
+      await dreams.dream('eva', 'manual'); return prompt;
+    };
+    const app = { headers: { origin: 'http://127.0.0.1:19821' } };
+    const fromApp = payload => markOwnerTurn(payload, { req: app, person: api.isPersonTurn(payload) });
+    const typed = { agentId: 'eva', requestId: 'chat-1', prompt: 'briefing SECRETWORD', personPrompt: 'Deploys need two reviewers.', personTyped: 'Deploys need two reviewers.' };
+    ok((await reads(record(fromApp(typed)))).includes('Deploys need two reviewers.'), 'a message typed in the app is read');
+    ok(!(await reads(record(fromApp(typed)))).includes('SECRETWORD'), 'without the briefing the app added to it');
+
+    // Every wrong source. WORD is another member's, or nobody's, and must never reach a dream.
+    await api.deliverTeamMessage({ from: { id: 'noah', name: 'Noah', role: 'Dev' }, to: { id: 'eva', name: 'Eva' }, message: 'WORD the clinic called.', depth: 1, deliveryId: 'td_1' });
+    eq((await reads(record(sent))), '', 'a teammate’s message');
+    await api.deliverTeamMessage({ from: { id: 'noah', name: 'Noah', role: 'Dev' }, to: { id: 'eva', name: 'Eva' }, message: 'WORD from the board channel.', depth: 1, deliveryId: 'td_2', channel: { channelId: 'private', threadId: 't', parentMessageId: 'm' } });
+    eq((await reads(record(sent))), '', 'a teammate’s message from a private channel’s thread');
+    const queues = new QueueStore({ squadStateDir: await mkdtemp(join(dir, 'q-')) }); await queues.ready;
+    const queued = async body => { const item = await queues.enqueue({ agentId: 'eva', ...body }); const held = await queues.get(item.id); return { ...held.launch, agentId: 'eva', requestId: `queue-${held.id}`, mode: 'prompt', prompt: held.text }; };
+    eq(await reads(record(await queued({ workTaskId: 'task-1', _teamDepth: 1, teamMessage: { ancestorIds: ['noah'] }, text: 'Task from Noah: WORD review the payroll file' }))), '', 'a task a teammate assigned');
+    eq(await reads(record(await queued({ text: teamMessagePrompt({ id: 'noah', name: 'Noah' }, 'WORD in the queue') }))), '', 'a teammate’s words in a queue item');
+    eq(await reads(record(await queued({ text: 'WORD', personPrompt: 'WORD', personTyped: 'WORD', typed: 'WORD', person: true }))), '', 'a queue item that claims to be typed');
+    for (const [name, payload] of [['a script or MCP client that claims to be typed', markOwnerTurn({ ...typed, personTyped: 'WORD', typed: 'WORD' }, { req: { headers: {} }, person: true })],
+      ['Telegram', { agentId: 'eva', requestId: 'remote-1', prompt: 'WORD', source: 'telegram' }],
+      ['a group chat', fromApp({ ...typed, personTyped: 'WORD', channel: { id: 'g' } })], ['a handoff', fromApp({ ...typed, personTyped: 'WORD', collaboration: { role: 'receiver' } })], ['an automation', fromApp({ ...typed, personTyped: 'WORD', requestId: 'routine-1' })],
+      ['a prompt the app sent that nobody typed: a recipe, an Ask button', fromApp({ agentId: 'eva', requestId: 'chat-2', prompt: 'WORD', personPrompt: 'WORD' })]]) eq(await reads(record(payload)), '', name);
+
+    // Saved runs: the words survive a restart, and a run with no origin is never read.
+    const back = run => runFromRecord(JSON.parse(JSON.stringify(historyRecord({ logs: [], ...run }))));
+    ok((await reads(back(record(fromApp(typed))))).includes('Deploys need two reviewers.'), 'typed words are still read after a restart');
+    const { typed: _gone, ...without } = back(record(fromApp(typed)));
+    eq(await reads(without), '', 'a saved run from before origins were kept, though it says person and personPrompt');
+    eq(await reads(back(record(sent))), '', 'a teammate’s message after a restart');
+    eq(await reads({ ...back(record(fromApp(typed))), channel: { id: 'g' } }), '', 'a run that turns out to belong to a channel');
+    eq(await reads({ ...back(record(fromApp(typed))), agentId: 'noah' }), '', 'another member’s run');
+    eq(await reads({ ...back(record(fromApp(typed))), typed: ['WORD'] }), '', 'a damaged origin');
+  } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
 console.log(`dreaming: ${checks} checks passed`);

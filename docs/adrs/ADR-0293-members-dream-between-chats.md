@@ -65,10 +65,14 @@ Dreaming tidies the member's **private memory in the team store** (scope
   topics, 100 lines a note. Every refusal is kept with its reason.
 - **Typed words only.** `PromptTextarea` reports pasted text; the chat sends
   it as `personPasted` beside `personPrompt`; the run and its history keep
-  it; `typedText` takes it out before the dream reads the message. The
-  member's replies, other members, automations and other members' chats
-  never reach the dream, because only `isPersonRun` runs for that member are
-  read.
+  it; `typedText` takes it out before the dream reads the message. A
+  dream reads a run's `typed` text and nothing else: the composer's own text
+  (`personTyped`), kept by `beginChatRun` only for a turn marked as the
+  owner's in the app (`owner-turn.mjs`), stored in run history, and read
+  only from a person run with no channel. There is no fallback to
+  `personPrompt` or `prompt`. The member's replies, other members,
+  automations, queues, recipes and other members' chats have no `typed`.
+  (Corrected 2 December; see Corrections.)
 - **Applying** goes through the memory service as the member
   (`remember` with scope `me`, `update` with `expectedText`, `forget`), the
   calls the squad_* tools make, so authorship, duplicates, secrets and the
@@ -148,7 +152,7 @@ default; Settings › Memory or the member's page turns it off.
 ## Evidence
 
 - `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections, 192 with sharing, 238 with the turn rule and
-  backups; `check:dreaming`, written before
+  backups, 257 with the origin of words; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
   minutes, a run at 15, a 45-minute setting, every turn, nearly full, off,
@@ -209,6 +213,21 @@ back-off above, kept in the record (121 checks).
 - This record and two reports called the 30 November live run "one Haiku
   call" and a dream "a model call". Neither was measured. See Cost.
 
+- **This record said other members' words never reach a dream. That was
+  wrong**, and so were two reports. Dreams read every `isPersonRun` run and
+  fell back to its `prompt`. `isPersonTurn` does not look at `teamMessage`,
+  so a `squad_message` from another member (also one asked from a private
+  channel's thread), a task a member assigned, a queue item, Telegram, and a
+  prompt the app wrote (a recipe, an Ask button) all counted as the person
+  typing. Such words could be saved as the person's, used to remove a line,
+  and shared with a member who was in neither conversation. The check could
+  not see it: its fixture was already marked `person: false`, the answer it
+  should have tested for. Found on 2 December by tracing the owner's rule
+  about what members may see, not by a check. Section 9 of
+  `check-dreaming.mjs` now builds runs with the bridge's own functions;
+  each wrong source was red on the old code. Lines an old dream saved this
+  way cannot be told apart, but no released build had it. `isPersonTurn` is
+  unchanged (lane/recall-membership owns it).
 - The first backup reading found notes were left out of backups, so a line
   moved into a note would have been lost on restore, and that restore kept
   only some library settings: sharing switched off would have come back on
@@ -264,9 +283,14 @@ replies were canned and its paste was a simulated paste event.
 - Past tense covers auxiliary verbs only. "I fly to Sydney on 3 December
   2026" cannot become "I flew …"; it stays until the person says otherwise
   or it is moved to a note.
-- Paste tracking covers the member chat composer. Messages from Quick Chat
-  in the menu bar, the phone, Telegram or a queued item restored after a
-  restart carry no paste record, so pasted text in them counts as typed.
+- **Known gap:** only messages sent at once from the app's composer teach a
+  dream. Messages from the iPhone, Telegram, the follow-up queue (sent while
+  the member was busy), Send now, a held folder question, a retry and runs
+  saved before this change do not, because nothing they carry proves the
+  owner typed them. The owner uses the phone a lot, so this is a real loss.
+- Text the app puts in the composer for the person (a suggestion, a template)
+  and they then send counts as typed. A program running as the owner on this
+  computer could pose as the app.
 - "Nearly full" is the team store's squad-wide limit, not a per-member
   budget: one busy member can start dreams for itself, but only its own
   lines can be moved out.

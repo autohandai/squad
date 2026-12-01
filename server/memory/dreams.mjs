@@ -1,7 +1,7 @@
 // Dreaming (ADR-0293): between chats a member tidies its own memory.
 //
-// It reads what the person typed since its last run (the bridge's person
-// runs, ADR-0163, with pasted text taken out), asks the member's own engine
+// It reads what the owner typed in the app since its last run (owner-turn.mjs,
+// with pasted text taken out), asks the member's own engine
 // in a separate tool-free session for a proposal, and lets the fixed checks
 // in src/lib/dreaming.js decide what may be saved. What passes is applied
 // through the memory service, as the member, the same calls the squad_*
@@ -14,7 +14,7 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs';
-import { isPersonRun } from '../chats/transcript.mjs';
+import { typedInRun } from './owner-turn.mjs';
 import { TEAM_MEMORY_LIMIT, TEAM_MEMORY_TEXT_LIMIT, looksSecret } from '../team/store.mjs';
 import { normalizeModelRouting } from '../../src/lib/model-routing.js';
 import { DEFAULT_DREAMING, MAX_NOTE_LINES, MAX_NOTE_TOPICS, memoryNearlyFull, normalizeDreamSettings, notePointer, noteTopic, typedText, validateDream } from '../../src/lib/dreaming.js';
@@ -209,9 +209,9 @@ export function createDreams({ stateDir, library, teamStore, runs, member, revie
   /** The person's typed messages to this member since the checkpoint, oldest first. */
   async function waiting(memberId) {
     const { checkpoint } = await read(memberId);
-    const list = [...(runs() || [])].filter(run => isPersonRun(run) && run.agentId === memberId && String(run.startedAt || '') > checkpoint)
+    const list = [...(runs() || [])].filter(run => typedInRun(run) && run.agentId === memberId && String(run.startedAt || '') > checkpoint)
       .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
-    return list.map(run => ({ at: String(run.startedAt), text: typedText(run.personPrompt || run.prompt, run.personPasted).trim() }));
+    return list.map(run => ({ at: String(run.startedAt), text: typedText(typedInRun(run), run.personPasted).trim() }));
   }
   async function pendingFor(memberId) {
     const list = await waiting(memberId);

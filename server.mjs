@@ -36,7 +36,7 @@ import { AUTOHAND_TEAM_WAIT_SECONDS, TEAM_MCP_SERVER_NAME, createTeamService, te
 import { createSquadManagement } from './server/team/member-management.mjs';
 import { createMemoryService } from "./server/memory/service.mjs";
 import { createDreams, createDreamScheduler } from "./server/memory/dreams.mjs";
-import { OWNER_TURN, markOwnerTurn } from "./server/memory/owner-turn.mjs";
+import { OWNER_TURN, markOwnerTurn, typedByOwner } from "./server/memory/owner-turn.mjs";
 import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
 import { createSquadCloud } from "./server/squad-cloud/service.mjs";
@@ -8412,6 +8412,8 @@ function beginChatRun(payload, workId, startedAt) {
     requestId: String(payload.requestId || ""),
     person: isPersonTurn(payload),
     personPrompt: String(payload.personPrompt || "").slice(0, 20000),
+    // What the owner typed, kept only when the turn itself came from the app: what a dream may read.
+    typed: typedByOwner(payload),
     // What the person pasted into that message: Dreaming never quotes it (ADR-0293).
     personPasted: boundedPasted(payload.personPasted),
     mode: "chat",
