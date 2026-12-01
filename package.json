@@ -56,7 +56,7 @@
     "check:engine-popover:browser": "node scripts/check-engine-popover-browser.mjs",
     "check:memory": "node scripts/check-memory.mjs",
     "check:dreaming": "node scripts/check-dreaming.mjs && node scripts/check-dream-dialogs.mjs",
-    "check:dreaming:browser": "node scripts/check-dreaming-browser.mjs",
+    "check:dreaming:browser": "node scripts/check-dreaming-browser.mjs && node scripts/check-dream-dialogs-browser.mjs",
     "check:chat-attachments": "node scripts/check-chat-attachment-delivery.mjs && node scripts/check-attachment-inputs.mjs && node scripts/check-chat-attachments-browser.mjs",
     "check:recruiting": "node scripts/check-squad-recruiting.mjs",
     "check:first-run": "node scripts/check-permission-policy.mjs && node scripts/check-permission-approvals.mjs && node scripts/check-team-proposals.mjs",
