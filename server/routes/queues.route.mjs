@@ -174,7 +174,8 @@ export async function handle(req, res, url, ctx) {
     if (!action && req.method === "GET") { ctx.json(res, 200, { success: true, data: await memberQueue(memberId) }); return true; }
     if (req.method !== "POST") return false;
     if (action === "items") {
-      const body = await ctx.readBody(req);
+      // Marked here only when the owner sent it from the app; a body cannot mark itself.
+      const read = await ctx.readBody(req), body = ctx.ownerTurnPayload ? ctx.ownerTurnPayload(req, read) : read;
       const item = await store.enqueue({ ...body, workTaskId: undefined, agentId: memberId });
       ctx.emit?.("queue.enqueued", { memberId, itemId: item.id, text: item.text.slice(0, 140) });
       dispatcher.schedule();
