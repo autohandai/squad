@@ -59,7 +59,7 @@ function Explainer({ name, idleMinutes }) {
   const rows = [
     [Moon, "Tidying between chats", `After ${minutesLabel(idleMinutes, "quiet")} (or after every turn, if you choose), or once memory is nearly full, ${name} reads what you typed since its last tidy and updates its own memory.`],
     [PlusCircle, "Adds and takes out", "Green lines are memories it added. Red lines are ones it took out because they went out of date or moved into a note. It can also add a line to a note."],
-    [MessageSquareQuote, "Only your words", `What it adds quotes something you typed yourself in a direct chat in the app on this computer; messages from your phone, Telegram or the queue, pasted text, ${name}’s replies and other members don’t count. It never rewrites what you wrote, except to put a date that has passed into the past tense. Before memory fills up it moves detail, word for word, into notes by topic, keeping one line per topic that points to its note.`],
+    [MessageSquareQuote, "Only your words", `What it adds quotes something you typed yourself in a direct chat in the app on this computer; messages from your phone or Telegram, pasted text, ${name}’s replies and other members don’t count. It never rewrites what you wrote, except to put a date that has passed into the past tense. Before memory fills up it moves detail, word for word, into notes by topic, keeping one line per topic that points to its note.`],
     [ShieldCheck, "Kept apart", `It runs in its own session on ${name}’s engine, away from your chat and without tools. Fixed checks in Squad decide what it may save; anything else is listed as not saved.`],
     [Eye, "A record", `This page only shows what it did. To change a memory, tell ${name}.`],
   ];

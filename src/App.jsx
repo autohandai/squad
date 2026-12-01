@@ -7908,7 +7908,7 @@ function App() {
     if (launch.queue) {
       const item = await api(`/api/queues/${encodeURIComponent(agentId)}/items`, {
         method: "POST",
-        body: JSON.stringify({ requestId, squadMembers: agents.map(member => channelActionMember(member)), agentId, mode: "prompt", text: prompt, attachments, workspace: selectedWorkspace, policy: launch.policy, model: launch.model, effort: launch.effort || "", access: launch.access || "", profile, agent: channelActionMember(agent, selectedWorkspace), conversationContext: conversationContextMessages(messagesByAgent[agentId]) }),
+        body: JSON.stringify({ requestId, squadMembers: agents.map(member => channelActionMember(member)), agentId, mode: "prompt", text: prompt, personTyped: typeof launch.personTyped === "string" ? launch.personTyped : "", personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [], attachments, workspace: selectedWorkspace, policy: launch.policy, model: launch.model, effort: launch.effort || "", access: launch.access || "", profile, agent: channelActionMember(agent, selectedWorkspace), conversationContext: conversationContextMessages(messagesByAgent[agentId]) }),
       });
       void refreshMemberQueues().catch(() => {});
       return { queued: true, item };
@@ -14998,10 +14998,10 @@ function Conversation({
 
   // A follow-up while the member is busy lands in its durable queue on the
   // bridge; the dispatcher sends it once the member is free (ADR-0111).
-  function queuePrompt(nextPrompt, attachments = []) {
+  function queuePrompt(nextPrompt, attachments = [], personTyped = "") {
     const queuedPrompt = String(nextPrompt || "").trim();
     if (!queuedPrompt) return;
-    void Promise.resolve(onChat(agent.id, { prompt: queuedPrompt, attachments, workspace, policy, model, effort, access, queue: true })).catch((error) => {
+    void Promise.resolve(onChat(agent.id, { prompt: queuedPrompt, personTyped, personPasted: takePasted(agent.id, personTyped), attachments, workspace, policy, model, effort, access, queue: true })).catch((error) => {
       postLocalNote(`Could not queue the follow-up: ${error.message}`);
       attachmentDraft.restore(attachments);
       setPromptByAgent((current) => ({ ...current, [agent.id]: current[agent.id] || queuedPrompt }));
@@ -15402,7 +15402,7 @@ function Conversation({
     }
     attachmentDraft.clear();
     if (chatSendingRef.current[agent.id] || isQueueRunning(queue)) {
-      queuePrompt(expandedPrompt, attachments);
+      queuePrompt(expandedPrompt, attachments, typedPrompt);
       return;
     }
     sendPromptNow({ prompt: expandedPrompt, personTyped: typedPrompt, attachments, workspace, policy, model, effort, access }, { agentId: agent.id, restorePromptOnError: true });

@@ -69,8 +69,12 @@ Dreaming tidies the member's **private memory in the team store** (scope
   dream reads a run's `typed` text and nothing else: the composer's own text
   (`personTyped`), kept by `beginChatRun` only for a turn marked as the
   owner's in the app (`owner-turn.mjs`), stored in run history, and read
-  only from a person run with no channel. There is no fallback to
-  `personPrompt` or `prompt`. The member's replies, other members,
+  only from a person run with no channel. There is no fallback to `personPrompt` or `prompt`. A
+  follow-up sent from the app while the member is busy keeps its words: the
+  queue store stamps them from a marked payload (`stampWords`), never from
+  body fields, and the dispatcher hands them on under a mark of their own
+  that dreams read and shared lines do not accept. Editing a queued message
+  drops the stamp; the API does not list it. The member's replies, other members,
   automations, queues, recipes and other members' chats have no `typed`.
   (Corrected 2 December; see Corrections.)
 - **Applying** goes through the memory service as the member
@@ -152,7 +156,7 @@ default; Settings › Memory or the member's page turns it off.
 ## Evidence
 
 - `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections, 192 with sharing, 238 with the turn rule and
-  backups, 257 with the origin of words; `check:dreaming`, written before
+  backups, 257 with the origin of words, 288 with the follow-up queue; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
   minutes, a run at 15, a 45-minute setting, every turn, nearly full, off,
@@ -283,11 +287,12 @@ replies were canned and its paste was a simulated paste event.
 - Past tense covers auxiliary verbs only. "I fly to Sydney on 3 December
   2026" cannot become "I flew …"; it stays until the person says otherwise
   or it is moved to a note.
-- **Known gap:** only messages sent at once from the app's composer teach a
-  dream. Messages from the iPhone, Telegram, the follow-up queue (sent while
-  the member was busy), Send now, a held folder question, a retry and runs
-  saved before this change do not, because nothing they carry proves the
-  owner typed them. The owner uses the phone a lot, so this is a real loss.
+- **Known gap:** only messages from the app's composer teach a dream, sent at
+  once or as a follow-up that waited in the queue. Messages from the iPhone,
+  Telegram, Send now, a held folder question, a retry, a queued message that
+  was edited and runs saved before this change do not, because nothing they
+  carry proves the owner typed them. The owner uses the phone a lot, so this
+  is a real loss.
 - Text the app puts in the composer for the person (a suggestion, a template)
   and they then send counts as typed. A program running as the owner on this
   computer could pose as the app.

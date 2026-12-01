@@ -26,6 +26,7 @@ import { createTeamService } from '../server/team/service.mjs';
 import { collectMemories } from '../server/memory/collect.mjs';
 import { OWNER_TURN, markOwnerTurn } from '../server/memory/owner-turn.mjs';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { parseBackup, streamBackup } from '../packages/squad-portable/index.mjs';
@@ -642,6 +643,43 @@ try {
       ['Telegram', { agentId: 'eva', requestId: 'remote-1', prompt: 'WORD', source: 'telegram' }],
       ['a group chat', fromApp({ ...typed, personTyped: 'WORD', channel: { id: 'g' } })], ['a handoff', fromApp({ ...typed, personTyped: 'WORD', collaboration: { role: 'receiver' } })], ['an automation', fromApp({ ...typed, personTyped: 'WORD', requestId: 'routine-1' })],
       ['a prompt the app sent that nobody typed: a recipe, an Ask button', fromApp({ agentId: 'eva', requestId: 'chat-2', prompt: 'WORD', personPrompt: 'WORD' })]]) eq(await reads(record(payload)), '', name);
+
+    // The app's own follow-up queue, through the real route, store and
+    // dispatcher: a message sent while the member was busy keeps its typed words.
+    const route = await import('../server/routes/queues.route.mjs');
+    const queueDir = await mkdtemp(join(dir, 'route-')); let busy = true; const ran = [], listed = [];
+    await route.init({ squadStateDir: queueDir, isMemberBusy: async () => busy, executeTurn: async payload => { ran.push(payload); return { reply: 'ok' }; }, emit() {}, events: new EventEmitter() });
+    const ctx = { emit() {}, readBody: async req => structuredClone(req.body), json: (res, status, value) => { res.status = status; res.value = value; }, ownerTurnPayload: (req, payload) => markOwnerTurn(payload, { req, remote: req.remote === true, person: api.isPersonTurn(payload) }) };
+    const call = async (path, method, body, req = app) => { const res = {}; await route.handle({ method, body, ...req }, res, new URL(path, 'http://x'), ctx); if (!res.value?.success) throw new Error(res.value?.error); return res.value.data; };
+    const followUp = async (text, body = {}, req = app) => { const item = await call('/api/queues/eva/items', 'POST', { requestId: 'chat-9', text: `expanded ${text}`, personTyped: text, ...body }, req); listed.push(item); return item; };
+    const drain = async count => { busy = false; route.taskQueue().dispatcher.schedule(); for (let i = 0; i < 200 && ran.length < count; i += 1) await new Promise(done => setTimeout(done, 10)); busy = true; eq(ran.length, count, 'the queue ran'); return record(ran.at(-1)); };
+    await followUp('Ship notes go out on Mondays.', { personPasted: ['Mondays'] });
+    const one = await drain(1);
+    eq([one.typed, one.personPasted], ['Ship notes go out on Mondays.', ['Mondays']], 'a follow-up typed in the app carries its typed and pasted words to the turn');
+    const oneRead = await reads(one); ok(oneRead.includes('Ship notes go out on') && !oneRead.includes('Mondays') && !oneRead.includes('expanded'), 'and a dream reads them, without what was pasted or expanded');
+    eq(ran[0][OWNER_TURN], undefined, 'a queued turn still does not read shared dream lines');
+    const forged = { typed: 'WORD', pasted: [], personTyped: 'WORD', personPrompt: 'WORD', OWNER_TURN: true, launch: { typed: 'WORD', personTyped: 'WORD' }, 'Symbol(owner turn)': true };
+    let k = 1;
+    for (const [name, body, req] of [['a script', forged, { headers: {} }], ['another computer’s token', forged, { headers: { ...app.headers, authorization: 'Bearer x' } }], ['another computer', forged, { ...app, remote: true }], ['another site', forged, { headers: { origin: 'https://evil.example' } }],
+      ['a teammate delivery claimed from the app', { ...forged, teamMessage: { fromId: 'noah' } }, app], ['a Telegram source claimed from the app', { ...forged, source: 'telegram' }, app], ['an app queue item with no typed words', { ...forged, personTyped: undefined }, app]]) {
+      await followUp('WORD', body, req); k += 1;
+      eq(await reads(await drain(k)), '', `a queue body from ${name}`);
+    }
+    const edited = await followUp('My own words.'); await call(`/api/queues/items/${edited.id}/update`, 'POST', { text: 'WORD edited', personTyped: 'WORD' }, { headers: {} }); k += 1;
+    eq(await reads(await drain(k)), '', 'a queued message somebody edited is no longer the typed one');
+    const admitted = await route.admitChat(fromApp({ ...typed, prompt: 'briefing x' })); ok(admitted.item, 'a message the bridge itself queued because the member was busy');
+    k += 1; ok((await reads(await drain(k))).includes('Deploys need two reviewers.'), 'is read too');
+    const scripted = await route.admitChat(markOwnerTurn({ ...typed, personTyped: 'WORD' }, { req: { headers: {} }, person: true })); ok(scripted.item); k += 1;
+    eq(await reads(await drain(k)), '', 'unless a script sent it');
+    ok(listed.every(item => !('typed' in item) && !('pasted' in item)), 'the stamp is not in what the API lists');
+    // It survives a restart of the queue, and a damaged or hand-added value is not words.
+    await followUp('Kept over a restart.'); await route.taskQueue().queue.writing;
+    const again = new QueueStore({ squadStateDir: queueDir }); await again.ready;
+    eq([...again.items.values()].at(-1).typed, 'Kept over a restart.');
+    eq(ownerTurn.queuedWords({ typed: ['WORD'] }), {}, 'a damaged stamp is none');
+    eq(ownerTurn.queuedWords({ typed: 'WORD', workTaskId: 't' }), {}, 'an assigned task never has one');
+    eq(ownerTurn.queuedWords({ typed: 'WORD', launch: { teamMessage: {} } }), {}, 'nor a teammate’s message');
+    route.taskQueue().dispatcher.close();
 
     // Saved runs: the words survive a restart, and a run with no origin is never read.
     const back = run => runFromRecord(JSON.parse(JSON.stringify(historyRecord({ logs: [], ...run }))));
