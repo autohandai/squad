@@ -15,7 +15,9 @@
 //   4. Turning sharing off withdraws the dialog: its text leaves the disk.
 //
 // NOT YET RUN. Waits for lane/hermetic-checks (ADR-0302): adopt its helper
-// in place of startBridge and the observer switch below before running.
+// in place of startBridge and the observer switch below before running, and
+// shorten the product's 60 s wait before a dialog through its check switch
+// (ignored outside a marked check); the 60 s wait below assumes it.
 import assert from 'node:assert/strict';
 import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -120,7 +122,7 @@ try {
   assert.equal((await calls()).filter(call => call.kind === 'dialog').length, 0);
   await api('/api/memory/dialogs/settings', 'PATCH', { enabled: true });
   await chat(eva.id, 'I hate early meetings.');
-  const dialog = await until(async () => (await api('/api/memory/dialogs')).dialogs.find(item => item.status === 'done'), 'a dialog after Eva’s next dream', 60000);
+  const dialog = await until(async () => (await api('/api/memory/dialogs')).dialogs.find(item => item.status === 'done'), 'a dialog after Eva’s next dream', 90000);
   assert.deepEqual(dialog.members, [eva.id, noah.id]);
   assert.equal(dialog.messages.length, 3, 'three messages');
   const dialogCalls = (await calls()).filter(call => call.kind === 'dialog');

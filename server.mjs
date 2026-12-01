@@ -717,7 +717,7 @@ const dreams = createDreams({
     if (type !== "member.dreamed") return;
     memoryLibrary.invalidate();
     // A dream that added a shareable line may start one short dialog (ADR-0304), once things are quiet.
-    if (data?.status === "tidied" && data.added > 0 && privateOwnerContext.canWrite) setTimeout(() => void dreamDialogs.maybeStart(data.memberId).catch(() => {}), 10_000).unref?.();
+    if (data?.status === "tidied" && data.added > 0 && privateOwnerContext.canWrite) setTimeout(() => void dreamDialogs.maybeStart(data.memberId).catch(() => {}), 60_000).unref?.();
   },
 });
 const dreamMembers = async () => Object.entries((await readChannelsState())?.agentChannelAccess || {}).filter(([id, access]) => !isUtilityAgent(id) && access?.agent && !access.removed).map(([id, access]) => ({ ...access.agent, id }));
