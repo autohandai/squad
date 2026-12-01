@@ -85,7 +85,7 @@ const api = async (path, method, body) => { const result = await bridge.api(path
 // A message typed in the app: the browser sends its origin. A script does not.
 async function chat(memberId, prompt, { fromApp = true } = {}) {
   const headers = { ...(await bridge.headers()), ...(fromApp ? { origin: bridge.origin } : {}) };
-  const response = await fetch(`${bridge.origin}/api/chat`, { method: 'POST', headers, body: JSON.stringify({ agentId: memberId, prompt, personPrompt: prompt, requestId: `chat-${Date.now()}` }) });
+  const response = await fetch(`${bridge.origin}/api/chat`, { method: 'POST', headers, body: JSON.stringify({ agentId: memberId, prompt, personPrompt: prompt, personTyped: prompt, requestId: `chat-${Date.now()}` }) });
   const result = await response.json(); assert.ok(result.success, result.error); return result.data;
 }
 

@@ -7963,6 +7963,9 @@ function App() {
       // (ADR-0163); `prompt` above carries the briefing as well.
       personPrompt: prompt,
       personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [],
+      // The composer's own text, only when the person pressed send: recipes, Ask
+      // buttons and other prompts the app writes carry none (ADR-0293).
+      personTyped: typeof launch.personTyped === "string" ? launch.personTyped : "",
       workspace: selectedWorkspace,
       policy: launch.policy,
       model: launch.model,
@@ -15080,6 +15083,7 @@ function Conversation({
           retryOf: sourceLaunch.retryOf,
           attachments: sourceLaunch.attachments || [],
           personPasted: sourceLaunch.personPasted || takePasted(targetAgentId, submittedPrompt),
+          personTyped: sourceLaunch.personTyped || "",
           collaboration: sourceLaunch.collaboration,
           interruptQueue: sourceLaunch.interruptQueue === true,
           signal: controller.signal,
@@ -15377,7 +15381,8 @@ function Conversation({
     event.preventDefault();
     if (attachmentDraft.blocked) return;
     const attachments = attachmentDraft.ready;
-    const submittedPrompt = livePrompt() || (attachments.length ? attachmentOnlyPrompt(attachments) : "");
+    const typedPrompt = livePrompt();
+    const submittedPrompt = typedPrompt || (attachments.length ? attachmentOnlyPrompt(attachments) : "");
     if (!submittedPrompt) return;
     const slash = slashCommandFrom(submittedPrompt);
     const isControlCommand = slash && (slash.name === "break" || (slash.name === "goal" && ["", "status", "pause", "resume", "cancel"].includes(slash.args.toLowerCase())));
@@ -15400,7 +15405,7 @@ function Conversation({
       queuePrompt(expandedPrompt, attachments);
       return;
     }
-    sendPromptNow({ prompt: expandedPrompt, attachments, workspace, policy, model, effort, access }, { agentId: agent.id, restorePromptOnError: true });
+    sendPromptNow({ prompt: expandedPrompt, personTyped: typedPrompt, attachments, workspace, policy, model, effort, access }, { agentId: agent.id, restorePromptOnError: true });
   }
 
   // Goal 08: preview the context pack before launching a run. Calls the server

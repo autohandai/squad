@@ -60,7 +60,7 @@ function Explainer({ name, idleMinutes }) {
   const rows = [
     [Moon, "Tidying between chats", `After ${minutesLabel(idleMinutes, "quiet")} (or after every turn, if you choose), or once memory is nearly full, ${name} reads what you typed since its last tidy and updates its own memory.`],
     [PlusCircle, "Adds and takes out", "Green lines are memories it added. Red lines are ones it took out because they went out of date or moved into a note. It can also add a line to a note."],
-    [MessageSquareQuote, "Only your words", `What it adds quotes something you typed yourself; pasted text, ${name}’s replies and other members don’t count. It never rewrites what you wrote, except to put a date that has passed into the past tense. Before memory fills up it moves detail, word for word, into notes by topic, keeping one line per topic that points to its note.`],
+    [MessageSquareQuote, "Only your words", `What it adds quotes something you typed yourself in a direct chat in the app on this computer; messages from your phone, Telegram or the queue, pasted text, ${name}’s replies and other members don’t count. It never rewrites what you wrote, except to put a date that has passed into the past tense. Before memory fills up it moves detail, word for word, into notes by topic, keeping one line per topic that points to its note.`],
     [ShieldCheck, "Kept apart", `It runs in its own session on ${name}’s engine, away from your chat and without tools. Fixed checks in Squad decide what it may save; anything else is listed as not saved.`],
     [Eye, "A record", `This page only shows what it did. To change a memory, tell ${name}.`],
   ];
@@ -148,8 +148,8 @@ function DreamDialogs({ agent, api, formatTime, names }) {
       <h3 id="dreaming-dialogs" className="text-sm font-semibold">Dialogs with other members</h3>
       <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
         {data.settings.enabled
-          ? `After a dream, ${agent.name} may talk about it with one other member: a question and an answer each way. It brings only what you choose below. Each dialog is three model calls on your accounts, at most ${data.settings.cap} dialogs a day for the whole squad (${data.usage.exchanges} today, ${data.usage.calls} calls). Nothing said is remembered; a link either suggests waits for you.`
-          : "Members don’t talk about their dreams. Turn dialogs on in Settings › Memory; each one is paid model calls on your accounts."}
+          ? `After a dream, ${agent.name} may talk about it with one other member: a question and an answer each way. It brings only what you choose below, and only while Share dreams with other members is on for it: those lines come from what you typed to ${agent.name} in direct chats. Each dialog is three model calls on your accounts, at most ${data.settings.cap} dialogs a day for the whole squad (${data.usage.exchanges} today, ${data.usage.calls} calls). Nothing said is remembered; a link either suggests waits for you.`
+          : "Members don’t talk about their dreams. Turn dialogs on in Settings › Memory; each one is paid model calls on your accounts, and only members with Share dreams with other members on take part."}
       </p>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm" role="group" aria-label={`What ${agent.name} brings`}>
         <span className="text-muted-foreground">{agent.name} brings:</span>
