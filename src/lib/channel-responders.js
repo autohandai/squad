@@ -91,7 +91,7 @@ export function resolveResponderRecipients({ mentions, channel, pick = null }) {
   const roster = rosterIds(channel);
   const targets = Array.isArray(mentions?.targetMemberIds) ? mentions.targetMemberIds.filter((id) => roster.includes(id)) : [];
   if (mentions?.hasMentions) {
-    return { rule: mentions.mode === "here" ? "here" : "mentions", memberIds: targets, responder: null };
+    return { rule: mentions.mode === "here" ? "here" : mentions.mode === "named" ? "named" : "mentions", memberIds: targets, responder: null };
   }
   if (mentions?.mode === "thread" && targets.length) {
     return { rule: "thread", memberIds: targets, responder: null };
@@ -189,15 +189,67 @@ export function addFormerNameBuckets(buckets, members = [], aliasesOf = formerMe
   return buckets;
 }
 
+// --- Addressed by name (ADR-0317) -------------------------------------------
+// "what do you need Mara?" names Mara without an @. Before, the message went
+// to the whole group, and every member started thinking. A message the person
+// types that names members, and @mentions nobody, goes to those members only.
+// Agent replies and channel purposes never use this: a member writing "Mara
+// will take it" hands work over with an @, not by saying a name.
+
+const NAME_MIN_LENGTH = 3;
+const nameWords = (value) => String(value || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+
+function phraseAt(words, phrase) {
+  outer: for (let index = 0; index + phrase.length <= words.length; index += 1) {
+    for (let offset = 0; offset < phrase.length; offset += 1) if (words[index + offset] !== phrase[offset]) continue outer;
+    return index;
+  }
+  return -1;
+}
+
+/**
+ * Members a message names in plain words, in the order it names them. A full
+ * name always counts; a first name counts when no other member shares it.
+ * Names shorter than three letters, @tokens, addresses, links and code are
+ * ignored, so "@Mara" stays a mention and "ed@x.com" names nobody.
+ */
+export function namedMemberIds(text, members = []) {
+  const plain = String(text || "")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/\bhttps?:\/\/\S+/gi, " ")
+    .replace(/\S+@\S+/g, " ")
+    .replace(/@[A-Za-z0-9][A-Za-z0-9._-]*/g, " ");
+  const words = nameWords(plain);
+  if (!words.length) return [];
+  const firstOwners = new Map();
+  for (const member of members) {
+    const first = nameWords(member?.name)[0];
+    if (first) firstOwners.set(first, (firstOwners.get(first) || 0) + 1);
+  }
+  const found = [];
+  for (const member of members) {
+    const parts = nameWords(member?.name);
+    if (!parts.length || !member?.id) continue;
+    let at = parts.join("").length >= NAME_MIN_LENGTH ? phraseAt(words, parts) : -1;
+    if (at < 0 && parts.length > 1 && parts[0].length >= NAME_MIN_LENGTH && firstOwners.get(parts[0]) === 1) at = words.indexOf(parts[0]);
+    if (at >= 0) found.push([at, member.id]);
+  }
+  return Array.from(new Set(found.sort((a, b) => a[0] - b[0]).map(([, id]) => id)));
+}
+
 /** Mention resolution over bridge-side member copies; same shape the browser produces. */
-export function resolveMentions(text, members = [], { projects = [] } = {}) {
+export function resolveMentions(text, members = [], { projects = [], byName = false } = {}) {
   const buckets = new Map();
   for (const member of members) for (const alias of mentionAliases(member)) buckets.set(alias, [...(buckets.get(alias) || []), member]);
   addFormerNameBuckets(buckets, members);
   // A project mention picks the working folder; it is not a recipient.
   const projectKeys = projectMentionKeys(projects);
   const tokens = mentionTokens(text).filter((token) => buckets.has(mentionKey(token)) || !projectKeys.has(mentionKey(token)));
-  if (!tokens.length) return { hasMentions: false, mode: "channel", targetMemberIds: [], invalidMentionTokens: [] };
+  if (!tokens.length) {
+    const named = byName ? namedMemberIds(text, members) : [];
+    if (named.length) return { hasMentions: true, mode: "named", targetMemberIds: named, invalidMentionTokens: [] };
+    return { hasMentions: false, mode: "channel", targetMemberIds: [], invalidMentionTokens: [] };
+  }
   const selected = new Map();
   const invalidMentionTokens = [];
   const here = tokens.some((token) => mentionKey(token) === "here");

@@ -105,6 +105,9 @@ export const BUILT_IN_TOOL_POLICY_GROUPS = [
       ["squad_list_routines", "ask"],
       ["squad_create_routine", "ask"],
       ["squad_update_routine", "ask"],
+      // How another member acts (ADR-0317): its level, Manage the team and
+      // connectors, never above what the acting member has itself.
+      ["squad_set_member_permissions", "ask"],
       ["squad_channels", "allow"],
       ["squad_channel_messages", "allow"],
       ["squad_post_channel", "allow"],
@@ -489,7 +492,7 @@ export const SQUAD_TEAM_TOOLS = Object.freeze(
 
 // Squad decides these itself (proposal or direct creation, ADR-0110/0126); the
 // MCP layer must let the call through so that decision can happen.
-export const SQUAD_GATED_TOOLS = Object.freeze(["squad_create_channel", "squad_list_group_chats", "squad_get_group_chat", "squad_create_group_chat", "squad_convert_group_chat", "squad_delete_group_chat", "squad_schedule", "squad_create_member", "squad_get_member_email", "squad_register_member_email", "squad_get_member_profile", "squad_update_member_profile", "squad_set_member_workspace", "squad_list_skills", "squad_set_member_skills", "squad_set_member_memories", "squad_list_routines", "squad_create_routine", "squad_update_routine"]);
+export const SQUAD_GATED_TOOLS = Object.freeze(["squad_create_channel", "squad_list_group_chats", "squad_get_group_chat", "squad_create_group_chat", "squad_convert_group_chat", "squad_delete_group_chat", "squad_schedule", "squad_create_member", "squad_get_member_email", "squad_register_member_email", "squad_get_member_profile", "squad_update_member_profile", "squad_set_member_workspace", "squad_list_skills", "squad_set_member_skills", "squad_set_member_memories", "squad_list_routines", "squad_create_routine", "squad_update_routine", "squad_set_member_permissions"]);
 
 // Computer Use tools the bridge proxies (server/computer-use.mjs). The proxy
 // checks the member's observe/control grant on every call; the engine only
@@ -537,13 +540,23 @@ export function managedToolPolicies(policies = {}, { connectors = [] } = {}) {
 // and change any member's setup, its own included. On sets them to allow;
 // off returns them to ask, the default. Folder overrides win over the
 // member's base rules, so the switch writes every one of them too.
-export const MANAGE_TEAM_TOOLS = Object.freeze([
+//
+// The switch is read from MANAGE_TEAM_CORE_TOOLS, the nine tools it wrote
+// before ADR-0317. A leader switched on before then keeps the switch on, and
+// the tools added since (group chats, channels, routines, other members'
+// permissions) follow it through `teamToolPolicy` without a migration.
+export const MANAGE_TEAM_CORE_TOOLS = Object.freeze([
   "squad_create_member", "squad_get_member_profile", "squad_update_member_profile", "squad_set_member_workspace",
   "squad_list_skills", "squad_set_member_skills", "squad_set_member_memories", "squad_get_member_email", "squad_register_member_email",
 ]);
+export const MANAGE_TEAM_TOOLS = Object.freeze([
+  ...MANAGE_TEAM_CORE_TOOLS,
+  "squad_create_channel", "squad_create_group_chat", "squad_convert_group_chat", "squad_delete_group_chat",
+  "squad_list_routines", "squad_create_routine", "squad_update_routine", "squad_set_member_permissions",
+]);
 
 function teamRules(policies = {}) {
-  return MANAGE_TEAM_TOOLS.map((tool) => policies?.[tool] ?? DEFAULT_BUILT_IN_TOOL_POLICIES[tool] ?? "ask");
+  return MANAGE_TEAM_CORE_TOOLS.map((tool) => policies?.[tool] ?? DEFAULT_BUILT_IN_TOOL_POLICIES[tool] ?? "ask");
 }
 
 /** True when every team tool is allowed in the base rules and in every folder override that sets them. */
@@ -559,6 +572,33 @@ export function withTeamManagement(permissions = {}, on) {
   const overrides = Object.fromEntries(Object.entries(permissions?.workspaceOverrides || {}).map(([key, override]) =>
     [key, override?.builtInPolicies ? { ...override, builtInPolicies: set(override.builtInPolicies) } : override]));
   return { ...permissions, builtInPolicies: set(permissions?.builtInPolicies), workspaceOverrides: overrides };
+}
+
+/**
+ * The mode a team tool runs in for this member, in `workspace` when given
+ * (ADR-0317). A saved block always wins; with Manage the team on, every team
+ * tool is allowed; otherwise the saved rule, else the default, else ask.
+ */
+export function teamToolPolicy(permissions = {}, tool, workspace = "") {
+  const saved = permissions?.workspaceOverrides?.[workspace]?.builtInPolicies?.[tool] ?? permissions?.builtInPolicies?.[tool];
+  if (saved === "block") return "block";
+  if (MANAGE_TEAM_TOOLS.includes(tool) && managesTeam(permissions)) return "allow";
+  return ["allow", "ask", "block"].includes(saved) ? saved : DEFAULT_BUILT_IN_TOOL_POLICIES[tool] ?? "ask";
+}
+
+// How a member acts, as the person picks it in its Permissions menu
+// (ADR-0274), and the permissionMode it saves. Ranked so an acting member
+// never grants more than it has (ADR-0317): Play it safe < Ask me first <
+// Act on its own.
+export const MEMBER_LEVELS = Object.freeze([
+  Object.freeze({ id: "ask_first", label: "Ask me first", permissionMode: "interactive", rank: 1 }),
+  Object.freeze({ id: "play_it_safe", label: "Play it safe", permissionMode: "restricted", rank: 0 }),
+  Object.freeze({ id: "act_on_its_own", label: "Act on its own", permissionMode: "unrestricted", rank: 2 }),
+]);
+
+/** The level a member's saved permissions show in its menu; Ask me first when unknown, as the menu does. */
+export function memberLevel(permissions = {}) {
+  return MEMBER_LEVELS.find((level) => level.permissionMode === permissions?.permissionMode) || MEMBER_LEVELS[0];
 }
 
 // Connectors reach a member only when its "mcp.connectors" mode is allow

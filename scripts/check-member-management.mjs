@@ -28,7 +28,7 @@ const assertCurrent = () => { if (!active) throw Error('The turn ended.'); };
 const update = () => manage(policy, { member_id: 'child', name: 'Tatiana' }, session, assertCurrent);
 await assert.rejects(update, /blocked/);
 permissions[policy] = 'ask';
-await assert.rejects(update, /did not approve/);
+await assert.rejects(update, /denied/);
 approved = true;
 await update();assert.equal(mutations.length, 1);
 afterRead = () => { active = false; };
@@ -77,7 +77,7 @@ try {
   permissions.squad_set_member_workspace = 'ask'; approved = false;
   const before = mutations.length;
   const changeFolders = directories => manage('squad_set_member_workspace', { member_id: 'child', workspace: first, directories }, session, assertCurrent);
-  await assert.rejects(() => changeFolders([second]), /did not approve/);
+  await assert.rejects(() => changeFolders([second]), /denied/);
   approved = true;
   await changeFolders([second]);
   assert.equal(mutations.length, before + 1);

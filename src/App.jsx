@@ -8695,7 +8695,8 @@ function App() {
     const text = String(prompt || "").trim();
     if (!channel || !text) return;
     if (channel.goalSetup && channel.goalSetup.status !== "ready") return startChannelGoal(channel, text, { resume: resumeGoal, attachments });
-    const mentions = resolveChannelMentionTargets(text, channel, agents);
+    // A member named without an @ answers alone (ADR-0317).
+    const mentions = resolveChannelMentionTargets(text, channel, agents, { byName: true });
     // Responder rules (ADR-0108): mentions and @here win; otherwise the
     // channel's mode decides, and only Auto asks the bridge to pick.
     const pick = needsResponderPick(mentions, channel) ? await requestResponderPick(channel, text) : null;
@@ -8795,7 +8796,7 @@ function App() {
     const timestamp = now.toISOString();
     const time = now.toLocaleTimeString(localeResolution.locale, { hour: "2-digit", minute: "2-digit" });
     const followUpId = `${threadId}-fu-${Date.now().toString(36)}`;
-    const target = resolveChannelMentionTargets(text, channel, agents, { fallbackMemberIds: thread.memberIds });
+    const target = resolveChannelMentionTargets(text, channel, agents, { fallbackMemberIds: thread.memberIds, byName: true });
     const members = target.targetAgents;
     if (!members.length) return;
     appendChannelMessage(channelId, {

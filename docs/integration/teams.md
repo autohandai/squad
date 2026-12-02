@@ -233,14 +233,17 @@ tools remain available. Agents can additionally call:
 | `squad_update_routine` | Edit or pause/resume a saved routine without changing its owner. |
 | `squad_list_group_chats` | List private groups the acting member belongs to. |
 | `squad_get_group_chat` | Read one of that member's private groups; use its ID with channel message/thread tools. |
-| `squad_create_group_chat` | Create a genuine private group of 2–20 existing members, including the actor; optional `request_id` supports safe replay. |
+| `squad_set_member_permissions` | Set a member's level (`ask_first`, `play_it_safe`, `act_on_its_own`), Manage the team and connectors, as its Permissions menu does; the run policy follows the level. Granting more than the actor has asks the person even with Manage the team on (ADR-0317). |
+| `squad_create_group_chat` | Create a genuine private group of 2–30 existing members, including the actor; optional `request_id` supports safe replay. |
 | `squad_convert_group_chat` | Convert an assigned group into an explicitly public/private channel, preserving history, ID and members. |
 | `squad_delete_group_chat` | Delete an assigned group and its history; refuses a converted channel. |
 
 These reuse operator routes and canonical storage, within the executing
 member’s current Squad. Their Built-in tool rules default to Ask first.
 Group list/read default to Allow with membership filtering; group mutations
-default to Ask first. The actor is derived from the work credential, never
+default to Ask first. A member with Manage the team (ADR-0265) runs all of
+these, plus `squad_create_channel`, without asking; a saved Block still
+refuses (ADR-0317). The actor is derived from the work credential, never
 from tool arguments. Operator connections can manage all groups in the
 selected owner. See [the group contract](control-plane.md#private-groups-contract-v21-adr-0203).
 Squad shows the exact operation in the existing question card; Allow once

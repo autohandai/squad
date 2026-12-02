@@ -347,7 +347,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const roster = members.filter(row => group.memberIds.includes(row.id));
         // Who answers, by the desktop's rules (ADR-0108): mentions and @here
         // win, otherwise the group's responder mode; Auto asks the bridge.
-        const mentions = resolveMentions(text, roster.map(row => ({ id: row.id, name: row.name || row.id, formerNames: state.agentChannelAccess?.[row.id]?.agent?.formerNames || [] })));
+        const mentions = resolveMentions(text, roster.map(row => ({ id: row.id, name: row.name || row.id, formerNames: state.agentChannelAccess?.[row.id]?.agent?.formerNames || [] })), { byName: true });
         let pick = null;
         if (needsResponderPick(mentions, group)) {
           const lines = groupMessages(state, id).slice(-6).map(message => `${message.role === 'user' ? 'You' : message.authorName || message.agentId}: ${String(message.body).slice(0, 240)}`);

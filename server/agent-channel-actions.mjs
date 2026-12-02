@@ -3,16 +3,18 @@ import { basename } from 'node:path';
 import { channelError } from './channels-store.mjs';
 import { resolveMentions, resolveResponderRecipients } from '../src/lib/channel-responders.js';
 import { withoutHereMentions } from '../src/lib/channel-mentions.js';
-import { MEMBER_PROFILE_FIELDS, memberProfileRevision, mergeMemberProfile } from '../src/lib/member-shaping.js';
+import { MEMBER_PROFILE_FIELDS, memberProfileRevision, mergeMemberProfile, withLaunchForLevel } from '../src/lib/member-shaping.js';
 import { normalizeModelRouting } from '../src/lib/model-routing.js';
 import { uniqueName } from '../src/lib/teams.js';
 import { stampOwnedProfile } from './ownership/profile.mjs';
 import { birdFromAvatar } from '../src/lib/bird-cast.js';
+import { teamToolPolicy } from '../src/lib/permission-policy.js';
 
 const at = () => new Date().toISOString();
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const nameKey = value => String(value || '').replace(/^@/, '').trim().toLowerCase();
-const mode = agent => ['allow', 'ask', 'block'].includes(agent?.permissions?.builtInPolicies?.squad_create_channel) ? agent.permissions.builtInPolicies.squad_create_channel : 'ask';
+// A member with Manage the team creates channels without asking (ADR-0317).
+const mode = agent => teamToolPolicy(agent?.permissions || {}, 'squad_create_channel');
 const workspaceModes = agent => Object.fromEntries(Object.entries(agent?.channelPoliciesByWorkspace || {}).filter(([, policy]) => ['allow', 'ask', 'block'].includes(policy)));
 const paths = agent => [...new Set([...(agent?.projects || []).map(p => p.path), agent?.workspace].filter(Boolean))];
 const memberFields = ['id', 'name', 'formerNames', 'profileRevision', 'role', 'employeeType', 'avatar', 'avatarVersion', 'voice', 'createdAt', 'updatedAt', 'conversationStartedAt', 'lastConversationAt', 'stats', 'tools', 'description', 'instructions', 'brainCard', 'memory', 'skills', 'permissions', 'modelAssignment', 'modelRouting', 'harness', 'projects', 'workspace', 'launch', 'status', 'staffId', 'profileFiles', 'profileDocs', 'skillSource', 'skillInstall'];
@@ -107,7 +109,8 @@ export function createAgentChannelActions({ store, availability, sanitizeId, run
         // patches on the latest member, including any primary/permission edits
         // made by the person while that discovery was running.
         const incoming = agentRouting || agentAvatar || input.expectedProfileRevision !== undefined ? previous.agent : input.agent;
-        const agent = { ...mergeMemberProfile(copyMember(incoming, id), previous?.agent), ...(input.profilePatch || {}) };
+        // A level saved here also sets the policy runs launch with (ADR-0317).
+        const agent = withLaunchForLevel({ ...mergeMemberProfile(copyMember(incoming, id), previous?.agent), ...(input.profilePatch || {}) }, previous?.agent);
         if (agent.modelRouting) agent.modelRouting = normalizeModelRouting(agent.modelRouting, { strict: Boolean(input.profilePatch?.modelRouting) });
         if (input.profilePatch?.name && input.profilePatch.name !== before) {
           agent.name = uniqueName(input.profilePatch.name, Object.entries(state.agentChannelAccess).filter(([otherId, access]) => otherId !== id && !access.removed).map(([, access]) => access.agent?.name));
@@ -141,7 +144,9 @@ export function createAgentChannelActions({ store, availability, sanitizeId, run
     if (!actor || actor.removed) throw channelError('This member is no longer available.', 409);
     if (!paths(actor.agent).includes(context.workspace)) throw channelError('The channel workspace is outside this member’s assigned projects.', 409);
     await availability.assertCanWork({ agentId: context.actorId, agent: actor.agent });
-    const policy = actor.workspaceModes?.[context.workspace] || actor.mode;
+    // Read from the saved member, not the mode stored with its access, so a
+    // leader whose record predates ADR-0317 gets Manage the team's answer.
+    const policy = actor.workspaceModes?.[context.workspace] || (actor.mode === 'block' ? 'block' : mode(actor.agent));
     if (policy === 'block') throw channelError('Channel creation is blocked by this member’s current permissions.', 403);
     if (context.depth >= 2) throw channelError('Automatic channel creation reached its handoff limit. Ask the user to open another channel.', 409);
     if (!approved && policy === 'ask') return 'ask';

@@ -2,7 +2,7 @@
 // testable in Node; scripts/check-channel-mentions.mjs). The bridge resolves
 // the same aliases in src/lib/channel-responders.js.
 
-import { addFormerNameBuckets, mentionTokens, projectMentionKeys } from "./channel-responders.js";
+import { addFormerNameBuckets, mentionTokens, namedMemberIds, projectMentionKeys } from "./channel-responders.js";
 
 export function normalizeChannelMentionKey(value) {
   return String(value || "")
@@ -64,6 +64,19 @@ export function resolveChannelMentionTargets(prompt, channel, agents = [], optio
     (token) => aliasBuckets.has(normalizeChannelMentionKey(token)) || !projectKeys.has(normalizeChannelMentionKey(token))
   );
   const hasMentions = uniqueTokens.length > 0;
+  // A message the person typed that names members without an @ goes to them
+  // (ADR-0317), in the channel or inside a thread alike.
+  const named = !hasMentions && options.byName ? channelAgentsByIds(namedMemberIds(text, channelAgents), channelAgents) : [];
+  if (named.length) {
+    return {
+      mode: "named",
+      hasMentions: true,
+      invalidMentionTokens: [],
+      targetAgents: named,
+      targetMemberIds: named.map((agent) => agent.id),
+      targetLabel: named.map(channelMentionLabel).join(", "),
+    };
+  }
   if (!hasMentions) {
     return {
       mode: fallbackAgents.length ? "thread" : "channel",

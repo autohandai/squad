@@ -1,7 +1,7 @@
 import { INSTRUCTIONS_INPUT_LIMIT, INSTRUCTIONS_LIMIT, fitInstructions, isContinuation, memoriesWith, replaceContinuations } from './instruction-blocks.mjs';
 import { randomUUID } from 'node:crypto';
 import { CHANNEL_NOTIFICATION_MODES } from '../../src/lib/channel-notifications.js';
-import { isGroupChat } from '../../src/lib/group-chats.js';
+import { GROUP_CHAT_MAX_MEMBERS, isGroupChat } from '../../src/lib/group-chats.js';
 import { detectRecurringWork } from '../../src/lib/work-plans.js';
 
 const text = (maxLength = 2000) => ({ type: 'string', minLength: 1, maxLength });
@@ -46,6 +46,7 @@ export const MANAGEMENT_TOOLS = [
   tool('update_member_profile', 'Change a saved member name, role, responsibilities, personality, operating instructions or reading voice. Preserves other fields and current work. expected_revision rejects stale edits; changes apply to later turns.', { ...member, ...profileFields }, ['member_id']),
   tool('set_member_memories', 'Replace a member\'s profile memory texts with a revision-checked write (empty clears those texts). Preserves shared/project memory, conversation history and collected files.', { ...member, memories: memoryTexts }, ['member_id', 'memories']),
   tool('set_member_abilities', 'Set specific capability/tool policies to allow, ask or block. Get supported IDs from get_member_profile. Preserves unmentioned policies and workspace overrides. Optional workspace edits that folder\'s override. Does not grant OS permissions or disable safety guards.', { ...member, capabilities: policies, tool_policies: policies, workspace: text(1000) }, ['member_id']),
+  tool('set_member_permissions', 'Set how a member acts, the same three switches as its Permissions menu in Squad: level (ask_first "Ask me first", play_it_safe "Play it safe", act_on_its_own "Act on its own"), manage_team (create members, group chats, channels and routines and change any member\'s setup without asking) and connectors (use the person\'s connected apps). Send only what changes. Takes effect on the member\'s next turn. A managed member cannot grant a level, Manage the team or connectors it does not have itself without the person\'s confirmation. Does not grant Computer Use or folders.', { ...member, level: { type: 'string', enum: ['ask_first', 'play_it_safe', 'act_on_its_own'] }, manage_team: { type: 'boolean' }, connectors: { type: 'boolean' } }, ['member_id']),
   tool('set_member_workspace', 'Replace a saved member primary workspace and complete additional-folder list for future turns. directories must be explicit (empty clears extras). Validates every existing folder before one revision-checked save. Does not create folders, initialize Git, delete files or restart current work. Managed members may only choose folders already assigned to both acting and target members.', { ...member, workspace: text(1000), directories: { type: 'array', maxItems: 49, items: text(1000) } }, ['member_id', 'workspace', 'directories']),
   tool('add_member_directory', 'Grant an existing project folder to a member, equivalent to --add-dir on later turns. Persists the folder on the member, validates its real path, and preserves other folders. Does not restart current work.', { ...member, path: text(1000) }, ['member_id', 'path']),
   tool('remove_member_directory', 'Remove an extra folder grant for later turns. Does not delete files or interrupt current work. The current primary workspace cannot be removed here.', { ...member, path: text(1000) }, ['member_id', 'path']),
@@ -61,7 +62,7 @@ export const MANAGEMENT_TOOLS = [
   tool('list_channel_threads', 'List a channel\'s newest conversation threads. Use get_messages with thread_id to read replies.', { channel_id: id(), limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['channel_id'], true),
   tool('list_group_chats', 'List saved private group chats, distinct from public/private channels. A managed member only sees groups it belongs to.', {}, [], true),
   tool('get_group_chat', 'Read one group chat and its member IDs. Use its ID as channel_id with the existing message/thread tools. A managed member must belong to it.', { group_id: id() }, ['group_id'], true),
-  tool('create_group_chat', 'Create a persistent private group chat for two or more existing agents, distinct from a channel. Optional request_id makes creation retries safe. Does not send a message or start work.', { request_id: text(128), name: text(80), member_ids: ids(2) }, ['name', 'member_ids']),
+  tool('create_group_chat', 'Create a persistent private group chat for two or more existing agents, distinct from a channel. Optional request_id makes creation retries safe. Does not send a message or start work.', { request_id: text(128), name: text(80), member_ids: { ...ids(2), maxItems: GROUP_CHAT_MAX_MEMBERS } }, ['name', 'member_ids']),
   tool('convert_group_chat', 'Convert a group into an explicitly public or private channel. Retains its ID, members, messages and threads. Optional name renames it; request_id makes conversion replay safe without overwriting later edits.', { group_id: id(), visibility: { type: 'string', enum: ['public', 'private'] }, name: text(80), request_id: text(128) }, ['group_id', 'visibility']),
   tool('delete_group_chat', 'Delete a group chat and its messages/threads from this Squad. Refuses if it has already been converted to a channel. Existing member profiles and their direct conversations are preserved.', { group_id: id() }, ['group_id']),
   tool('send_channel_message', 'Post into a channel/group thread and optionally dispatch the explicitly named channel members. Omit member_ids to publish only. Replies persist in the thread even if this MCP client disconnects. Returns per-member run receipts/errors for wait_for_reply.', { channel_id: id(), thread_id: id(), text: text(20000), member_ids: ids() }, ['channel_id', 'text']),
@@ -162,6 +163,10 @@ export function createManagementTools(bridge, legacy) {
       return fit.split ? { ...saved, instructionsSplit: fit.split } : saved;
     },
     set_member_abilities: ({ member_id, expected_revision, ...abilities }) => patchMember(member_id, { abilities }, expected_revision),
+    async set_member_permissions({ member_id, expected_revision, ...permissions }) {
+      if (!Object.keys(permissions).length) throw new Error('Choose a level, manage_team or connectors to change.');
+      return patchMember(member_id, { permissions }, expected_revision);
+    },
     async set_member_workspace({ member_id, workspace, directories, expected_revision }) {
       const current = await profile(member_id);
       return bridge.patch(`/api/control-plane/members/${encodeURIComponent(member_id)}/workspace`, { workspace, directories, expectedRevision: expected_revision ?? current.revision });
@@ -282,7 +287,7 @@ export function withWhen(args = {}) {
   return { ...args, schedule: found.schedule };
 }
 
-export const MEMBER_MANAGEMENT_NAMES = Object.freeze(['create_member', 'get_member_email', 'register_member_email', 'get_member_profile', 'update_member_profile', 'set_member_workspace', 'list_skills', 'set_member_skills', 'set_member_memories', 'list_routines', 'create_routine', 'update_routine']);
+export const MEMBER_MANAGEMENT_NAMES = Object.freeze(['create_member', 'get_member_email', 'register_member_email', 'get_member_profile', 'update_member_profile', 'set_member_workspace', 'list_skills', 'set_member_skills', 'set_member_memories', 'list_routines', 'create_routine', 'update_routine', 'set_member_permissions']);
 export const GROUP_MANAGEMENT_NAMES = Object.freeze(['list_group_chats', 'get_group_chat', 'create_group_chat', 'convert_group_chat', 'delete_group_chat']);
 export const MANAGED_MANAGEMENT_NAMES = Object.freeze([...MEMBER_MANAGEMENT_NAMES, ...GROUP_MANAGEMENT_NAMES]);
 export const MANAGED_MANAGEMENT_TOOLS = MANAGEMENT_TOOLS.filter(tool => MANAGED_MANAGEMENT_NAMES.includes(tool.name)).map(tool => ({ ...tool, name: `squad_${tool.name}`, description: `${tool.description} Uses this member's saved management permission; ask mode needs the person's bounded confirmation in Squad.` }));

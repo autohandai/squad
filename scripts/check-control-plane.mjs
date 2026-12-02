@@ -20,7 +20,7 @@ const rootDir = resolve(new URL('..', import.meta.url).pathname);
 const mcpEntry = join(rootDir, 'server', 'control-plane', 'mcp-server.mjs');
 const SECRET_A = 'sk-live-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const SECRET_B = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123';
-const MANAGEMENT_TOOLS = ['report_bug', 'give_feedback', 'create_member', 'get_member_email', 'register_member_email', 'remove_member_email', 'get_member_profile', 'get_member_computer_use', 'revoke_member_computer_use', 'update_member_profile', 'set_member_memories', 'set_member_abilities', 'set_member_workspace', 'add_member_directory', 'remove_member_directory', 'list_skills', 'set_member_skills', 'get_channel', 'update_channel', 'delete_channel', 'get_notification_preferences', 'set_channel_notifications', 'set_notification_defaults', 'set_channel_members', 'list_channel_threads', 'list_group_chats', 'get_group_chat', 'create_group_chat', 'convert_group_chat', 'delete_group_chat', 'send_channel_message', 'list_routines', 'get_routine', 'preview_routine', 'create_routine', 'update_routine', 'run_routine', 'delete_routine', 'rotate_routine_webhook', 'revoke_routine_webhook'];
+const MANAGEMENT_TOOLS = ['report_bug', 'give_feedback', 'create_member', 'get_member_email', 'register_member_email', 'remove_member_email', 'get_member_profile', 'get_member_computer_use', 'revoke_member_computer_use', 'update_member_profile', 'set_member_memories', 'set_member_abilities', 'set_member_permissions', 'set_member_workspace', 'add_member_directory', 'remove_member_directory', 'list_skills', 'set_member_skills', 'get_channel', 'update_channel', 'delete_channel', 'get_notification_preferences', 'set_channel_notifications', 'set_notification_defaults', 'set_channel_members', 'list_channel_threads', 'list_group_chats', 'get_group_chat', 'create_group_chat', 'convert_group_chat', 'delete_group_chat', 'send_channel_message', 'list_routines', 'get_routine', 'preview_routine', 'create_routine', 'update_routine', 'run_routine', 'delete_routine', 'rotate_routine_webhook', 'revoke_routine_webhook'];
 const OWNERSHIP_TOOLS = ['get_squad_context', 'list_squad_owners', 'select_squad_owner', 'get_member_data', 'get_member_files', 'get_member_memories', 'export_squad', 'export_member', 'prepare_squad_import','prepare_legacy_recovery','restore_squad','reset_squad_data','get_squad_data_operation','restart_squad_data','list_cloud_backups','save_cloud_backup','get_cloud_backup_operation','download_cloud_backup','prepare_cloud_restore','remove_cloud_backup','reconnect_cloud_backups'];
 const EXPECTED_TOOLS = ['list_members', 'list_channels', 'get_messages', 'search', 'create_channel', 'send_message', 'wait_for_reply', 'interrupt', 'set_model', 'message_member', 'get_conversation', 'get_member_queue', 'wait_for_message', 'list_artifacts', 'get_artifact', 'list_memories', 'read_memory', ...MANAGEMENT_TOOLS, ...OWNERSHIP_TOOLS];
 
@@ -516,6 +516,18 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   eq(abilities.data.permissions.builtInPolicies.write_file, 'ask', 'tool ability saved');
   const invalidAbility = await afterRestart.call('set_member_abilities', { member_id: 'kai', capabilities: [{ id: 'invented.ability', mode: 'allow' }] });
   eq(invalidAbility.isError, true, 'unknown capabilities are rejected');
+  // The Permissions menu's three switches over MCP (ADR-0317).
+  const leader = await afterRestart.call('set_member_permissions', { member_id: 'kai', level: 'act_on_its_own', manage_team: true, connectors: true });
+  eq(leader.isError, false, `permissions saved: ${leader.data?.error || ''}`);
+  eq(leader.data.permissions.permissionMode, 'unrestricted', 'level saved as the menu saves it');
+  eq(leader.data.permissions.builtInPolicies.squad_create_group_chat, 'allow', 'Manage the team saved, group chats included');
+  eq(leader.data.permissions.modes['mcp.connectors'], 'allow', 'connectors saved');
+  eq(JSON.stringify(leader.data.access), JSON.stringify({ level: 'act_on_its_own', manage_team: true, connectors: true, launch_policy: 'yes' }), 'the receipt reads like the menu, and runs launch as the level');
+  eq(leader.data.permissions.modes['web.fetch'], 'block', 'other abilities are preserved');
+  const careful = await afterRestart.call('set_member_permissions', { member_id: 'kai', level: 'play_it_safe', manage_team: false });
+  eq(JSON.stringify(careful.data.access), JSON.stringify({ level: 'play_it_safe', manage_team: false, connectors: true, launch_policy: 'restricted' }), 'only what was sent changes; Play it safe launches restricted');
+  const unknownLevel = await afterRestart.call('set_member_permissions', { member_id: 'kai', level: 'admin' });
+  ok(unknownLevel.rpcError || unknownLevel.isError, 'an unknown level is rejected');
   const duplicateGrant = await afterRestart.call('add_member_directory', { member_id: 'kai', path: extraDirectory });
   eq(duplicateGrant.data.projects.filter(item => item.path === extraDirectory).length, 1, 'folder grant is idempotent');
   const workspaceBefore = (await afterRestart.call('get_member_profile', { member_id: 'kai' })).data;

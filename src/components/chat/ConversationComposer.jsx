@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { MarketplaceSuggestions } from "@/components/marketplace/MarketplaceSuggestions";
 import { PresenceDot } from "@/components/members/PresenceDot";
+import { GROUP_CHAT_MAX_MEMBERS } from "@/lib/group-chats";
 
 /**
  * New message (ADR-0265): a "To:" field, as in Slack. Type a name or #; the
@@ -37,7 +38,7 @@ export function ConversationComposer({ agents = [], channels = [], presenceFor, 
   function choose(option) {
     if (!option) return;
     if (option.kind === "channel") { onOpenChannel?.(option.channel); return; }
-    if (selected.length >= 20) return;
+    if (selected.length >= GROUP_CHAT_MAX_MEMBERS) return;
     setSelected(current => [...current, option.agent.id]);
     setQuery(""); setActive(0); inputRef.current?.focus();
   }

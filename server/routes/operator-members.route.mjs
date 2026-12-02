@@ -5,7 +5,7 @@ import { registryFor } from './remote.route.mjs';
 import { memberWithWorkspaces } from '../member-workspaces.mjs';
 import { MEMBER_PROFILE_FIELDS, memberProfileRevision, validateProfileAction } from '../../src/lib/member-shaping.js';
 import { KALE_VOICES, defaultVoiceFor, voiceById } from '../../src/lib/member-voice.js';
-import { BUILT_IN_TOOL_POLICY_GROUPS, builtInPoliciesForRank } from '../../src/lib/permission-policy.js';
+import { BUILT_IN_TOOL_POLICY_GROUPS, MEMBER_LEVELS, builtInPoliciesForRank, managesTeam, memberLevel, usesConnectors, withConnectors, withTeamManagement } from '../../src/lib/permission-policy.js';
 import { cleanMemoryText } from '../team/store.mjs';
 import { projectsWithFolder } from '../../src/lib/folder-access.js';
 import { initialMemberExecution, normalizeModelRouting, runtimeRouting } from '../../src/lib/model-routing.js';
@@ -45,7 +45,7 @@ function publicProfile(ctx, memberId, agent) {
     voice: voiceById(agent.voice)?.name || '',
     harness: agent.harness || { id: 'autohand' }, modelRouting: normalizeModelRouting(agent.modelRouting),
     skills: agent.skills || [], projects: agent.projects || [], workspace: workspaceFor(ctx, memberId, agent),
-    permissions: agent.permissions || {}, availableAbilities: { capabilities: CAPABILITIES, tools: TOOLS },
+    permissions: agent.permissions || {}, access: permissionSummary(agent), availableAbilities: { capabilities: CAPABILITIES, tools: TOOLS },
     takesEffect: 'next_turn',
   };
 }
@@ -175,6 +175,32 @@ function abilityPatch(agent, input) {
   return permissions;
 }
 
+/**
+ * The Permissions menu's three switches, by MCP (ADR-0317): level, Manage the
+ * team and connectors, written the way the menu writes them (permissionMode,
+ * and every folder override for the two switches). The launch policy the
+ * menu also writes is derived from permissionMode when a run starts, and is
+ * not a revisioned profile field, so it is left alone here.
+ */
+function permissionsPatch(agent, input) {
+  keys(input, ['level', 'manage_team', 'connectors']);
+  if (input.level === undefined && input.manage_team === undefined && input.connectors === undefined) throw fail('Choose a level, manage_team or connectors to change.');
+  const level = input.level === undefined ? null : MEMBER_LEVELS.find(item => item.id === input.level);
+  if (input.level !== undefined && !level) throw fail(`Unknown level ${String(input.level).slice(0, 40)}. Choose ${MEMBER_LEVELS.map(item => item.id).join(', ')}.`);
+  for (const field of ['manage_team', 'connectors']) if (input[field] !== undefined && typeof input[field] !== 'boolean') throw fail(`${field} must be true or false.`);
+  let permissions = structuredClone(agent.permissions || {});
+  if (level) permissions.permissionMode = level.permissionMode;
+  if (input.manage_team !== undefined) permissions = withTeamManagement(permissions, input.manage_team);
+  if (input.connectors !== undefined) permissions = withConnectors(permissions, input.connectors);
+  return permissions;
+}
+
+/** The switches as the menu shows them, so a receipt reads like the menu. */
+function permissionSummary(agent) {
+  const permissions = agent.permissions || {};
+  return { level: memberLevel(permissions).id, manage_team: managesTeam(permissions), connectors: usesConnectors(permissions), launch_policy: agent.launch?.policy || '' };
+}
+
 async function save(ctx, memberId, access, next, profile, expectedRevision) {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw fail('expectedRevision is required. Read the profile before editing.');
   const profilePatch = Object.fromEntries(MEMBER_PROFILE_FIELDS.filter(field => JSON.stringify(next[field]) !== JSON.stringify(access.agent[field])).map(field => [field, next[field]]));
@@ -244,9 +270,10 @@ export async function handle(req, res, url, ctx) {
       const data = await save(ctx, memberId, access, next, profile, body.expectedRevision);
       ctx.json(res, 200, { success: true, data: { ...data, fallbacksSeeded: choice.seeded, fallbackSwapped: choice.swapped } }); return true;
     } else if (!action && req.method === 'PATCH') {
-      keys(body, ['expectedRevision', 'name', 'role', 'description', 'responsibilities', 'instructions', 'personality', 'skills', 'memories', 'abilities', 'voice']);
-      const { expectedRevision: _revision, abilities, skills, memories: memory, voice, ...fields } = body;
-      if (!Object.keys(fields).length && abilities === undefined && skills === undefined && memory === undefined && voice === undefined) throw fail('Choose a profile field to change.');
+      keys(body, ['expectedRevision', 'name', 'role', 'description', 'responsibilities', 'instructions', 'personality', 'skills', 'memories', 'abilities', 'voice', 'permissions']);
+      const { expectedRevision: _revision, abilities, skills, memories: memory, voice, permissions: switches, ...fields } = body;
+      if (!Object.keys(fields).length && abilities === undefined && skills === undefined && memory === undefined && voice === undefined && switches === undefined) throw fail('Choose a profile field to change.');
+      if (abilities !== undefined && switches !== undefined) throw fail('Send abilities and permissions in separate edits.');
       const patch = Object.keys(fields).length ? validateProfileAction({ op: 'set', ...responsibilities(fields) }).patch : {};
       // A voice-only edit (ADR-0276) leaves every other field exactly as saved.
       next = Object.keys(patch).length ? patchedMemberCopy(access.agent, patch) : structuredClone(access.agent);
@@ -257,6 +284,7 @@ export async function handle(req, res, url, ctx) {
         if (abilities.workspace) abilities.workspace = await ctx.cleanWorkspace(abilities.workspace);
         next.permissions = abilityPatch(access.agent, abilities);
       }
+      if (switches !== undefined) next.permissions = permissionsPatch(access.agent, switches);
       if (skills !== undefined) {
         const selected = skillSelections(skills);
         await ctx.validateSkillSelections({ ...access.agent, workspace: workspaceFor(ctx, memberId, access.agent) }, selected);

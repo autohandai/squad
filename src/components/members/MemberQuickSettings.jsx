@@ -14,7 +14,8 @@ import { cn } from "@/lib/utils";
  * the profile's Permissions page. Divider rows, one sentence each, the
  * full detail one link away.
  *
- * - Manage the team: create members and change any member's setup.
+ * - Manage the team: create members, group chats and channels, and change
+ *   any member's setup, permissions included (ADR-0317).
  * - Email: its address on code.autohandai.com (ADR-0262), or the offer.
  * - Connectors: what it can use, and where to connect more.
  * - Computer Use: the current grant, set on the Permissions page.
@@ -109,7 +110,7 @@ export function MemberQuickSettings({ agent, api, updateAgent, navigate, section
   return (
     <div className="divide-y divide-border/70 border-y border-border/70" data-testid="member-quick-settings">
       {sections.includes("team") ? (
-        <Row title="Manage the team" detail={`Let ${agent.name} create members and change any member’s setup, its own included. Off, it asks you first.`}>
+        <Row title="Manage the team" detail={`Let ${agent.name} create members, group chats and channels, and change any member’s setup, its own included. Off, it asks you first.`}>
           <Switch checked={team} onCheckedChange={setTeam} disabled={!updateAgent} aria-label={`Let ${agent.name} manage the team`} data-testid="manage-team-switch" />
         </Row>
       ) : null}

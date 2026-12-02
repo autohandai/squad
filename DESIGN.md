@@ -438,6 +438,8 @@
 
 - Choosing who to message is a "To:" field with a live list (face, name, presence, role; channels as #name), never a checkbox list (ADR-0265).
 - A permission a person understands in one sentence gets one switch (Manage the team), with the underlying rules still visible on the full page. Quick settings are divider rows: title, one sentence, one control.
+- Every switch in a member's Permissions menu (level, Manage the team, connectors) has an MCP tool that sets it the same way (`squad_set_member_permissions`, ADR-0317). A new switch in that menu ships with its tool field, so a leader is never told "only the person can do this in the UI".
+- In a channel or group chat, a member you name in plain words answers alone, as if @mentioned (ADR-0317). The thread's target label names who it went to (`@Mara`), the same as an @mention.
 - An empty capability page (connectors, skills) invites: say what the member can already use, then offer what it could use with one action each.
 - Suggestions lead with what the member can do now (stopped work, recent work, connected tools) before role templates, and change over time.
 - Features limited to some accounts (agent email: autohand.ai) are invisible to everyone else: no row, no explanation (ADR-0262 revised).

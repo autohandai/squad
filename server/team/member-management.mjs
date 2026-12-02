@@ -1,8 +1,18 @@
 import { realpath } from 'node:fs/promises';
 import { createManagementTools, MANAGED_MANAGEMENT_NAMES } from '../control-plane/management.mjs';
-import { DEFAULT_BUILT_IN_TOOL_POLICIES } from '../../src/lib/permission-policy.js';
+import { MEMBER_LEVELS, managesTeam, memberLevel, teamToolPolicy, usesConnectors } from '../../src/lib/permission-policy.js';
 
 const refused = message => Object.assign(new Error(message), { status: 403 });
+
+/** What a set_member_permissions request grants beyond the acting member's own permissions, in words; "" when nothing. */
+export function grantsBeyond(own = {}, args = {}) {
+  const asked = MEMBER_LEVELS.find(level => level.id === args.level);
+  const beyond = [];
+  if (asked && asked.rank > memberLevel(own).rank) beyond.push(`“${asked.label}”`);
+  if (args.manage_team === true && !managesTeam(own)) beyond.push('Manage the team');
+  if (args.connectors === true && !usesConnectors(own)) beyond.push('connectors');
+  return beyond.join(', ');
+}
 
 // Both MCP surfaces use the same operator routes. This adapter adds the
 // executing member's current policy and bounded, operation-specific consent.
@@ -18,19 +28,23 @@ export function createSquadManagement({ actions, request, askPerson, timeoutMs =
       assertCurrent();
       const saved = await actions().memberAccess(session.memberId);
       if (!saved?.agent || saved.removed) throw refused('The acting member is no longer available.');
-      const permissions = saved.agent.permissions || {};
-      const policy = permissions.workspaceOverrides?.[session.workspace]?.builtInPolicies?.[toolName]
-        ?? permissions.builtInPolicies?.[toolName] ?? DEFAULT_BUILT_IN_TOOL_POLICIES[toolName] ?? 'ask';
+      // Manage the team covers group chats, channels, routines and other
+      // members' permissions too (ADR-0317); a saved block still wins.
+      const policy = teamToolPolicy(saved.agent.permissions || {}, toolName, session.workspace);
       if (policy === 'block') throw refused('Member management is blocked by your saved tool permissions.');
       return { agent: saved.agent, policy };
     }
     const initial = await actor();
-    if (initial.policy !== 'allow') {
-      if (!askPerson) throw refused('This operation needs the person’s confirmation in Squad or an Allow tool setting.');
+    // A member never grants more than it has itself without the person's
+    // say-so (ADR-0317): a higher level, Manage the team, or connectors.
+    const beyondOwn = name === 'set_member_permissions' ? grantsBeyond(initial.agent.permissions || {}, args) : '';
+    if (initial.policy !== 'allow' || beyondOwn) {
+      if (!askPerson) throw refused(beyondOwn ? `Only the person can grant ${beyondOwn}; you do not have it yourself.` : 'This operation needs the person’s confirmation in Squad or an Allow tool setting.');
       const response = await askPerson({ runId: session.runId, memberId: session.memberId,
-        question: `${initial.agent.name} requests ${toolName}:\n${JSON.stringify(args).slice(0, 1750)}`,
+        question: `${initial.agent.name} requests ${toolName}${beyondOwn ? ` (grants ${beyondOwn}, more than ${initial.agent.name} has)` : ''}:\n${JSON.stringify(args).slice(0, 1750)}`,
         options: ['Allow once', 'Deny'], waitMs: 15_000 });
-      if (response?.status !== 'answered' || response.answer !== 'Allow once') throw refused('Not applied: the person did not approve this operation.');
+      if (response?.status === 'answered' && response.answer !== 'Allow once') throw refused('Not applied: the person denied this operation.');
+      if (response?.status !== 'answered') throw refused('Not applied: the person did not answer in time. Ask them in your reply, or ask them to turn on Manage the team for you.');
       approved = true;
     }
     async function checked(path, method = 'GET', value) {

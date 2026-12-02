@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { isGroupChat } from '../src/lib/group-chats.js';
+import { GROUP_CHAT_MAX_MEMBERS, isGroupChat } from '../src/lib/group-chats.js';
 import { channelError } from './channels-store.mjs';
 
 const fingerprint = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -38,7 +38,7 @@ export function createGroupChats({ store, normalizeChannel }) {
     async create(input, { actorId } = {}) {
       fields(input, ['name', 'memberIds', 'requestId']);
       const name = text(input.name, 'Group name', 80);
-      if (!Array.isArray(input.memberIds) || input.memberIds.length > 20 || input.memberIds.some(id => typeof id !== 'string' || !id || id.length > 80)) throw channelError('Choose two to twenty existing members.');
+      if (!Array.isArray(input.memberIds) || input.memberIds.length > GROUP_CHAT_MAX_MEMBERS || input.memberIds.some(id => typeof id !== 'string' || !id || id.length > 80)) throw channelError(`Choose two to ${GROUP_CHAT_MAX_MEMBERS} existing members.`);
       const memberIds = [...new Set(input.memberIds)];
       if (memberIds.length < 2) throw channelError('Choose at least two different members.');
       const requestId = requestKey(input.requestId);

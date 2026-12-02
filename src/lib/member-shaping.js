@@ -27,11 +27,25 @@ export function memberProfileRevision(member) {
   return Number.isSafeInteger(revision) && revision >= 0 ? revision : 0;
 }
 
+// The run policy each Permissions-menu level launches with (ADR-0274). Runs
+// read `launch.policy`, which is not a revisioned field, so a level changed
+// anywhere but the menu (squad_set_member_permissions, ADR-0317) would leave
+// a member set to Play it safe launching with "yes".
+const LAUNCH_POLICY_BY_MODE = Object.freeze({ interactive: "ask", restricted: "restricted", unrestricted: "yes" });
+
+/** `next` with its launch policy following a level that changed since `previous`. */
+export function withLaunchForLevel(next, previous) {
+  const mode = next?.permissions?.permissionMode;
+  const policy = LAUNCH_POLICY_BY_MODE[mode];
+  if (!policy || mode === previous?.permissions?.permissionMode || next?.launch?.policy === policy) return next;
+  return { ...next, launch: { ...(next.launch || {}), policy } };
+}
+
 /** Bridge-owned profile fields win over an older window's snapshot. */
 export function mergeMemberProfile(local, saved) {
   if (!saved || memberProfileRevision(saved) <= memberProfileRevision(local)) return local;
   const fields = Object.fromEntries(MEMBER_PROFILE_FIELDS.filter((key) => key in saved).map((key) => [key, saved[key]]));
-  return { ...local, ...fields, profileRevision: memberProfileRevision(saved) };
+  return withLaunchForLevel({ ...local, ...fields, profileRevision: memberProfileRevision(saved) }, local);
 }
 
 /** A member with no role is blank; setting one, anywhere, ends that. */
