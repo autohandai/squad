@@ -156,7 +156,7 @@ default; Settings › Memory or the member's page turns it off.
 ## Evidence
 
 - `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections, 192 with sharing, 238 with the turn rule and
-  backups, 257 with the origin of words, 288 with the follow-up queue, 310 with
+  backups, 257 with the origin of words, 288 with the follow-up queue, 328 with
   the phone; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
@@ -300,7 +300,11 @@ replies were canned and its paste was a simulated paste event.
   receipt id could claim it, so the note went. The store keeps words only
   for a new item: a retried receipt returns the existing item unstamped, and
   an item another request queued under the phone's receipt id first stays
-  without words (different text under that receipt is refused).
+  without words (different text under that receipt is refused). If the direct
+  enqueue fails for any reason (queues not ready, a second copy of the queue
+  module, an error), the message still goes over HTTP, untyped and teaching
+  nothing, and the bridge logs it once (`mobile.typed_words.fallback`), so
+  this path never loses or refuses a phone message.
   The phone's words do not make its turn one that reads shared dream lines.
   This covers the desktop side; Squad for iPhone sends `typed` in a later
   phone lane, and until then phone messages teach nothing.
