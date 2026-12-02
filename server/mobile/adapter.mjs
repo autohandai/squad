@@ -13,7 +13,7 @@ import { PROFILE_LIMITS, personalityFromFile } from '../../src/lib/member-shapin
 import { needsResponderPick, resolveMentions, resolveResponderRecipients } from '../../src/lib/channel-responders.js';
 import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, teamCard } from './cards.mjs';
 import { createPhoneMarketplace } from './marketplace.mjs';
-import { notePhoneWords } from '../memory/owner-turn.mjs';
+import { withPhoneWords } from '../memory/owner-turn.mjs';
 
 const AVATAR_BYTES = 512 * 1024;
 const PICTURE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
@@ -46,7 +46,7 @@ function phoneProfile(id, profile, context, avatar = '') {
   };
 }
 /** The phone uses the same roster, transcripts and durable queue as MCP/CLI. */
-export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {} }) {
+export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {}, enqueue = null }) {
   const bridge = createBridgeClient(origin), tools = createTools(bridge);
   // The marketplace (contract 0.5, ADR-0256): reads through this computer,
   // an Add the Squad window carries out.
@@ -290,9 +290,8 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const recipient = await member(id);
         await requireLocalExecution(id);
         if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
-        const clientRequestId = `mobile_${deviceID}_${requestID}`;
-        if (typed) notePhoneWords(clientRequestId, text, typed.pasted);
-        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId });
+        const body = { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` };
+        const item = typed && enqueue ? await enqueue(id, withPhoneWords(body, text, typed.pasted)) : await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, body);
         return { messageID: item.id, status: item.status };
       }
       if (command === 'delegate' && assignTask) {

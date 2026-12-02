@@ -122,10 +122,10 @@ parameters:
   it appears in `text` (at most 20, each at most 20,000 characters). Squad
   takes them out of `text` before a dream reads it. An empty list means
   nothing was pasted. Dictated text counts as typed.
-- `typed` has exactly one key, `pasted`; anything else is refused. It is not
-  a claim the computer believes on its own: Squad keeps the words only for a
-  `message` that arrived in a packet opened with this paired device's key,
-  for that receipt and that exact `text`.
+- `typed` has exactly one key, `pasted`; anything else is refused. It is not a claim the computer believes on its own: Squad keeps the words
+  only for a `message` that arrived in a packet opened with this paired
+  device's key, and only for a new message, not a retry of a receipt it has
+  already queued.
 - Send it only when `snapshot.capabilities` includes `dream-words`. An older
   computer refuses the unknown parameter (`message` parameters are strict).
 - Group messages (`group.message`) never carry `typed` and never teach a

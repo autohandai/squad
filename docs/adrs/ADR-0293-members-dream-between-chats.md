@@ -156,7 +156,7 @@ default; Settings › Memory or the member's page turns it off.
 ## Evidence
 
 - `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections, 192 with sharing, 238 with the turn rule and
-  backups, 257 with the origin of words, 288 with the follow-up queue, 309 with
+  backups, 257 with the origin of words, 288 with the follow-up queue, 310 with
   the phone; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
@@ -290,13 +290,17 @@ replies were canned and its paste was a simulated paste event.
   or it is moved to a note.
 - **The paired iPhone** (owner's decision, 2 December; contract 0.18,
   capability `dream-words`). The phone sends `typed: { pasted }` on a
-  `message` it wrote in its own composer. The phone host keeps the words only
-  after `server/mobile/service.mjs` has opened that paired device's packet:
-  adapter `message` leaves a single-use in-memory note keyed by its receipt id
-  (`mobile_<deviceID>_<requestID>`), and the queue route claims it once, for
-  the same text, within a minute (`notePhoneWords`, `claimPhoneWords`). No
-  secret is made: nothing travels in a header, a body field, an environment,
-  a log, a trace or the item's launch, so nothing can be forwarded or copied.
+  `message` it wrote in its own composer. The phone host keeps the words only after `server/mobile/service.mjs` has
+  opened that paired device's packet: adapter `message` then queues the
+  message with a direct call (`enqueueFollowUp`, the queue route's own
+  enqueue), not over HTTP, so no request can stand in for it and nothing
+  about it travels in a header, a body field, an environment, a log, a trace
+  or the item's launch. A first design left an in-memory note for the HTTP
+  request to claim; the lead pointed out an earlier request with the same
+  receipt id could claim it, so the note went. The store keeps words only
+  for a new item: a retried receipt returns the existing item unstamped, and
+  an item another request queued under the phone's receipt id first stays
+  without words (different text under that receipt is refused).
   The phone's words do not make its turn one that reads shared dream lines.
   This covers the desktop side; Squad for iPhone sends `typed` in a later
   phone lane, and until then phone messages teach nothing.
