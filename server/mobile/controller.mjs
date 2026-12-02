@@ -118,7 +118,8 @@ export async function createMobileController(ctx) {
   adapter = createMobileAdapter({ preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
     rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}),
     // A message the phone typed is queued in process, so no request can stand in for it (ADR-0293).
-    enqueue: (memberId, payload) => enqueueFollowUp(memberId, payload, emitBridgeEvent) });
+    enqueue: (memberId, payload) => enqueueFollowUp(memberId, payload, emitBridgeEvent),
+    log: message => ctx.logEvent ? ctx.logEvent(ctx.SEVERITY?.WARN ?? 13, message, { 'event.name': 'mobile.typed_words.fallback' }) : console.warn(message) });
   const listening = () => routes().some(route => route.connected);
   async function close() {
     relay?.close(); relay = null;

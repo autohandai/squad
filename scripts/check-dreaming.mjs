@@ -733,6 +733,20 @@ try {
         const late = await send({ text: 'WORD same words', typed: { pasted: [] } }, sameID);
         ok(late.messageID, 'the phone gets the item that was already there');
         eq(await reads(await drain(k += 1)), '', 'which still teaches nothing: the store returns the earlier item before any words are kept');
+        // If the direct enqueue fails for any reason, the message still arrives, over HTTP, untyped, and it is said once.
+        const warnings = [];
+        for (const [name, enqueue] of [['queues not ready', async () => { throw Object.assign(new Error('Queues are not ready.'), { status: 503 }); }], ['another copy of the queue module', async () => { throw new Error('Cannot read properties of null'); }]]) {
+          const fallback = createMobileAdapter({ origin, computerID: 'c', version: 'test', enqueue, log: message => warnings.push(message) });
+          for (let n = 0; n < 2; n += 1) {
+            before = posts();
+            const result = await fallback.execute('message', { memberID: 'eva', text: `WORD fallback ${n}`, typed: { pasted: [] } }, { ...device, requestID: randomUUID() });
+            ok(result.messageID, `${name}: the message is still queued`);
+            eq(posts(), before + 1, `${name}: over HTTP, as before`);
+            eq(await reads(await drain(k += 1)), '', `${name}: untyped, so it teaches nothing`);
+          }
+        }
+        eq(warnings.length, 2, 'and the bridge says so once per adapter, not once per message');
+        ok(warnings.every(message => /typed words/i.test(message) && !/WORD/.test(message)), 'without the message in the log');
         const listed2 = (await call('/api/queues/eva', 'GET')).items;
         ok(listed2.length && listed2.every(item => !('typed' in item) && !('pasted' in item)), 'listings never show the words');
         ok(!JSON.stringify(raced).includes('typed'));

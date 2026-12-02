@@ -46,7 +46,8 @@ function phoneProfile(id, profile, context, avatar = '') {
   };
 }
 /** The phone uses the same roster, transcripts and durable queue as MCP/CLI. */
-export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {}, enqueue = null }) {
+export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {}, enqueue = null, log = message => console.warn(message) }) {
+  let directFailed = false;
   const bridge = createBridgeClient(origin), tools = createTools(bridge);
   // The marketplace (contract 0.5, ADR-0256): reads through this computer,
   // an Add the Squad window carries out.
@@ -291,7 +292,18 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         await requireLocalExecution(id);
         if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
         const body = { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` };
-        const item = typed && enqueue ? await enqueue(id, withPhoneWords(body, text, typed.pasted)) : await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, body);
+        // A typed message is queued in process; if that fails for any reason it
+        // still goes, over HTTP and untyped (teaching nothing), and the bridge
+        // says so once. A half-done direct enqueue is safe: the same receipt
+        // id makes the store return the item it already holds.
+        let item = null;
+        if (typed && enqueue) {
+          try { item = await enqueue(id, withPhoneWords(body, text, typed.pasted)); }
+          catch (error) {
+            if (!directFailed) { directFailed = true; log(`Phone messages are being queued without their typed words: ${String(error?.message || error).slice(0, 200)}`); }
+          }
+        }
+        item ||= await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, body);
         return { messageID: item.id, status: item.status };
       }
       if (command === 'delegate' && assignTask) {
