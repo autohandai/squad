@@ -66,3 +66,18 @@ included, becomes "open the app".
 - Not proven until a release runs: Apple accepting the DMG, and the stapled
   DMG passing Gatekeeper on both chips. The first canary after this change is
   the evidence; this record should be amended with it.
+
+## Evidence from the first release (amended 2026-12-03)
+
+Canary `v0.1.26-canary.202612022159` (Release run 46980276947) passed every
+job with the new step. Both DMGs downloaded from GitHub and checked on the
+Mac: `xcrun stapler validate` "The validate action worked!", and `spctl -a -t
+open --context context:primary-signature` "accepted, source=Notarized
+Developer ID", for `macos-arm64` (app `arm64`) and `macos-x64` (app
+`x86_64`). The launcher in each lists `serve [alias: server]`,
+`serve-status [alias: server-status]`, `serve-stop [alias: server-stop]`.
+A released launcher without the aliases (the installed
+`0.1.26-canary.202612020543`) answers `unrecognized subcommand
+'server-status'` but accepts every option the Code CLI injects on
+`serve-status`, which is why autohandai/code-cli#774 maps `server*` to
+`serve*` instead of passing the word through.
