@@ -701,42 +701,41 @@ try {
       const origin = `http://127.0.0.1:${stub.address().port}`;
       try {
         await drain(k += 1); // the item kept for the restart check above
-        const phone = createMobileAdapter({ origin, computerID: 'c', version: 'test' });
+        const phone = createMobileAdapter({ origin, computerID: 'c', version: 'test', enqueue: (memberId, payload) => route.enqueueFollowUp(memberId, payload, () => {}) });
         const device = { deviceID: '0b0c6a7e-6a3c-4c4e-9d7a-2f1b9c0a1e11' };
         const send = (parameters, requestID = randomUUID()) => phone.execute('message', { memberID: 'eva', ...parameters }, { ...device, requestID });
+        const posts = () => seen.filter(call => call.path.startsWith('/api/queues/')).length;
+        let before = posts();
         await send({ text: 'Standup moves to 9:30 from Monday. https://x.example', typed: { pasted: ['https://x.example'] } });
+        eq(posts(), before, 'a typed phone message is queued inside the bridge, not over HTTP: nothing about it travels, and no request can stand in for it');
         const fromPhone = await drain(k += 1);
         ok((await reads(fromPhone)).includes('Standup moves to 9:30 from Monday.') && !(await reads(fromPhone)).includes('x.example'), 'a message typed on the paired phone teaches the dream, without what was pasted');
         eq(ran.at(-1)[OWNER_TURN], undefined, 'and does not make its turn one that reads shared dream lines');
-        const posted = seen.filter(call => call.path.startsWith('/api/queues/')).at(-1);
-        ok(!/typed|pasted|dream|stamp|note/i.test(JSON.stringify(posted.headers)) && !JSON.parse(posted.body).typed, 'nothing about it travels in the request: no header, no body field');
-        ok(![...route.taskQueue().queue.items.values()].some(item => JSON.stringify(item.launch || {}).includes('Standup')), 'nor in the item’s launch, which becomes the turn');
+        ok(![...route.taskQueue().queue.items.values()].some(item => JSON.stringify(item.launch || {}).includes('Standup')), 'nor is anything about it in the item’s launch, which becomes the turn');
+        before = posts();
         await send({ text: 'WORD shared from another app' });
-        eq(await reads(await drain(k += 1)), '', 'a phone message without its typed record (older phone, forwarded or shared text) teaches nothing');
-        await assert.rejects(phone.execute('message', { memberID: 'eva', text: 'x', typed: { pasted: [], extra: 1 } }, { ...device, requestID: 'bad' }), /Unrecognized|unrecognized/); checks++;
-        const requestID = 'replayed-1';
-        await send({ text: 'WORD once', typed: { pasted: [] } }, requestID); await drain(k += 1);
-        const replayed = await call('/api/queues/eva/items', 'POST', { text: 'WORD once', workspace: '/fixture/eva', clientRequestId: `mobile_${device.deviceID}_${requestID}` });
-        ok(replayed && !('typed' in replayed), 'a replay of the same receipt does not stamp again');
-        // A member's shell or tool call to the same route, with or without the phone's receipt id.
-        for (const [name, body, req] of [['a member’s tool call that copies a phone receipt id', { text: 'WORD', clientRequestId: `mobile_${device.deviceID}_never-sent` }, { headers: {} }],
-          ['one that guesses the format', { text: 'WORD', clientRequestId: 'mobile_x_y', personTyped: 'WORD' }, { headers: {} }]]) {
-          await followUp('WORD', body, req); eq(await reads(await drain(k += 1)), '', name);
-        }
-        // NOT covered, and not true: a member's shell can call /api/queues or
-        // /api/chat with the app's Origin header and personTyped, and is then
-        // taken for the owner typing in the app. The phone note cannot be
-        // forged that way; the app rule can (ADR-0293, Consequences).
-        // The note is single use, bound to the exact text, and short-lived.
-        const ownerTurn2 = await import('../server/memory/owner-turn.mjs');
-        ownerTurn2.notePhoneWords('mobile_a_b', 'exact text', []);
-        eq(ownerTurn2.claimPhoneWords('mobile_a_b', 'other text'), null, 'different text claims nothing');
-        eq(ownerTurn2.claimPhoneWords('mobile_a_b', 'exact text'), null, 'and a failed claim uses the note up');
-        ownerTurn2.notePhoneWords('mobile_c_d', 'exact text', [], Date.now() - 61_000);
-        eq(ownerTurn2.claimPhoneWords('mobile_c_d', 'exact text'), null, 'a note older than a minute is gone');
-        ownerTurn2.notePhoneWords('mobile_e_f', 'exact text', ['text']);
-        eq(ownerTurn2.claimPhoneWords('mobile_e_f', 'exact text'), { typed: 'exact text', pasted: ['text'] });
-        eq(ownerTurn2.claimPhoneWords('mobile_e_f', 'exact text'), null, 'once');
+        eq(posts(), before + 1, 'a phone message without its typed record goes over HTTP as before');
+        eq(await reads(await drain(k += 1)), '', 'and teaches nothing (older phone, forwarded or shared text)');
+        await assert.rejects(phone.execute('message', { memberID: 'eva', text: 'x', typed: { pasted: [], extra: 1 } }, { ...device, requestID: randomUUID() }), /Unrecognized|unrecognized/); checks++;
+        // A retry of the same receipt finds the item; it is not stamped twice.
+        const retryID = randomUUID();
+        const first = await send({ text: 'Retro is on Thursdays.', typed: { pasted: [] } }, retryID);
+        const again = await send({ text: 'Retro is on Thursdays.', typed: { pasted: [] } }, retryID);
+        eq(again.messageID, first.messageID, 'a retried receipt returns the same item');
+        ok((await reads(await drain(k += 1))).includes('Retro is on Thursdays.'));
+        // A request that gets in first with the phone's receipt id (it would have to know a fresh random id) cannot be stamped by the phone's call.
+        const raceID = randomUUID(), receipt = `mobile_${device.deviceID}_${raceID}`;
+        const raced = await call('/api/queues/eva/items', 'POST', { text: 'WORD racer', workspace: '/fixture/eva', clientRequestId: receipt }, { headers: {} });
+        await assert.rejects(send({ text: 'Lunch is at noon.', typed: { pasted: [] } }, raceID), /different message/, 'different words under that receipt are refused'); checks++;
+        eq(await reads(await drain(k += 1)), '', 'and the racing item teaches nothing');
+        const sameID = randomUUID();
+        await call('/api/queues/eva/items', 'POST', { text: 'WORD same words', workspace: '/fixture/eva', clientRequestId: `mobile_${device.deviceID}_${sameID}` }, { headers: {} });
+        const late = await send({ text: 'WORD same words', typed: { pasted: [] } }, sameID);
+        ok(late.messageID, 'the phone gets the item that was already there');
+        eq(await reads(await drain(k += 1)), '', 'which still teaches nothing: the store returns the earlier item before any words are kept');
+        const listed2 = (await call('/api/queues/eva', 'GET')).items;
+        ok(listed2.length && listed2.every(item => !('typed' in item) && !('pasted' in item)), 'listings never show the words');
+        ok(!JSON.stringify(raced).includes('typed'));
         const snapshot = await phone.execute('snapshot', {}, { ...device, requestID: 'snap' }).catch(error => ({ error: error.message }));
         ok((snapshot.capabilities || []).includes('dream-words'), `the computer says it takes typed words (snapshot: ${JSON.stringify(snapshot).slice(0, 200)})`);
       } finally { await new Promise(done => stub.close(done)); }

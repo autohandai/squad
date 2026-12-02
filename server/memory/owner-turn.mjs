@@ -39,31 +39,15 @@ export function typedByOwner(payload) {
 // read, and not the owner's-turn mark, which shared dream lines need.
 const QUEUED_WORDS = Symbol('queued words');
 
-// The paired phone (contract 0.18). The phone host has already opened the
-// packet with that device's key when it leaves a note here, keyed by the
-// receipt id it builds from the device and request ids; the queue route
-// claims it once, for the same text, within a minute. Nothing about it
-// travels in a request, a header, a log or a queue item's launch.
+// The paired phone (contract 0.18). The phone host queues a message the
+// phone typed itself with a direct call, after service.mjs has opened the
+// packet with that device's key: no request carries it, so none can stand in
+// for it, and nothing about it travels in a header, a body, a log or the
+// item's launch. The store keeps the words only for a new item.
 const PHONE_WORDS = Symbol('phone words');
-const phoneNotes = new Map();
-const NOTE_MS = 60_000;
-export function notePhoneWords(key, text, pasted = [], at = Date.now()) {
-  for (const [id, note] of phoneNotes) if (Date.now() - note.at > NOTE_MS) phoneNotes.delete(id);
-  if (phoneNotes.size >= 200) phoneNotes.delete(phoneNotes.keys().next().value);
-  phoneNotes.set(String(key), { text: String(text), pasted: (Array.isArray(pasted) ? pasted : []).filter(item => typeof item === 'string').slice(0, 20).map(item => item.slice(0, 20000)), at });
-}
-/** The phone's words for this receipt and text, once; any lookup uses the note up. */
-export function claimPhoneWords(key, text) {
-  const note = phoneNotes.get(String(key));
-  phoneNotes.delete(String(key));
-  if (!note || Date.now() - note.at > NOTE_MS || note.text !== String(text)) return null;
-  return { typed: note.text, pasted: note.pasted };
-}
-/** A queue payload with the phone's words, if the phone host left a note for it. */
-export function withPhoneWords(payload, body) {
-  const key = typeof body?.clientRequestId === 'string' && body.clientRequestId.startsWith('mobile_') ? body.clientRequestId : '';
-  const words = key ? claimPhoneWords(key, String(body.text ?? body.prompt ?? '').trim()) : null;
-  return words ? { ...payload, [PHONE_WORDS]: words.typed, personPasted: words.pasted } : payload;
+/** A payload the phone host queues, with the phone's typed words and what it pasted. */
+export function withPhoneWords(payload, text, pasted = []) {
+  return { ...payload, [PHONE_WORDS]: String(text), personPasted: (Array.isArray(pasted) ? pasted : []).filter(item => typeof item === 'string').slice(0, 20).map(item => item.slice(0, 20000)) };
 }
 
 /** What the queue store keeps beside an item: {} unless the payload is the owner's own turn. */
