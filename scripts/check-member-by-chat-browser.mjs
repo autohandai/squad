@@ -214,9 +214,17 @@ try {
   await save("new-member-greeting.png");
 
   // 4. Point it at the fake engine, ask for a role, and watch it shape itself.
-  const configured={...created,harness:{...created.harness,id:'claude',executablePath:fake}};
+  // Start from the bridge's own copy: the page's copy of a member that was
+  // just created can be a revision behind (its provisioning writes land after
+  // the member appears), and a save built on an older revision is dropped
+  // silently, which left the member on its default engine (ADR-0318).
+  const bridgeCopy=(await fetch(`${origin}/api/channels`,{headers:await ownedFixtureHeaders(origin)}).then(r=>r.json()).then(body=>body.data||body))?.agentChannelAccess?.[created.id]?.agent;
+  assert.ok(bridgeCopy,"the bridge holds the new member");
+  const configured={...created,...bridgeCopy,harness:{...bridgeCopy.harness,id:'claude',executablePath:fake}};
   const configuredResponse=await fetch(`${origin}/api/members/${created.id}/channel-access`,{method:'PUT',headers:await ownedFixtureHeaders(origin),body:JSON.stringify({agent:configured,profile:'',profilePatch:{}})});
   assert.equal(configuredResponse.status,200);
+  const afterSave=(await fetch(`${origin}/api/channels`,{headers:await ownedFixtureHeaders(origin)}).then(r=>r.json()).then(body=>body.data||body))?.agentChannelAccess?.[created.id]?.agent;
+  assert.equal(afterSave?.harness?.id,"claude","the bridge kept the fake engine for the member");
   await cdp.send("Page.navigate", { url: `${origin}/conversations/new?member=${created.id}` });
   await waitFor(async () => cdp.evaluate("Boolean(document.querySelector('textarea'))") && (await text()).includes("Hey! I'm New member."), "the composer after reload", 30000);
   await cdp.evaluate(`(() => { const field = document.querySelector('textarea'); field.focus(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, "you're going to be my GTM Leader"); field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
