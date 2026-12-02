@@ -181,7 +181,7 @@ Public macOS releases require a Developer ID signature and Apple notarization. M
 | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Base64 `.pfx` Authenticode certificate imported into the runner store |
 | `WINDOWS_TIMESTAMP_URL` | Optional RFC 3161 timestamp server (default DigiCert) |
 
-The macOS preflight imports the certificate into a temporary keychain and authenticates to Apple before release builds. Each Mac build repeats that preparation, signs nested resource executables before the outer app, uses secure timestamps and the hardened runtime, and submits the actual bundle for notarization. The mounted-DMG smoke must pass strict signature verification, stapler validation and Gatekeeper assessment. Preparation alone does not establish Apple's acceptance. Temporary keychains and private key files are removed after use; credentials never enter logs.
+The macOS preflight imports the certificate into a temporary keychain and authenticates to Apple before release builds. Each Mac build repeats that preparation, signs nested resource executables before the outer app, uses secure timestamps and the hardened runtime, and submits the actual bundle for notarization. The DMG that wraps it is then notarized and stapled on its own before its checksum is written, so a downloaded installer passes Gatekeeper as "Notarized Developer ID" too (ADR-0319). The mounted-DMG smoke must pass strict signature verification, stapler validation and Gatekeeper assessment. Preparation alone does not establish Apple's acceptance. Temporary keychains and private key files are removed after use; credentials never enter logs.
 
 ### Nested Autohand Computer Use host
 

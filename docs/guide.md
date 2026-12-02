@@ -237,6 +237,29 @@ in Settings instead. The default model is **Auto**, with Fantail and Moa
 are available as workspace or per-member overrides. **Test connection** in
 Settings makes a real request with the credential the CLI will use.
 
+## Squad as a web server
+
+Squad runs without its desktop window as a web server: the bridge and the web
+app, in the browser at `http://127.0.0.1:19821`.
+
+```sh
+squad server                 # start it (same as `squad serve`)
+squad server --web-port 19900
+squad server-status          # is it running, and where
+squad server-stop            # stop it
+```
+
+`squad` is the runtime launcher. It is inside the app
+(`Autohand Squad.app/Contents/MacOS/squad` on a Mac), and every release also
+publishes it on its own for macOS (Apple silicon and Intel), Linux and
+Windows (`squad-<version>-<platform>`), next to portable archives
+(`autohand-squad-<version>-<platform>.tar.gz`) that carry the runtime it
+starts. With the Autohand Code CLI, `autohand squad server` does the same
+once the CLI forwards it (older CLIs open the app instead). By default the
+server listens on this computer only (`--host` changes that); to reach it
+from elsewhere, use Settings › Computers (the Squad relay) rather than
+exposing the port.
+
 ## Updates
 
 Squad checks GitHub Releases (`autohandai/squad`) for the channel it is on:

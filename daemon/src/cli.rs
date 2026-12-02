@@ -95,6 +95,9 @@ pub enum SquadCommand {
         #[arg(long, default_value_t = DEFAULT_ANALYTICS_PORT)]
         analytics_port: u16,
     },
+    /// Start Squad as a web server: the bridge and web app on --web-port,
+    /// without the desktop window.
+    #[command(visible_alias = "server")]
     Serve {
         #[arg(long)]
         server_path: Option<PathBuf>,
@@ -103,10 +106,14 @@ pub enum SquadCommand {
         #[arg(long, default_value_t = DEFAULT_PORT)]
         web_port: u16,
     },
+    /// Show whether the Squad web server is running.
+    #[command(visible_alias = "server-status")]
     ServeStatus {
         #[arg(long, default_value_t = DEFAULT_PORT)]
         web_port: u16,
     },
+    /// Stop the Squad web server.
+    #[command(visible_alias = "server-stop")]
     ServeStop {
         #[arg(long, default_value_t = DEFAULT_PORT)]
         web_port: u16,
@@ -2226,6 +2233,31 @@ mod tests {
     use crate::state::StatePaths;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn server_names_are_the_serve_commands() {
+        let parse = |args: &[&str]| SquadCli::try_parse_from(args).unwrap().command;
+        match parse(&["squad", "server", "--web-port", "19900"]) {
+            Some(SquadCommand::Serve {
+                web_port: 19900,
+                dev: false,
+                ..
+            }) => {}
+            other => panic!("`squad server` should be serve, got {other:?}"),
+        }
+        assert!(matches!(
+            parse(&["squad", "server-status"]),
+            Some(SquadCommand::ServeStatus { .. })
+        ));
+        assert!(matches!(
+            parse(&["squad", "server-stop"]),
+            Some(SquadCommand::ServeStop { .. })
+        ));
+        assert!(matches!(
+            parse(&["squad", "serve"]),
+            Some(SquadCommand::Serve { .. })
+        ));
+    }
 
     #[cfg(target_family = "unix")]
     #[test]

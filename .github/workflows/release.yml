@@ -620,6 +620,44 @@ jobs:
           fi
           bunx tauri "${args[@]}"
 
+      # Tauri notarizes and staples the app, but the DMG people download was
+      # only signed: Gatekeeper reported it "Unnotarized Developer ID" (0.1.26
+      # canaries, both chips). Notarize and staple the disk image itself
+      # before its checksum is taken (ADR-0319).
+      - name: Notarize and staple the macOS disk image
+        if: matrix.os == 'darwin'
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          dmg=""
+          count=0
+          while IFS= read -r found; do dmg="$found"; count=$((count + 1)); done < <(find "${TAURI_BUNDLE_DIR:-src-tauri/target/release/bundle}/dmg" -name '*.dmg' -type f)
+          if [[ "$count" -ne 1 ]]; then
+            echo "::error::Expected exactly one DMG in the Tauri bundle, found ${count}."
+            exit 1
+          fi
+          if [[ -n "${APPLE_API_KEY_PATH:-}" ]]; then
+            auth=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+          else
+            auth=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+          fi
+          result="${RUNNER_TEMP}/dmg-notarization.json"
+          xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 45m --output-format json > "$result" || true
+          cat "$result"
+          status="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).status || ''" "$result" 2>/dev/null || true)"
+          if [[ "$status" != "Accepted" ]]; then
+            id="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).id || ''" "$result" 2>/dev/null || true)"
+            if [[ -n "$id" ]]; then xcrun notarytool log "$id" "${auth[@]}" || true; fi
+            echo "::error::Apple did not accept the DMG for notarization (status: ${status:-none})."
+            exit 1
+          fi
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+
       - name: Package desktop release assets
         shell: bash
         env:
@@ -668,6 +706,9 @@ jobs:
           node scripts/verify-macos-signature.mjs "$app" --team "$APPLE_TEAM_ID"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
+          # The published DMG itself carries the notarization ticket (ADR-0319).
+          xcrun stapler validate "$installer"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$installer"
           "$node_bin" --version
           "$squad" --help
           node scripts/check-installed-mcp.mjs "$squad" "$app/Contents/Resources/runtime"

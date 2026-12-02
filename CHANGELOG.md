@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **Start Squad as a web server with `squad server`.** `squad server`, `squad server-status` and `squad server-stop` are new names for `squad serve`, `serve-status` and `serve-stop`: the bridge and web app on http://127.0.0.1:19821, without the desktop window. The guide has a section on it.
 - **A leader can set a member's permissions itself.** A member with Manage the team (Chief of Staff by default) can now set another member to Ask me first, Play it safe or Act on its own, and turn its Manage the team and connectors on or off, through the new `squad_set_member_permissions` tool, the same three switches as the Permissions menu. Before, only the menu could. A member never hands out more than it has itself without asking you first.
 - **Group chats hold up to 30 members**, up from 20.
 - **Change a member's engine, model and reasoning effort from your iPhone.** A member's profile on the phone lists the engines this computer has (Autohand Code, Codex, Claude Code and the ACP agents), with the models and reasoning levels each one offers, and saves the choice here. If the chosen engine isn't installed or can't start, the member's fallback answers so the squad keeps running, and the phone says which one and why ("Using Autohand Code · fallback, Codex isn't installed"). A member with no fallbacks gets the automatic ones when you change its engine from the phone.
@@ -20,6 +21,7 @@ list to the section for that version.
 
 ### Fixed
 
+- **The Mac installers are notarized themselves, not only the app inside.** The Apple silicon and Intel DMGs were signed but never sent to Apple, so Gatekeeper called a downloaded DMG "Unnotarized Developer ID". Each release now notarizes and staples the DMG and checks it before publishing.
 - **The release check for a member shaped in chat no longer fails at random.** It sometimes saved the test engine on a stale copy of the member, which the bridge ignores without an error, so the reply came from the default engine and the check looked for text that engine never wrote. No change to the app itself; the reason is in ADR-0318.
 - **A leader with Manage the team creates group chats and channels without asking.** Chief of Staff's "create the Writing Room" failed with "Not applied: the person did not approve this operation", because Manage the team covered members but not group chats, channels or routines, and the question it asked you closed after 15 seconds. Manage the team now covers all of them, for leaders switched on before this change too. When a member does need your answer and you don't give it in time, it now says so instead of saying you refused.
 - **Naming a member in a group chat asks that member only.** "what do you need Mara?" used to start everyone in the group thinking. A message you type that names a member, without an @, now goes to that member only, on the desktop, in a thread and from your iPhone. A first name two members share still goes to everyone; use the full name or an @.

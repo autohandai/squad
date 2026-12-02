@@ -80,6 +80,11 @@ assertIncludes(stepOf(runtimeReleaseJob, 'Smoke test portable application'), 'no
 const dmgSmoke = stepOf(desktopReleaseJob, 'Mount and smoke test the macOS app');
 assertIncludes(dmgSmoke, 'node scripts/verify-macos-signature.mjs "$app" --team "$APPLE_TEAM_ID"', 'The DMG smoke proves the nested host carries the release team');
 if (dmgSmoke.indexOf('verify-macos-signature.mjs') > dmgSmoke.indexOf('xcrun stapler validate')) throw new Error('Check the nested host before trusting the stapled outer app');
+// The DMG itself is notarized and stapled, not only the app inside (ADR-0319).
+const dmgNotary = stepOf(desktopReleaseJob, 'Notarize and staple the macOS disk image');
+for (const needle of ['xcrun notarytool submit "$dmg"', 'xcrun stapler staple "$dmg"', 'xcrun stapler validate "$dmg"', '--context context:primary-signature']) assertIncludes(dmgNotary, needle, `The DMG notarization step runs ${needle}`);
+if (desktopReleaseJob.indexOf('name: Notarize and staple the macOS disk image') > desktopReleaseJob.indexOf('name: Package desktop release assets')) throw new Error('Staple the DMG before its checksum is taken');
+assertIncludes(dmgSmoke, 'xcrun stapler validate "$installer"', 'The DMG smoke validates the published disk image ticket');
 const signingLibrary = readFileSync(new URL('./lib/macos-signing.mjs', import.meta.url), 'utf8');
 const hostStager = readFileSync(new URL('./stage-computer-use.mjs', import.meta.url), 'utf8');
 assertIncludes(signingLibrary, "env.APPLE_SIGNING_IDENTITY", 'One resolver honours the identity prepare-apple-signing exports');
