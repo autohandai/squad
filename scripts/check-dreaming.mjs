@@ -25,7 +25,7 @@ import { createTeamStore, TEAM_MEMORY_LIMIT } from '../server/team/store.mjs';
 import { createTeamService } from '../server/team/service.mjs';
 import { collectMemories } from '../server/memory/collect.mjs';
 import { OWNER_TURN, markOwnerTurn } from '../server/memory/owner-turn.mjs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -679,6 +679,69 @@ try {
     eq(ownerTurn.queuedWords({ typed: ['WORD'] }), {}, 'a damaged stamp is none');
     eq(ownerTurn.queuedWords({ typed: 'WORD', workTaskId: 't' }), {}, 'an assigned task never has one');
     eq(ownerTurn.queuedWords({ typed: 'WORD', launch: { teamMessage: {} } }), {}, 'nor a teammate’s message');
+
+    // ── The paired phone (contract 0.18): words the phone typed, proven by
+    // the phone host itself, never by anything in a request.
+    {
+      const { createServer } = await import('node:http');
+      const { createMobileAdapter } = await import('../server/mobile/adapter.mjs');
+      const seen = [];
+      const stub = createServer(async (req, res) => {
+        let raw = ''; for await (const chunk of req) raw += chunk;
+        const url = new URL(req.url, 'http://x'), send = data => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ success: true, data })); };
+        seen.push({ path: url.pathname, headers: req.headers, body: raw });
+        if (url.pathname === '/api/ownership/context') return send({ state: 'ready', generation: 'g', storageKey: 'k', canWrite: true, actor: { id: 'a', issuer: 'i' }, owner: { id: 'o', issuer: 'i', kind: 'user' } });
+        if (url.pathname === '/api/owned/members') return send({ members: [{ id: 'eva', name: 'Eva', role: 'QA' }] });
+        if (url.pathname === '/api/channels') return send({ channels: [], agentChannelAccess: { eva: { agent: { id: 'eva', name: 'Eva', workspace: '/fixture/eva' } } } });
+        if (['/api/runs', '/api/goals', '/api/remote/members'].includes(url.pathname)) return send([]);
+        if (url.pathname.startsWith('/api/queues/')) { const out = {}; await route.handle({ method: req.method, headers: req.headers, body: JSON.parse(raw || '{}') }, out, url, { ...ctx, readBody: async r => r.body, json: (r, status, value) => { r.status = status; r.value = value; } }); res.writeHead(out.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify(out.value)); }
+        res.writeHead(404, { 'content-type': 'application/json' }); res.end(JSON.stringify({ success: false, error: 'not in this stub' }));
+      });
+      await new Promise(done => stub.listen(0, '127.0.0.1', done));
+      const origin = `http://127.0.0.1:${stub.address().port}`;
+      try {
+        await drain(k += 1); // the item kept for the restart check above
+        const phone = createMobileAdapter({ origin, computerID: 'c', version: 'test' });
+        const device = { deviceID: '0b0c6a7e-6a3c-4c4e-9d7a-2f1b9c0a1e11' };
+        const send = (parameters, requestID = randomUUID()) => phone.execute('message', { memberID: 'eva', ...parameters }, { ...device, requestID });
+        await send({ text: 'Standup moves to 9:30 from Monday. https://x.example', typed: { pasted: ['https://x.example'] } });
+        const fromPhone = await drain(k += 1);
+        ok((await reads(fromPhone)).includes('Standup moves to 9:30 from Monday.') && !(await reads(fromPhone)).includes('x.example'), 'a message typed on the paired phone teaches the dream, without what was pasted');
+        eq(ran.at(-1)[OWNER_TURN], undefined, 'and does not make its turn one that reads shared dream lines');
+        const posted = seen.filter(call => call.path.startsWith('/api/queues/')).at(-1);
+        ok(!/typed|pasted|dream|stamp|note/i.test(JSON.stringify(posted.headers)) && !JSON.parse(posted.body).typed, 'nothing about it travels in the request: no header, no body field');
+        ok(![...route.taskQueue().queue.items.values()].some(item => JSON.stringify(item.launch || {}).includes('Standup')), 'nor in the item’s launch, which becomes the turn');
+        await send({ text: 'WORD shared from another app' });
+        eq(await reads(await drain(k += 1)), '', 'a phone message without its typed record (older phone, forwarded or shared text) teaches nothing');
+        await assert.rejects(phone.execute('message', { memberID: 'eva', text: 'x', typed: { pasted: [], extra: 1 } }, { ...device, requestID: 'bad' }), /Unrecognized|unrecognized/); checks++;
+        const requestID = 'replayed-1';
+        await send({ text: 'WORD once', typed: { pasted: [] } }, requestID); await drain(k += 1);
+        const replayed = await call('/api/queues/eva/items', 'POST', { text: 'WORD once', workspace: '/fixture/eva', clientRequestId: `mobile_${device.deviceID}_${requestID}` });
+        ok(replayed && !('typed' in replayed), 'a replay of the same receipt does not stamp again');
+        // A member's shell or tool call to the same route, with or without the phone's receipt id.
+        for (const [name, body, req] of [['a member’s tool call that copies a phone receipt id', { text: 'WORD', clientRequestId: `mobile_${device.deviceID}_never-sent` }, { headers: {} }],
+          ['one that guesses the format', { text: 'WORD', clientRequestId: 'mobile_x_y', personTyped: 'WORD' }, { headers: {} }]]) {
+          await followUp('WORD', body, req); eq(await reads(await drain(k += 1)), '', name);
+        }
+        // NOT covered, and not true: a member's shell can call /api/queues or
+        // /api/chat with the app's Origin header and personTyped, and is then
+        // taken for the owner typing in the app. The phone note cannot be
+        // forged that way; the app rule can (ADR-0293, Consequences).
+        // The note is single use, bound to the exact text, and short-lived.
+        const ownerTurn2 = await import('../server/memory/owner-turn.mjs');
+        ownerTurn2.notePhoneWords('mobile_a_b', 'exact text', []);
+        eq(ownerTurn2.claimPhoneWords('mobile_a_b', 'other text'), null, 'different text claims nothing');
+        eq(ownerTurn2.claimPhoneWords('mobile_a_b', 'exact text'), null, 'and a failed claim uses the note up');
+        ownerTurn2.notePhoneWords('mobile_c_d', 'exact text', [], Date.now() - 61_000);
+        eq(ownerTurn2.claimPhoneWords('mobile_c_d', 'exact text'), null, 'a note older than a minute is gone');
+        ownerTurn2.notePhoneWords('mobile_e_f', 'exact text', ['text']);
+        eq(ownerTurn2.claimPhoneWords('mobile_e_f', 'exact text'), { typed: 'exact text', pasted: ['text'] });
+        eq(ownerTurn2.claimPhoneWords('mobile_e_f', 'exact text'), null, 'once');
+        const snapshot = await phone.execute('snapshot', {}, { ...device, requestID: 'snap' }).catch(error => ({ error: error.message }));
+        ok((snapshot.capabilities || []).includes('dream-words'), `the computer says it takes typed words (snapshot: ${JSON.stringify(snapshot).slice(0, 200)})`);
+      } finally { await new Promise(done => stub.close(done)); }
+    }
+
     route.taskQueue().dispatcher.close();
 
     // Saved runs: the words survive a restart, and a run with no origin is never read.

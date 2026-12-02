@@ -18,6 +18,7 @@ import { QueueDispatcher } from "../queues/dispatcher.mjs";
 import { contextGauge } from "../queues/context-gauge.mjs";
 import { cleanWorkResult } from "../work-progress.mjs";
 import { join } from "node:path";
+import { withPhoneWords } from "../memory/owner-turn.mjs";
 import { STORE_FILE, workStoreFor } from "../work/store.mjs";
 
 export const name = "queues";
@@ -175,7 +176,7 @@ export async function handle(req, res, url, ctx) {
     if (req.method !== "POST") return false;
     if (action === "items") {
       // Marked here only when the owner sent it from the app; a body cannot mark itself.
-      const read = await ctx.readBody(req), body = ctx.ownerTurnPayload ? ctx.ownerTurnPayload(req, read) : read;
+      const read = await ctx.readBody(req), body = withPhoneWords(ctx.ownerTurnPayload ? ctx.ownerTurnPayload(req, read) : read, read);
       const item = await store.enqueue({ ...body, workTaskId: undefined, agentId: memberId });
       ctx.emit?.("queue.enqueued", { memberId, itemId: item.id, text: item.text.slice(0, 140) });
       dispatcher.schedule();

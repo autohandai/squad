@@ -156,7 +156,8 @@ default; Settings › Memory or the member's page turns it off.
 ## Evidence
 
 - `scripts/check-dreaming.mjs` (99 checks in 6f48be7, 147 after the corrections, 192 with sharing, 238 with the turn rule and
-  backups, 257 with the origin of words, 288 with the follow-up queue; `check:dreaming`, written before
+  backups, 257 with the origin of words, 288 with the follow-up queue, 309 with
+  the phone; `check:dreaming`, written before
   the code and seen failing on the missing modules): the validator rules and
   every refusal reason; the scheduler on a fake clock (nothing at 14
   minutes, a run at 15, a 45-minute setting, every turn, nearly full, off,
@@ -287,15 +288,36 @@ replies were canned and its paste was a simulated paste event.
 - Past tense covers auxiliary verbs only. "I fly to Sydney on 3 December
   2026" cannot become "I flew …"; it stays until the person says otherwise
   or it is moved to a note.
-- **Known gap:** only messages from the app's composer teach a dream, sent at
-  once or as a follow-up that waited in the queue. Messages from the iPhone,
-  Telegram, Send now, a held folder question, a retry, a queued message that
+- **The paired iPhone** (owner's decision, 2 December; contract 0.18,
+  capability `dream-words`). The phone sends `typed: { pasted }` on a
+  `message` it wrote in its own composer. The phone host keeps the words only
+  after `server/mobile/service.mjs` has opened that paired device's packet:
+  adapter `message` leaves a single-use in-memory note keyed by its receipt id
+  (`mobile_<deviceID>_<requestID>`), and the queue route claims it once, for
+  the same text, within a minute (`notePhoneWords`, `claimPhoneWords`). No
+  secret is made: nothing travels in a header, a body field, an environment,
+  a log, a trace or the item's launch, so nothing can be forwarded or copied.
+  The phone's words do not make its turn one that reads shared dream lines.
+  This covers the desktop side; Squad for iPhone sends `typed` in a later
+  phone lane, and until then phone messages teach nothing.
+- **Known gap:** messages from Telegram, Send now, a held folder question, a retry, a queued message that
   was edited and runs saved before this change do not, because nothing they
   carry proves the owner typed them. The owner uses the phone a lot, so this
   is a real loss.
 - Text the app puts in the composer for the person (a suggestion, a template)
-  and they then send counts as typed. A program running as the owner on this
-  computer could pose as the app.
+  and they then send counts as typed.
+- **Found 2 December, wider than Dreaming:** the bridge trusts any request
+  from this computer, and a member's shell runs on this computer (members
+  have full access by default, ADR-0114). Such a member can send the app's
+  Origin header with `personTyped` to `/api/chat` or `/api/queues` and be
+  taken for the owner typing in the app: its words can teach its own or
+  another member's dream, and the turn can read shared dream lines. It can
+  also read every memory through the person's own API, or Squad's files on
+  disk, with no help from Dreaming. So the owner-turn rule and sharing hold
+  for members without shell or file access, not against one with them. The
+  phone path cannot be forged this way. Not fixed here: it needs a proof the
+  page has and a member's process does not, such as a per-launch token the
+  desktop shell gives only its own window.
 - "Nearly full" is the team store's squad-wide limit, not a per-member
   budget: one busy member can start dreams for itself, but only its own
   lines can be moved out.

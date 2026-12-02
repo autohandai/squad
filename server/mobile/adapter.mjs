@@ -13,6 +13,7 @@ import { PROFILE_LIMITS, personalityFromFile } from '../../src/lib/member-shapin
 import { needsResponderPick, resolveMentions, resolveResponderRecipients } from '../../src/lib/channel-responders.js';
 import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, teamCard } from './cards.mjs';
 import { createPhoneMarketplace } from './marketplace.mjs';
+import { notePhoneWords } from '../memory/owner-turn.mjs';
 
 const AVATAR_BYTES = 512 * 1024;
 const PICTURE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
@@ -256,7 +257,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
             lastMessageAt: last?.createdAt || null, preview: last ? { author: last.role === 'user' ? 'You' : last.authorName || last.agentId || 'Member', text: clip(last.body, 140) } : null };
         }).sort((a, b) => String(b.lastMessageAt || b.createdAt).localeCompare(String(a.lastMessageAt || a.createdAt))).slice(0, 50);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink'],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'dream-words', 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink'],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
@@ -282,11 +283,16 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         return { turns };
       }
       if (command === 'message') {
-        const { memberID: id, text } = memberID.extend({ text: z.string().trim().min(1).max(20000) }).strict().parse(parameters);
+        // `typed` (contract 0.18, capability dream-words): the phone typed this
+        // message itself, and `pasted` is what it pasted. Shared or forwarded
+        // text comes without it and teaches no dream (ADR-0293).
+        const { memberID: id, text, typed } = memberID.extend({ text: z.string().trim().min(1).max(20000), typed: z.object({ pasted: z.array(z.string().max(20000)).max(20) }).strict().optional() }).strict().parse(parameters);
         const recipient = await member(id);
         await requireLocalExecution(id);
         if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
-        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` });
+        const clientRequestId = `mobile_${deviceID}_${requestID}`;
+        if (typed) notePhoneWords(clientRequestId, text, typed.pasted);
+        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId });
         return { messageID: item.id, status: item.status };
       }
       if (command === 'delegate' && assignTask) {

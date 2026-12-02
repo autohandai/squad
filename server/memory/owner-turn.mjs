@@ -29,6 +29,7 @@ export function markOwnerTurn(payload, { req, remote = false, person = false }) 
  */
 export function typedByOwner(payload) {
   if (typeof payload?.[QUEUED_WORDS] === 'string') return payload[QUEUED_WORDS].slice(0, 20000);
+  if (typeof payload?.[PHONE_WORDS] === 'string') return payload[PHONE_WORDS].slice(0, 20000);
   return payload?.[OWNER_TURN] === true && typeof payload.personTyped === 'string' ? payload.personTyped.slice(0, 20000) : '';
 }
 
@@ -37,6 +38,33 @@ export function typedByOwner(payload) {
 // hands them to the turn under a mark of their own: enough for a dream to
 // read, and not the owner's-turn mark, which shared dream lines need.
 const QUEUED_WORDS = Symbol('queued words');
+
+// The paired phone (contract 0.18). The phone host has already opened the
+// packet with that device's key when it leaves a note here, keyed by the
+// receipt id it builds from the device and request ids; the queue route
+// claims it once, for the same text, within a minute. Nothing about it
+// travels in a request, a header, a log or a queue item's launch.
+const PHONE_WORDS = Symbol('phone words');
+const phoneNotes = new Map();
+const NOTE_MS = 60_000;
+export function notePhoneWords(key, text, pasted = [], at = Date.now()) {
+  for (const [id, note] of phoneNotes) if (Date.now() - note.at > NOTE_MS) phoneNotes.delete(id);
+  if (phoneNotes.size >= 200) phoneNotes.delete(phoneNotes.keys().next().value);
+  phoneNotes.set(String(key), { text: String(text), pasted: (Array.isArray(pasted) ? pasted : []).filter(item => typeof item === 'string').slice(0, 20).map(item => item.slice(0, 20000)), at });
+}
+/** The phone's words for this receipt and text, once; any lookup uses the note up. */
+export function claimPhoneWords(key, text) {
+  const note = phoneNotes.get(String(key));
+  phoneNotes.delete(String(key));
+  if (!note || Date.now() - note.at > NOTE_MS || note.text !== String(text)) return null;
+  return { typed: note.text, pasted: note.pasted };
+}
+/** A queue payload with the phone's words, if the phone host left a note for it. */
+export function withPhoneWords(payload, body) {
+  const key = typeof body?.clientRequestId === 'string' && body.clientRequestId.startsWith('mobile_') ? body.clientRequestId : '';
+  const words = key ? claimPhoneWords(key, String(body.text ?? body.prompt ?? '').trim()) : null;
+  return words ? { ...payload, [PHONE_WORDS]: words.typed, personPasted: words.pasted } : payload;
+}
 
 /** What the queue store keeps beside an item: {} unless the payload is the owner's own turn. */
 export function stampWords(payload) {
