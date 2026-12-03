@@ -7,6 +7,14 @@
   <string>Squad records your voice only while you dictate, and turns it into text on this Mac.</string>
   <!-- "Send to Squad member" in every app's Services menu (ADR-0323),
        handled by src/share_services.rs, which opens the share extension. -->
+  <!-- Handoff with Squad for iPhone (ADR-0327): the chat open here appears
+       on the iPhone, and the other way round. The same string is
+       ACTIVITY_TYPE in src/chat_continuity.rs and in the iPhone app's
+       Info.plist. No entitlement goes with it. -->
+  <key>NSUserActivityTypes</key>
+  <array>
+    <string>ai.autohand.squad.chat</string>
+  </array>
   <key>NSServices</key>
   <array>
     <dict>

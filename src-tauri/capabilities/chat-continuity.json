@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "chat-continuity",
+  "description": "Squad's main window alone may say which chat is on screen, for Handoff to the person's iPhone. Rust requires the exact active bridge origin and validates every id again.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*/*", "http://localhost:*/*"]
+  },
+  "permissions": ["allow-squad-set-chat-continuity"]
+}
