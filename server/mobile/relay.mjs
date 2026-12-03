@@ -145,6 +145,13 @@ export function createMobileRelay({ service, identity, ownerScope, baseUrl = squ
     status: () => ({ connected: Boolean(socket?.open && leaseUntil > Date.now() && Date.now() - lastPong <= 45_000), endpoint: roomID ? `${origin}/mobile/${roomID}` : '', roomID, error,
       origin, latencyMs, lastSeenAt: lastPong ? new Date(lastPong).toISOString() : '' }),
     grant,
+    /**
+     * Live Activity tokens and pushes (ADR-0329): the relay keeps a phone's
+     * activity tokens and sends the update to Apple. A relay without these
+     * routes answers 404 and the computer stops asking for an hour.
+     */
+    registerActivity: (deviceID, registration) => control(`/devices/${deviceID}/activity-token`, 'PUT', registration),
+    pushActivity: (deviceID, request) => control(`/devices/${deviceID}/activity`, 'POST', request),
     async offer(metadata) {
       if (!socket?.open || leaseUntil <= Date.now()) throw Error('Wait for the relay to connect before pairing a phone.');
       return z.object({ endpoint: z.string(), relayToken: z.string().regex(/^[a-f0-9]{64}$/) }).parse(await control('/offers', 'POST', { pairingID: metadata.pairingID, expiresAt: metadata.expiresAt }));

@@ -13,6 +13,8 @@ import { squadApiUrl } from '../squad-cloud/client.mjs';
 import { assignMemberTask } from '../routes/work.route.mjs';
 import { emitBridgeEvent } from '../events.mjs';
 import { createCardStore } from './cards.mjs';
+import { createActivityPush } from './activity-push.mjs';
+import { memberActivity } from '../member-activity.mjs';
 
 // Independent routes (ADR-0228): the same computer can listen on the local
 // network, keep the Autohand relay connected, and serve a user-operated tunnel
@@ -70,6 +72,7 @@ export async function createMobileController(ctx) {
   let config = migrateSavedConfiguration(saved);
   if (saved !== defaults && 'mode' in saved) await writePersistentJson(file, config);
   let server = null, relay = null, icloud = null, error = '', transition = Promise.resolve(), adapter;
+  let activityPushRef = null;
   // Phone preferences, kept apart from the connection config so changing one
   // never restarts the phone routes (ADR-0256 amendment).
   const preferencesFile = join(directory, 'preferences.json');
@@ -111,11 +114,19 @@ export async function createMobileController(ctx) {
       if (!server?.listening) throw Error('Reconnect the relay before approving this phone.');
     },
     afterApprove: () => { void relay?.grant().catch(() => {}); },
-    afterRevoke: id => { icloud?.revoke(id); return relay?.revoke(id); },
+    afterRevoke: id => { icloud?.revoke(id); activityPushRef?.forgetDevice(id); return relay?.revoke(id); },
   });
   const cards = await createCardStore({ directory });
   adapter = createMobileAdapter({ preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
-    rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}) });
+    rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush });
+  // Live Activity updates for phones that are away (ADR-0329). They go
+  // through the relay like notifications; without it there are none.
+  const relayOff = () => Promise.reject(Object.assign(Error('The relay is off.'), { code: 'route_not_found' }));
+  const activityPush = createActivityPush({ computerID: service.computerID, activity: ctx.memberActivity || memberActivity, devices: () => service.status().devices,
+    relay: { register: (deviceID, registration) => relay?.status().roomID ? relay.registerActivity(deviceID, registration) : relayOff(),
+      push: (deviceID, request) => relay?.status().roomID ? relay.pushActivity(deviceID, request) : relayOff() },
+    log: message => ctx.logEvent?.(ctx.SEVERITY?.WARN ?? 13, message, { 'event.name': 'mobile.activity_push.failed' }) });
+  activityPushRef = activityPush;
   const listening = () => routes().some(route => route.connected);
   async function close() {
     relay?.close(); relay = null;

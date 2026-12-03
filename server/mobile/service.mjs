@@ -94,7 +94,7 @@ export async function createMobileService({ directory, computerName, assertCurre
         await afterRevoke(packet.peerID);
         return respond({ ok: true, data: { removed: true } });
       }
-      if (!['snapshot', 'conversation', 'message', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link'].includes(command.command)) throw Error('This action is unavailable from a phone.');
+      if (!['snapshot', 'conversation', 'message', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link', 'activity.register'].includes(command.command)) throw Error('This action is unavailable from a phone.');
       // A phone that knows this computer syncs (contract 0.15, ADR-0320) says
       // which reply it holds; the command itself never sees `since`.
       let since;
