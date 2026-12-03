@@ -112,9 +112,10 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
   // Unread replies are worked out on the phone from what it has opened.
   const STOPPED_WINDOW_MS = 48 * 3600_000;
   async function inbox() {
-    const [{ members }, pending, proposals, runs] = await Promise.all([
+    const [{ members }, pending, asked, proposals, runs] = await Promise.all([
       tools.list_members(),
       bridge.get('/api/chat/permissions').then(data => data?.pending || []).catch(() => []),
+      bridge.get('/api/chat/questions').then(data => data?.pending || []).catch(() => []),
       bridge.get('/api/routines/proposals').then(data => data?.proposals || []).catch(() => []),
       bridge.get('/api/runs').catch(() => []),
     ]);
@@ -145,7 +146,12 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         reason: String(run.error || run.reason || '').slice(0, 300), at });
       if (stopped.length >= 20) break;
     }
-    return { decisions: decisions.sort((a, b) => String(b.at).localeCompare(String(a.at))), stopped };
+    // What members asked the person with squad_ask and still wait on
+    // (contract 0.20, ADR-0330): answered with `question.answer`.
+    const questions = asked.filter(row => names.has(row.agentId)).map(row => ({ id: row.requestId, memberID: row.agentId, memberName: names.get(row.agentId),
+      question: clip(row.question, 600), options: (row.options || []).map(option => clip(option, 80)), at: row.createdAt || '' }))
+      .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    return { decisions: decisions.sort((a, b) => String(b.at).localeCompare(String(a.at))), stopped, questions };
   }
   async function decide(cardID, action) {
     const [kind, ...rest] = String(cardID).split(':');
@@ -283,7 +289,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const jobResults = latestJobResults((await bridge.get('/api/routines').catch(() => null))?.routines || []);
         for (const [id, result] of jobResults) if (!lastTurns.get(id) || String(result.at) > String(lastTurns.get(id))) lastTurns.set(id, result.at);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs'],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', ...(cards ? ['questions', 'watch'] : [])],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
@@ -421,6 +427,15 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
       if (command === 'card.act' && cards) {
         const { cardID, action } = z.object({ cardID: z.string().min(3).max(300), action: z.string().regex(/^[a-z_]{1,40}$/) }).strict().parse(parameters);
         return { card: await decide(cardID, action) };
+      }
+      // The person's answer to a member's question (contract 0.20): the same
+      // route the desktop's question card posts to. Receipt-protected, so a
+      // retry is answered from the receipt and the member hears it once.
+      if (command === 'question.answer' && cards) {
+        const { questionID, answer } = z.object({ questionID: z.string().regex(/^ask-[A-Za-z0-9-]{1,80}$/), answer: z.string().trim().min(1).max(4000) }).strict().parse(parameters);
+        try { await bridge.post('/api/chat/question', { requestId: questionID, answer }); }
+        catch (failure) { return { answered: false, reason: String(failure.message || 'This question is no longer waiting.').slice(0, 300) }; }
+        return { answered: true };
       }
       if (command === 'inbox' && cards) {
         z.object({}).strict().parse(parameters);
