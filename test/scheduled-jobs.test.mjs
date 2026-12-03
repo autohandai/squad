@@ -124,3 +124,29 @@ describe("missed while asleep", () => {
     expect(plan.next).toBe(null);
   });
 });
+
+describe("what the desktop shows (ADR-0326)", () => {
+  test("a scheduled reply is labelled, with how late it ran", async () => {
+    const { automationReplyLabel } = await import("../src/lib/automation-agenda.js");
+    const reply = { source: "automation", routineTitle: "Overnight issues" };
+    expect(automationReplyLabel(reply)).toBe("Scheduled · Overnight issues");
+    expect(automationReplyLabel({ ...reply, lateMinutes: 70 })).toBe("Scheduled · Overnight issues · ran 1 hr 10 min late");
+    expect(automationReplyLabel({ ...reply, lateMinutes: 45 })).toBe("Scheduled · Overnight issues · ran 45 min late");
+    expect(automationReplyLabel({ ...reply, lateMinutes: 180 })).toBe("Scheduled · Overnight issues · ran 3 hr late");
+    expect(automationReplyLabel({ source: "chat", routineTitle: "Overnight issues", lateMinutes: 70 })).toBe("");
+    expect(automationReplyLabel({ source: "automation" })).toBe("");
+  });
+
+  test("a quick pick fills the draft the Repeat control edits, and is recognised afterwards", async () => {
+    const { ROUTINE_PRESETS, applyRoutinePreset, matchingRoutinePreset } = await import("../src/lib/routines.js");
+    const draft = { kind: "once", timeZone: "Pacific/Auckland", title: "Overnight issues" };
+    const weekdays = applyRoutinePreset(draft, "weekday-mornings");
+    expect(weekdays).toMatchObject({ kind: "weekdays", days: [1, 2, 3, 4, 5], time: "08:00", title: "Overnight issues" });
+    for (const preset of ROUTINE_PRESETS) expect(matchingRoutinePreset(applyRoutinePreset(draft, preset.id))).toBe(preset.id);
+    // 21:30 UTC on 3 Dec is 10:30 on 4 Dec in Auckland: the interval starts at 11:00 that day.
+    const hourly = applyRoutinePreset(draft, "every-2-hours", { now: new Date("2026-12-03T21:30:00Z") });
+    expect(hourly).toMatchObject({ kind: "interval", everyMinutes: 120, startDate: "2026-12-04", startTime: "11:00" });
+    expect(matchingRoutinePreset({ ...weekdays, time: "08:15" })).toBe("");
+    expect(applyRoutinePreset(draft, "nope")).toBe(draft);
+  });
+});

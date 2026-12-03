@@ -123,14 +123,18 @@ needs to hear "a job finished" without depending on the bridge's event bus.
 
 ## What was run
 
-- `bun test test/scheduled-jobs.test.mjs`: 14 pass, 36 expects, 126 ms.
+- `bun test test/scheduled-jobs.test.mjs`: 16 pass, 50 expects, 104 ms.
   Covers weekdays in Auckland, weekly wording, every 2 hours through the New
   York fall-back, 08:00 across the Auckland spring-forward, the gap and
   fall-back edges, and catch-up: on time, not yet due, asleep 06:00–09:12
   (one run, 72 minutes late), asleep Friday to Monday (one run for Monday, 2
   missed), hourly asleep 7½ hours (one run, 7 missed, never 8 runs), 13
   hours late (nothing runs, one missed), across the London fall-back, and a
-  `once` job that slept past its time.
+  `once` job that slept past its time. Two more cover what the desktop
+  shows: the chat label ("Scheduled · Overnight issues · ran 1 hr 10 min
+  late") and the quick picks (each fills the draft and is recognised
+  afterwards; "Every 2 hours" starts at the next whole hour in the job's
+  zone).
 - `node scripts/check-scheduled-jobs.mjs` on a real bridge from this
   worktree (isolated state dir, the offline mobile fixture engine, the real
   clock, 1 s tick), through sealed phone packets: pair; `jobs` capability;
@@ -147,10 +151,20 @@ needs to hear "a job finished" without depending on the bridge's event bus.
   fixture echoes "(This ran late.)"), the phone's turn carries
   `lateMinutes: 70`, and the next run is tomorrow. Delete works. 14 checks
   passed.
-- `bun run check:routines` (39 checks, the ADR-0110 bridge half included)
-  and `bun run check:mobile` (every mobile script; run before the new check
-  was added to it, which passed on its own above),
+- `bun run check:routines` (39 checks, the ADR-0110 bridge half included),
   `check:automation-replies`, `check:bridge-imports` and `check:jsx` pass.
+- All of the above was run again on 4 Dec after the lane was resumed, with
+  the same results. `bun run check:mobile` now ends with
+  `check-scheduled-jobs.mjs` and passes whole (exit 0, "14 scheduled-job
+  checks passed" as its last step); the first time it had been run before
+  that check was added to it.
+- The phone half passed on a simulator the same day (squad-mobile ADR-0044):
+  a job made in the phone's form, saved, paused and resumed against the
+  fixture host, then a 70-minute-late result as a banner and as "Scheduled ·
+  Overnight issues · ran 1 hr 10 min late" in the chat. That run is against
+  the fixture host, which copies this contract; the phone app has not been
+  run against this bridge. `check-scheduled-jobs.mjs` is what exercises the
+  real host, through the same sealed packets the phone sends.
 
 ## Consequences and what was knowingly left undone
 
@@ -177,6 +191,14 @@ needs to hear "a job finished" without depending on the bridge's event bus.
   not replayed to them.
 - **A member removed while a job is running** is not stopped mid-run. The
   job pauses the next time it comes due.
+- **`latestJob.preview` is the reply's Markdown** with whitespace
+  collapsed, cut at 140 characters. The phone removes the marks before it
+  shows a banner (squad-mobile ADR-0044); the host does not. A push built
+  from the finished-job hook's `preview` has the same raw text to deal with.
+- The quick picks row and the late labels on the desktop have unit tests
+  for their words and their draft (added when the lane was resumed; the
+  first pass had none) and pass `check:jsx`. They were not looked at in a
+  running window.
 - The desktop presets are four fixed rules with English labels, like the
   rest of `RoutineSchedule.jsx` (`src/locales.js` not extended).
 - The test fixture engine (`scripts/lib/mobile-fixture.mjs`) now answers a
