@@ -252,7 +252,7 @@
     "check:update-flow": "node scripts/check-update-flow.mjs",
     "check:automatic-updates": "node scripts/check-automatic-updates.mjs",
     "check:announcements": "node scripts/check-announcements.mjs",
-    "check:mobile": "node scripts/check-mobile.mjs && node scripts/check-mobile-sync.mjs && node scripts/check-onboarding-link.mjs && node scripts/check-mobile-host.mjs && node scripts/check-mobile-runtime.mjs && node scripts/check-mobile-cards.mjs && node scripts/check-mobile-relay.mjs && node scripts/check-mobile-marketplace.mjs && node scripts/check-mobile-icloud.mjs && node scripts/check-mobile-push.mjs && node scripts/check-mobile-watch.mjs",
+    "check:mobile": "node scripts/check-mobile.mjs && node scripts/check-mobile-sync.mjs && node scripts/check-onboarding-link.mjs && node scripts/check-mobile-host.mjs && node scripts/check-mobile-runtime.mjs && node scripts/check-mobile-cards.mjs && node scripts/check-mobile-relay.mjs && node scripts/check-mobile-marketplace.mjs && node scripts/check-mobile-icloud.mjs && node scripts/check-mobile-activity.mjs && node scripts/check-mobile-push.mjs && node scripts/check-mobile-watch.mjs",
     "icloud-helper:build": "node scripts/build-icloud-helper.mjs",
     "check:mobile:browser": "playwright test --config playwright.mobile-companion.config.mjs",
     "check:computers": "node scripts/check-computers.mjs",

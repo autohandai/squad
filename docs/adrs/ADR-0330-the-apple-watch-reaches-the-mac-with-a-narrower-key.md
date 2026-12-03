@@ -111,6 +111,12 @@ unchanged by this ADR.
   and, against a real bridge process, `inbox.questions` and
   `question.answer` for a question that is no longer waiting.
 - `bun run check:mobile`: exit 0, with the new script added to it.
+- origin/main moved while this was written (ADR-0329, the phone's Lock
+  Screen activity). It was merged into this lane because both change the
+  capability list, the command list and `check:mobile`; the list of what a
+  Watch may run is closed, so `activity.register` is refused for a Watch
+  without being named. `bun run check:mobile` after the merge: exit 0, 11
+  scripts pass.
 - Not exercised: a question a running member is really waiting on (it needs
   a live engine run that calls `squad_ask`). The empty list and the "no
   longer waiting" reply are what ran.

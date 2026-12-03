@@ -55,6 +55,7 @@ import { privateLaunch } from "./server/queues/store.mjs";
 import { ProjectObserver } from "./server/project-observer.mjs";
 import { createProjectObserverReview } from "./server/project-observer-review.mjs";
 import { cleanWorkResult, withWorkProgress } from "./server/work-progress.mjs";
+import { memberActivity } from "./server/member-activity.mjs";
 import { bridgeEvents, emitBridgeEvent } from "./server/events.mjs";
 import { ChangeNotingMap, noteChange, requestChanges } from "./server/changes.mjs";
 import { handlePluginRoute, loadRoutePlugins } from "./server/routes/index.mjs";
@@ -8287,6 +8288,10 @@ async function executeChatTurn(payload, { stream, signal, startedAt = Date.now()
   // Always-on (ADR-0125): a person's message stops whatever the agenda
   // started for this member; the agenda route listens for this.
   emitBridgeEvent("chat.started", { memberId, requestId: String(payload.requestId || ""), person: isPersonTurn(payload), channelId: String(channelContextFromPayload(payload)?.id || "") });
+  // What the member is doing, read off this turn's own stream, for a paired
+  // phone's lock screen and widgets (ADR-0329).
+  const activity = memberActivity.begin(memberId, { quiet: quietRun(payload) || payload.dryRun === true });
+  stream = activity.observe(stream);
   const actionContext = payload._channelActionContext || await agentChannelActions.begin(payload);
   const originalStream = stream;
   const liveEvidence = (data) => { if (data.runId === workId) originalStream.send("computer-use", { sessionId: data.sessionId, runId: workId, files: data.files }); };
@@ -8339,9 +8344,11 @@ async function executeChatTurn(payload, { stream, signal, startedAt = Date.now()
     originalStream.send("done", completed);
     return completed;
   } catch (error) {
+    activity.finish(runSignal.aborted ? "stopped" : "failed");
     finishChatRun(run, { error, aborted: runSignal.aborted });
     throw error;
   } finally {
+    activity.finish("failed"); // Only if nothing above ended it.
     signal?.removeEventListener("abort", forwardAbort);
     personQuestions.settleRun(workId, { reason: runSignal.aborted ? "the reply was stopped" : "the reply ended" });
     detachQuestions();
