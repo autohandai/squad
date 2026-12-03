@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **Answer a member's permission question from your iPhone's lock screen.** When a member asks to run a command or change a file and Squad for iPhone isn't open, your phone gets a notification naming the member and the command, with Allow and Deny. The same goes for a member waiting on your answer, and for a reply you sent from the phone once it's done. What the notification says is encrypted on your Mac for your phone; Autohand's relay and Apple only carry "A member is asking for permission." Needs Reach from anywhere on, and the relay update that adds notifications (ADR-0324).
 - **Start Squad as a web server with `squad server`.** `squad server`, `squad server-status` and `squad server-stop` are new names for `squad serve`, `serve-status` and `serve-stop`: the bridge and web app on http://127.0.0.1:19821, without the desktop window. The guide has a section on it.
 - **A leader can set a member's permissions itself.** A member with Manage the team (Chief of Staff by default) can now set another member to Ask me first, Play it safe or Act on its own, and turn its Manage the team and connectors on or off, through the new `squad_set_member_permissions` tool, the same three switches as the Permissions menu. Before, only the menu could. A member never hands out more than it has itself without asking you first.
 - **Group chats hold up to 30 members**, up from 20.

@@ -256,7 +256,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
             lastMessageAt: last?.createdAt || null, preview: last ? { author: last.role === 'user' ? 'You' : last.authorName || last.agentId || 'Member', text: clip(last.body, 140) } : null };
         }).sort((a, b) => String(b.lastMessageAt || b.createdAt).localeCompare(String(a.lastMessageAt || a.createdAt))).slice(0, 50);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink'],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push'],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
@@ -494,6 +494,8 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
     assertCurrent: () => bridge.get('/api/ownership/context'),
     execute,
     /** Team decisions the Squad window has not carried out yet (ADR-0252). */
+    /** A member's display name, for notifications (ADR-0324). */
+    memberName: async id => (await member(id)).name || '',
     teamDecisions: () => (cards ? cards.entries().filter(entry => entry.kind === 'team' && entry.desktopApplied === false) : []).map(({ id, receiptId, runId, memberId, workspace, proposal, action, state }) => ({ cardID: id, receiptId, runId, memberId, workspace, proposal, action, state })),
     /** One window carries a decision out; a second one is refused for two minutes. */
     async claimTeam(receiptId) {

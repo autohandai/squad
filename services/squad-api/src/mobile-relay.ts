@@ -5,6 +5,7 @@ import type { Principal } from "./auth.js";
 import { ApiError, body, digest, ok, requireValue, token } from "./http.js";
 import { accessOwner } from "./owners.js";
 import { verifyIdentity } from "./auth.js";
+import { PushUnavailable, pushRequestSchema, pushTokenSchema, sendToApple, type ApnsEnvironment } from "./push.js";
 
 const registrationSchema = z.object({
   computerID: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), actorID: z.string().min(1).max(256),
@@ -32,6 +33,26 @@ export class MobileRelay extends DurableObject<Env> {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS scope (id INTEGER PRIMARY KEY CHECK(id=1), roomID TEXT NOT NULL, principalID TEXT NOT NULL, ownerKey TEXT NOT NULL, computerID TEXT NOT NULL, teamID TEXT)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS capabilities (hash TEXT PRIMARY KEY, pairing_id TEXT NOT NULL UNIQUE, device_id TEXT, expires_at INTEGER NOT NULL)");
+    // When this computer last asked to notify each phone (ADR-0324).
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS pushes (device_id TEXT NOT NULL, at INTEGER NOT NULL)");
+  }
+  /** A phone this computer approved: it holds a route here (QR claim or grant). */
+  paired(deviceID: string): boolean {
+    return this.ctx.storage.sql.exec<{ total: number }>("SELECT COUNT(*) AS total FROM capabilities WHERE device_id=?", deviceID).one().total > 0;
+  }
+  /**
+   * Whether one more notification to this phone is allowed now: only to a
+   * paired phone, at most 10 a minute and 120 an hour each. A burst of
+   * permission questions (a demo build asked 17, ADR-0161) still arrives;
+   * a computer in a loop cannot flood the phone.
+   */
+  allowPush(deviceID: string, now = Date.now()): ControlResult<{ allowed: true }> {
+    if (!this.paired(deviceID)) return failure(404, "device_not_paired", "This phone is not paired with this computer.");
+    this.ctx.storage.sql.exec("DELETE FROM pushes WHERE at<?", now - 3600_000);
+    const recent = this.ctx.storage.sql.exec<{ minute: number; hour: number }>("SELECT SUM(CASE WHEN at>=? THEN 1 ELSE 0 END) AS minute, COUNT(*) AS hour FROM pushes WHERE device_id=?", now - 60_000, deviceID).one();
+    if ((recent.minute || 0) >= 10 || (recent.hour || 0) >= 120) return failure(429, "push_rate_limited", "Too many notifications to this phone. Try again later.");
+    this.ctx.storage.sql.exec("INSERT INTO pushes(device_id,at) VALUES (?,?)", deviceID, now);
+    return { success: true, data: { allowed: true } };
   }
   configure(scope: RelayScope): ControlResult<{ roomID: string }> {
     const saved = this.ctx.storage.sql.exec<RelayScope>("SELECT roomID,principalID,ownerKey,computerID,teamID FROM scope WHERE id=1").toArray()[0];
@@ -73,6 +94,7 @@ export class MobileRelay extends DurableObject<Env> {
   }
   revoke(deviceID: string): { removed: true } {
     this.ctx.storage.sql.exec("DELETE FROM capabilities WHERE device_id=?", deviceID);
+    this.ctx.storage.sql.exec("DELETE FROM pushes WHERE device_id=?", deviceID);
     return { removed: true };
   }
   synchronize(deviceIDs: string[]): { synchronized: true } {
@@ -205,7 +227,51 @@ export async function mobileRelayRoutes(request: Request, env: Env, user: Princi
   }
   if (path === "/devices/sync" && request.method === "POST") {
     const input = await body(request, z.object({ deviceIDs: z.array(z.uuid()).max(20) }).strict());
+    // Tokens of phones this computer no longer has go with their routes.
+    if (!input.deviceIDs.length) await env.DB.prepare("DELETE FROM mobile_push_tokens WHERE route_id=?").bind(row.id).run();
+    else await env.DB.prepare(`DELETE FROM mobile_push_tokens WHERE route_id=? AND device_id NOT IN (${input.deviceIDs.map(() => "?").join(",")})`).bind(row.id, ...input.deviceIDs).run();
     return ok(await room.synchronize(input.deviceIDs));
+  }
+  // Notifications (ADR-0324): the computer registers the token its phone
+  // sent over their encrypted channel, then asks for a push when a member
+  // needs the person and the phone is not connected.
+  const pushToken = path.match(/^\/devices\/([a-f0-9-]{36})\/push-token$/);
+  if (pushToken && request.method === "PUT") {
+    const deviceID = z.uuid().parse(pushToken[1]), input = await body(request, pushTokenSchema);
+    requireValue(await room.paired(deviceID), 404, "device_not_paired", "This phone is not paired with this computer.");
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      // A reinstalled or re-paired phone keeps its token under a new device id.
+      env.DB.prepare("DELETE FROM mobile_push_tokens WHERE route_id=? AND token=? AND device_id<>?").bind(row.id, input.token, deviceID),
+      env.DB.prepare(`INSERT INTO mobile_push_tokens(route_id,device_id,token,environment,updated_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(route_id,device_id) DO UPDATE SET token=excluded.token,environment=excluded.environment,updated_at=excluded.updated_at`).bind(row.id, deviceID, input.token, input.environment, now),
+    ]);
+    return ok({ registered: true, environment: input.environment, updatedAt: now });
+  }
+  if (pushToken && request.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM mobile_push_tokens WHERE route_id=? AND device_id=?").bind(row.id, pushToken[1]).run();
+    return ok({ registered: false });
+  }
+  const push = path.match(/^\/devices\/([a-f0-9-]{36})\/push$/);
+  if (push && request.method === "POST") {
+    const deviceID = z.uuid().parse(push[1]), input = await body(request, pushRequestSchema, 8 * 1024);
+    const target = await env.DB.prepare("SELECT token,environment FROM mobile_push_tokens WHERE route_id=? AND device_id=?").bind(row.id, deviceID)
+      .first<{ token: string; environment: ApnsEnvironment }>();
+    requireValue(target, 404, "push_not_registered", "This phone has not turned on notifications for this computer.");
+    accepted(await room.allowPush(deviceID));
+    let result;
+    try { result = await sendToApple(env, target, input, row.computer_id); }
+    catch (failure) {
+      if (failure instanceof PushUnavailable) throw new ApiError(503, "push_unavailable", "Notifications are not set up on this relay.");
+      throw new ApiError(502, "push_failed", "Apple did not take the notification. Try again.");
+    }
+    if (result.gone) {
+      await env.DB.prepare("DELETE FROM mobile_push_tokens WHERE route_id=? AND device_id=? AND token=?").bind(row.id, deviceID, target.token).run();
+      throw new ApiError(410, "push_token_gone", "This phone no longer accepts notifications. It registers again when Squad opens.");
+    }
+    requireValue(result.status >= 200 && result.status < 300, result.status === 429 ? 429 : 502, "push_failed", "Apple did not take the notification. Try again.");
+    await env.DB.prepare("UPDATE mobile_push_tokens SET last_sent_at=? WHERE route_id=? AND device_id=?").bind(new Date().toISOString(), row.id, deviceID).run();
+    return ok({ sent: true, apnsID: result.apnsID });
   }
   if (path === "/devices/grants" && request.method === "POST") {
     const input = await body(request, z.object({ grants: z.array(z.object({ deviceID: z.uuid(), hash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(20) }).strict());
@@ -223,6 +289,9 @@ export async function mobileRelayRoutes(request: Request, env: Env, user: Princi
     return ok(accepted(await room.approve(approval[1], input.deviceID)));
   }
   const device = path.match(/^\/devices\/([a-f0-9-]{36})$/);
-  if (device && request.method === "DELETE") return ok(await room.revoke(device[1]));
+  if (device && request.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM mobile_push_tokens WHERE route_id=? AND device_id=?").bind(row.id, device[1]).run();
+    return ok(await room.revoke(device[1]));
+  }
   return null;
 }

@@ -410,7 +410,9 @@ let sdkSessions = null;
 // Permission requests of live Autohand turns, answered from the chat (ADR-0161).
 const permissionApprovals = new PermissionApprovals({ log: (message) => logEvent(SEVERITY.WARN, message, { "event.name": "chat.permission.warn" }) });
 // Questions a member asks the person mid-reply (squad_ask, ADR-0161 §2.1).
-const personQuestions = new PersonQuestions({ log: (message) => logEvent(SEVERITY.WARN, message, { "event.name": "chat.question.warn" }) });
+const personQuestions = new PersonQuestions({ log: (message) => logEvent(SEVERITY.WARN, message, { "event.name": "chat.question.warn" }),
+  // A paired phone away from the computer hears about it (ADR-0324).
+  asked: (question) => emitBridgeEvent("question.pending", { memberId: question.agentId, runId: question.runId, requestId: question.requestId, question: question.question }) });
 // Staged file changes of every SDK turn, accepted at turn end so they land
 // on disk (ADR-0161): the CLI's RPC preview mode waits for this decision.
 const changeBatches = new ChangeBatches({ log: (message) => logEvent(SEVERITY.WARN, message, { "event.name": "chat.changes.warn" }) });
@@ -7471,6 +7473,8 @@ async function streamChatWithSdk(payload, { workspace, prompt, agentRuntime, tim
       if (!event) return;
       if (event?.type === "permission_request") {
         const card = permissionApprovals.request(event, { sdk, runId, agentId, send: (data) => stream.send("sdk", data) });
+        // A paired phone away from the computer is notified (ADR-0324).
+        if (card) emitBridgeEvent("permission.pending", { memberId: agentId, runId, requestId: card.requestId, tool: card.tool, description: card.description });
         stream.send("sdk", card || chatStreamEventFromSdkEvent(event));
         return;
       }

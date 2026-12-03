@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs';
 import { commandSchema, packetSchema, sealPacket, openPacket, confirmationCode, validateEndpoint } from './protocol.mjs';
+import { pushKey, pushRegistration } from './push.mjs';
 
 const deviceSchema = z.object({ deviceID: z.uuid(), deviceName: z.string().trim().min(1).max(100), deviceKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/) }).strict();
 const stable = value => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
@@ -14,7 +15,7 @@ const RECEIPTED = ['message', 'delegate', 'group.message', 'card.act', 'marketpl
 const deny = () => Object.assign(Error('This device is not connected. Pair it again in Squad.'), { status: 401 });
 
 /** Owner-scoped device credentials. No native OS grants or general API proxy. */
-export async function createMobileService({ directory, computerName, assertCurrent, execute, routes = async () => undefined, beforeApprove = async () => {}, afterRevoke = async () => {}, afterApprove = async () => {}, now = Date.now }) {
+export async function createMobileService({ directory, computerName, assertCurrent, execute, routes = async () => undefined, beforeApprove = async () => {}, afterRevoke = async () => {}, afterApprove = async () => {}, afterPushToken = async () => ({ delivery: 'unavailable' }), now = Date.now }) {
   const file = join(directory, 'mobile-devices.json');
   const initial = { version: 1, computerID: randomUUID(), devices: {}, receipts: {} };
   let state = await readPersistentJson(file, initial);
@@ -80,6 +81,14 @@ export async function createMobileService({ directory, computerName, assertCurre
         await afterRevoke(packet.peerID);
         return respond({ ok: true, data: { removed: true } });
       }
+      // The phone's Apple push token (contract 0.18, ADR-0324). Kept on its
+      // device record; the relay gets it so the computer can ask for pushes.
+      if (command.command === 'push.register') {
+        const value = pushRegistration.parse(parameters);
+        await writePushToken(packet.peerID, value.token ? value : null);
+        const delivery = await afterPushToken(packet.peerID).catch(() => ({ delivery: 'unavailable' }));
+        return respond({ ok: true, data: { registered: Boolean(value.token), ...delivery } });
+      }
       if (!['snapshot', 'conversation', 'message', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link'].includes(command.command)) throw Error('This action is unavailable from a phone.');
       if (command.command === 'snapshot') {
         // Routes travel only inside this device's authenticated reply (ADR-0228).
@@ -109,8 +118,26 @@ export async function createMobileService({ directory, computerName, assertCurre
     } catch (failure) { return respond({ ok: false, error: failure instanceof z.ZodError ? 'This request is invalid. Update the Squad iOS app and retry.' : failure.message }); }
   }
 
+  // Called inside `handle`, which already runs in `serial`.
+  async function writePushToken(deviceID, value) {
+    if (!state.devices[deviceID]) return;
+    const current = state.devices[deviceID].push;
+    if (value ? current?.token === value.token && current?.environment === value.environment : !current) return;
+    const next = structuredClone(state);
+    if (value) next.devices[deviceID].push = { token: value.token, environment: value.environment, registeredAt: new Date(now()).toISOString() };
+    else delete next.devices[deviceID].push;
+    await save(next);
+  }
+  const savePushToken = (deviceID, value) => serial(() => writePushToken(deviceID, value));
+
   return {
     computerID: state.computerID,
+    /** The push token a phone registered, or undefined (ADR-0324). */
+    pushTarget: deviceID => { const value = state.devices[deviceID]?.push; return value ? { token: value.token, environment: value.environment } : undefined; },
+    pushTargets: () => Object.entries(state.devices).filter(([, device]) => device.push).map(([deviceID, device]) => ({ deviceID, token: device.push.token, environment: device.push.environment })),
+    /** The key a phone's notifications are sealed with, derived from its device key. */
+    pushKeyFor: deviceID => state.devices[deviceID] ? pushKey(state.devices[deviceID].key) : null,
+    savePushToken,
     status: () => ({ computerID: state.computerID, computerName, devices: Object.entries(state.devices).map(([id, device]) => ({ id, name: device.name, pairedAt: device.pairedAt, ...(lastSeen.has(id) ? { lastSeenAt: lastSeen.get(id).at, lastSeenVia: lastSeen.get(id).via } : {}) })),
       pending: freshOffer() && claim && !approved && !rejected ? { pairingID: offer.pairingID, deviceName: claim.deviceName, code: confirmationCode(offer, claim.deviceID, claim.deviceKey), expiresAt: offer.expiresAt } : null }),
     createOffer: endpoint => serial(async () => {
