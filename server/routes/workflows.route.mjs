@@ -16,6 +16,7 @@
 // the cron parser) is shared with the browser through src/lib/workflows.js.
 
 import { join } from "node:path";
+import { noteChange } from "../changes.mjs";
 
 import {
   MAX_HTTP_PREVIEW,
@@ -138,6 +139,8 @@ function saveStore(ctx) {
   writing = writing.then(() => ctx.writeJsonFile(storePath(ctx), snapshot)).catch((error) => {
     ctx.logEvent(ctx.SEVERITY.ERROR, `workflows: could not write ${STORE_FILE}: ${error?.message || error}`, { "event.name": "workflow.store.failed" });
   });
+  // A step waiting for the app to dispatch it wakes open windows (ADR-0322).
+  void writing.then(() => noteChange("workflows"));
   return writing;
 }
 

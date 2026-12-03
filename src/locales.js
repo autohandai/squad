@@ -2503,7 +2503,21 @@ export function getLocaleDirection(locale) {
   return ["ar", "fa", "he", "ur"].includes(localeLanguage(locale)) ? "rtl" : "ltr";
 }
 
+// The copy tables never change after load, so one merged copy per locale is
+// enough. Components that take `copy = getLocaleCopy(DEFAULT_LOCALE)` as a
+// default rebuilt this 831-key object on every render: with a group chat
+// open it was the page's largest single cost at rest (ADR-0322).
+const localeCopyCache = new Map();
 export function getLocaleCopy(locale) {
+  const cacheKey = String(locale ?? "");
+  const cached = localeCopyCache.get(cacheKey);
+  if (cached) return cached;
+  const copy = buildLocaleCopy(locale);
+  if (localeCopyCache.size < 64) localeCopyCache.set(cacheKey, copy);
+  return copy;
+}
+
+function buildLocaleCopy(locale) {
   const normalizedLocale = resolveSupportedLocale(locale) || normalizeLocaleCode(locale);
   const localized = UI_COPY_BY_LOCALE[normalizedLocale] || UI_COPY_BY_LANGUAGE[localeLanguage(normalizedLocale)] || {};
   const copy = { ...UI_COPY_BY_LANGUAGE.en, ...localized };

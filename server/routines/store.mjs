@@ -21,6 +21,7 @@
 import { randomUUID } from "node:crypto";
 
 import { readPersistentJson, writePersistentJson } from "../persistent-json.mjs";
+import { noteChange } from "../changes.mjs";
 import { normalizeSchedule, MAX_RUN_MINUTES } from "./schedule.mjs";
 import { WEBHOOK_PAYLOAD_CHARS, normalizeWebhook } from "./webhook.mjs";
 
@@ -197,6 +198,9 @@ export function createRoutinesStore(path, { now = () => new Date().toISOString()
   function save() {
     const snapshot = { version: 1, updatedAt: now(), routines: structuredClone(state.routines), proposals: structuredClone(state.proposals) };
     writing = writing.catch(() => {}).then(() => writePersistentJson(path, snapshot));
+    // A run queued for the app to start (or any other routine change) wakes
+    // open windows, which no longer poll for it every 15 s (ADR-0322).
+    void writing.then(() => noteChange("routines"), () => {});
     return writing;
   }
 

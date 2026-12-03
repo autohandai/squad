@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readPersistentJson, writePersistentJson } from "../persistent-json.mjs";
+import { noteChange } from "../changes.mjs";
 
 export const QUEUE_STATUSES = ["queued", "running", "done", "failed", "cancelled"];
 export const RESTART_REASON = "This follow-up was interrupted when Squad restarted. No final update was received. Queue it again to continue.";
@@ -101,6 +102,8 @@ export class QueueStore {
       context: Object.fromEntries(this.context),
     };
     this.writing = this.writing.catch(() => {}).then(() => writePersistentJson(this.filename, snapshot));
+    // Open windows mirror the queues; a change wakes them (ADR-0322).
+    void this.writing.then(() => noteChange("queues"), () => {});
     return this.writing;
   }
 

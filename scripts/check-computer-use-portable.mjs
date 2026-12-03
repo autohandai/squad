@@ -24,7 +24,8 @@ try{
  const web=join(root,'web');for(const name of ['server.mjs','package.json','bun.lock','README.md','dist/index.html','server/harness/index.mjs','server/control-plane/mcp-server.mjs','server/connectors/web-research-mcp.mjs','server/connectors/runtime-proxy.mjs','server/connectors/google-workspace-mcp.mjs','server/connectors/catalog-snapshot.json','server/vault/mcp-server.mjs'])await file(join(web,name));
  await file(join(web,'package.json'),JSON.stringify({type:'module'}));
  await cp(new URL('../src/lib/',import.meta.url),join(web,'src/lib'),{recursive:true});
- await file(join(web,'server/routes/workflows.route.mjs'),await readFile(new URL('../server/routes/workflows.route.mjs',import.meta.url),'utf8'));
+ // The route and the server modules it imports (the change signal, ADR-0322).
+ for(const name of ['routes/workflows.route.mjs','changes.mjs','events.mjs'])await file(join(web,'server',name),await readFile(new URL(`../server/${name}`,import.meta.url),'utf8'));
  for(const name of ['@autohandai/agent-sdk/package.json','@autohandai/agent-sdk/dist/index.js','toml/package.json','yaml/package.json'])await file(join(root,'node_modules',name));
  for(const name of ['yaml','zod'])await cp(new URL(`../node_modules/${name}/`,import.meta.url),join(root,'node_modules',name),{recursive:true,dereference:true});
  await cp(new URL('../packages/squad-portable/',import.meta.url),join(root,'packages/squad-portable'),{recursive:true});
