@@ -6,6 +6,7 @@ import { OwnedAgentRepository } from './repository.mjs';
 import { ownedDirectory } from './datasets.mjs';
 import { writePortableFile } from './portable-file.mjs';
 import { ownerKey } from './identity.mjs';
+import { subscribeChanges } from '../changes.mjs';
 
 const exportInput = z.object({ format: z.enum(['json', 'yaml']), memberIds: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/)).min(1).max(10_000).optional() }).strict();
 const uuid = /^[a-f0-9-]{36}$/;
@@ -37,7 +38,9 @@ export function createOwnedDataService({ context, assertCurrent, readBody, json,
         const listener=()=>{try{assertCurrent();stream.send(target);}catch{stream.end();}};
         events.on(source,listener);listeners.push([source,listener]);
       }
-      res.once('close',()=>{for(const [name,listener]of listeners)events.off(name,listener);});
+      // Anything else that changed: the window refreshes what it polls (ADR-0322).
+      const unsubscribe=subscribeChanges(topics=>{try{assertCurrent();stream.send('state.changed',{topics});}catch{stream.end();}});
+      res.once('close',()=>{unsubscribe();for(const [name,listener]of listeners)events.off(name,listener);});
       stream.send('channels.changed');stream.send('vault.changed');stream.send('mobile.decisions');
       return true;
     }

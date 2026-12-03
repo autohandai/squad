@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bot, ChevronRight, Reply, SmilePlus, Zap } from "lucide-react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -111,12 +111,29 @@ function timestampOf(message) {
   return Number.isFinite(value) ? value : 0;
 }
 
+// `toLocale*String(locale, options)` builds a new Intl formatter on every call;
+// three per message on every render made date formatting most of an open
+// group chat's cost at rest (ADR-0322). Same output, one formatter each.
+const formatters = new Map();
+function formatter(locale, options) {
+  const key = `${locale ?? ""}|${JSON.stringify(options)}`;
+  let format = formatters.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, options);
+    if (formatters.size < 64) formatters.set(key, format);
+  }
+  return format;
+}
+const DAY_OPTIONS = { weekday: "long", month: "long", day: "numeric" };
+const FULL_OPTIONS = { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit" };
+const CLOCK_OPTIONS = { hour: "numeric", minute: "2-digit" };
+
 function dayKey(ms, locale) {
   if (!ms) return "";
   const day = new Date(ms).toDateString();
   if (day === new Date().toDateString()) return "Today";
   if (day === new Date(Date.now() - 86_400_000).toDateString()) return "Yesterday";
-  return new Date(ms).toLocaleDateString(locale, { weekday: "long", month: "long", day: "numeric" });
+  return formatter(locale, DAY_OPTIONS).format(ms);
 }
 
 /** The full date and time, for the tooltip on a message's clock time. */
@@ -124,7 +141,7 @@ function fullTime(message) {
   const ms = timestampOf(message);
   if (!ms) return undefined;
   try {
-    return new Date(ms).toLocaleString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit" });
+    return formatter(undefined, FULL_OPTIONS).format(ms);
   } catch {
     return undefined;
   }
@@ -132,7 +149,7 @@ function fullTime(message) {
 
 function timeLabel(message, locale) {
   const ms = timestampOf(message);
-  if (ms) return new Date(ms).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  if (ms) return formatter(locale, CLOCK_OPTIONS).format(ms);
   return message?.time || "";
 }
 
@@ -300,11 +317,19 @@ export function ChannelStream({
   const [openThreads, setOpenThreads] = useState({});
   const endRef = useRef(null);
   const lastCount = useRef(0);
+  const lastChannel = useRef(null);
 
-  useEffect(() => {
+  // Opening a channel lands on its newest message before the first paint
+  // (ADR-0328). The stream is reused from channel to channel, so "first" is
+  // per channel, not per mount: a second channel used to glide to its end
+  // across its whole history, or not move at all when the counts matched.
+  useLayoutEffect(() => {
     if (threadView) return undefined;
-    if (ordered.length === lastCount.current) return undefined;
-    const first = lastCount.current === 0;
+    const channelId = channel?.id || "";
+    const opened = lastChannel.current !== channelId;
+    if (!opened && ordered.length === lastCount.current) return undefined;
+    const first = opened || lastCount.current === 0;
+    lastChannel.current = channelId;
     lastCount.current = ordered.length;
     // Opening #general in the installed app left it on 5 July: a smooth
     // scroll on first paint aimed at where the end was before long replies
@@ -315,7 +340,7 @@ export function ChannelStream({
     const frame = window.requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: "end", behavior: "auto" }));
     const timer = window.setTimeout(() => endRef.current?.scrollIntoView({ block: "end", behavior: "auto" }), 250);
     return () => { window.cancelAnimationFrame(frame); window.clearTimeout(timer); };
-  }, [ordered.length, threadView]);
+  }, [channel?.id, ordered.length, threadView]);
 
   if (!ordered.length) {
     return <p className="px-1 py-6 text-sm text-muted-foreground">{emptyLabel}</p>;

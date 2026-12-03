@@ -138,6 +138,9 @@ jobs:
       - name: Check JSX imports
         run: bun run check:jsx
 
+      - name: Check paced polls and the bridge change signal (ADR-0322)
+        run: bun run check:bridge-pace
+
       - name: Check release metadata logic
         run: bun run check:release
 
@@ -186,6 +189,7 @@ jobs:
           bun run check:task-assignments
           bun run check:conversation-history
           bun run check:conversation-history:browser
+          bun run check:chat-preload:browser
 
       - name: Check Quick Chat settings, layout and harness limits
         env:
@@ -228,6 +232,45 @@ jobs:
           path: dist
           if-no-files-found: error
           retention-days: 7
+
+  # Squad at rest (ADR-0322): 30 members and four group chats open in Chrome,
+  # then left alone. Fails when the bridge's timers, the app's requests or the
+  # page's style recalcs per minute, or bridge/page CPU or heap growth, pass
+  # their budgets. Its own job so its three minutes never push the web job past
+  # its timeout.
+  idle:
+    name: Idle budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Set up the portable runtime's Node version
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Fetch pinned Autohand Code CLI
+        run: bun run cli:fetch
+
+      # The check opens the built app, so it measures this commit's sources
+      # and not the dist/ that was last committed.
+      - name: Build web app
+        run: bun run build
+
+      - name: Check idle CPU, timers and polls
+        run: bun run check:idle
 
   runtime:
     name: Runtime checks (${{ matrix.id }})

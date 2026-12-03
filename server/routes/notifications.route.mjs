@@ -16,6 +16,7 @@
 import { join } from "node:path";
 
 import { postNativeNotification } from "../notify/native.mjs";
+import { noteChange } from "../changes.mjs";
 import { CHANNEL_NOTIFICATION_MODES } from '../../src/lib/channel-notifications.js';
 import { createChannelPostObserver } from '../notify/channel-posts.mjs';
 import {
@@ -179,6 +180,8 @@ export function createNotificationsPlugin({ postNative = postNativeNotification,
         }
       }
       await persist();
+      // The feed is read on change, not every 10 s (ADR-0322).
+      noteChange("notifications");
       return item;
     } catch (error) {
       log(ctx?.SEVERITY?.ERROR ?? 17, `notifications: event handler failed: ${error?.message || error}`, { "event.name": String(event?.name || "") });

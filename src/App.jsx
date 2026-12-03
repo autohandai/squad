@@ -6,7 +6,7 @@ import { currentOwnership, ownedBroadcastName, physicalStorageKey } from "@/lib/
 import { QuickChatPanel } from "@/components/chat/QuickChatPanel";
 import { QuickChatPreferences, saveQuickChatSettings } from "@/components/settings/QuickChatPreferences";
 import { BackupSettings } from "@/components/settings/BackupSettings";
-import React, { Fragment, Suspense, createContext, lazy, memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import React, { Fragment, Suspense, createContext, lazy, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useProjectObserver } from "@/lib/use-project-observer";
 import { onDesktopMenu } from "@/lib/desktop-menu";
 import { isSystemResetPending, pendingSystemReset, allowsPendingResetRequest } from "@/lib/system-reset";
@@ -374,6 +374,7 @@ import { beginBreak, endBreak, isOnBreak, memberAvailability } from "@/lib/membe
 import { briefingContext, buildBriefing, hasNews } from "@/lib/member-briefing";
 import { applyProposal, normalizeMemoryEntries, proposalSummary, reviewMember } from "@/lib/chief-of-staff";
 import { bridgeStatusLine, presencePollInterval } from "@/lib/bridge-status";
+import { bridgeBusy, keepIfSame, setPulseBusy, setPulseLive, startPacedPoll, wakePolls } from "@/lib/bridge-pace";
 import { takeTable } from "@/lib/markdown-table";
 import { MEMBER_DESIGNER_ID, editDraftRole } from "@/lib/member-draft";
 import { parseLocalJson, writeLocalJson, compactChannelMessagesCache, isStorageQuotaError } from "@/lib/local-cache";
@@ -1385,6 +1386,8 @@ const MISSION_CONTROL_ROUTE = "/work";
 const LEGACY_WORK_ROUTE = "/mission-control";
 const SQUAD_DIRECTORY_ROUTE = "/squad";
 const CHANNELS_ROUTE = "/channels";
+// How many of a chat's newest messages mount in its first frame (ADR-0328).
+const CHAT_OPEN_TAIL = 24;
 /** One shared empty list, so `x || NO_ITEMS` keeps memoised values stable. */
 const NO_ITEMS = Object.freeze([]);
 // Channel sync (issues #86, #87): changed messages only, coalesced, and split
@@ -5494,13 +5497,15 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     void loadNotifications();
-    const interval = window.setInterval(() => {
-      if (cancelled) return;
-      void loadNotifications(newestNotificationAt(notificationsRef.current));
-    }, NOTIFICATION_POLL_MS);
+    // A notification is posted on a bridge event, which wakes this poll; at
+    // rest it otherwise waits longer than 10 s (ADR-0322).
+    const stop = startPacedPoll(() => {
+      if (cancelled) return undefined;
+      return loadNotifications(newestNotificationAt(notificationsRef.current));
+    }, NOTIFICATION_POLL_MS, { immediate: false });
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      stop();
     };
   }, [loadNotifications]);
 
@@ -6466,7 +6471,13 @@ function App() {
       source.addEventListener("relay.status", () => void refreshRelayStatus());
       source.addEventListener("relay.presence", () => void refreshRelayStatus());
     }
-    return () => source.close();
+    // The pace of every mirror poll (ADR-0322): while this stream is open the
+    // polls rest between changes, and `state.changed` wakes them all. A
+    // (re)opened stream may have missed a change, so it wakes them too.
+    source.addEventListener("open", () => { setPulseLive(true); wakePolls("stream-open"); });
+    source.addEventListener("error", () => setPulseLive(false));
+    source.addEventListener("state.changed", () => wakePolls("changed"));
+    return () => { setPulseLive(false); source.close(); };
   }, [relayConfig.enabled, reloadChannelsFromBridge, refreshRelayStatus,vaultRequests.reload, loadNotificationSettings]);
 
   const relayWorkspaces = useMemo(
@@ -6515,7 +6526,7 @@ function App() {
           })
         );
       }
-      setPresenceMap(presence);
+      setPresenceMap(keepIfSame(presence));
       setBridgeReachable(true);
       // A reply this page is not streaming, for a member the bridge says is
       // not running anything, has ended without its final update.
@@ -6531,6 +6542,22 @@ function App() {
     const timer = window.setInterval(loadPresence, presencePollInterval(bridgeReachable));
     return () => window.clearInterval(timer);
   }, [loadPresence, bridgeReachable]);
+  // Whether anything is in flight decides the pace of the mirror polls
+  // (ADR-0322). Presence keeps its own 10 s poll, so a member that starts
+  // working without any request (a timed goal step) still hurries them.
+  const pulseInputsRef = useRef({});
+  pulseInputsRef.current = { presence: presenceMap, runs, extra: channelPurposeRunning };
+  useEffect(() => {
+    setPulseBusy(() => bridgeBusy({
+      ...pulseInputsRef.current,
+      streams: [...chatMembersRef.current.values()].filter((count) => count > 0).length + channelStreamsRef.current.size,
+    }));
+    return () => setPulseBusy(null);
+  }, []);
+  const pulseBusyNow = bridgeBusy({ presence: presenceMap, runs, extra: channelPurposeRunning });
+  useEffect(() => {
+    if (pulseBusyNow) wakePolls("busy");
+  }, [pulseBusyNow]);
   // The bridge was away and is back (ADR-0123): re-read the runtime so the
   // recovery keyed on serverStartedAt runs, and note how long it was gone.
   const bridgeAwaySinceRef = useRef(0);
@@ -6563,7 +6590,7 @@ function App() {
     try {
       const data = await api("/api/goals");
       const goals = Array.isArray(data) ? data : data?.goals || [];
-      setMemberGoals(goals);
+      setMemberGoals(keepIfSame(goals));
       setMemberGoalsError("");
       setMessagesByAgent((current) => reconcileGoalMessages(current, goals, membersRef.current, localeResolution.locale));
       return goals;
@@ -6579,8 +6606,8 @@ function App() {
   const refreshMemberQueues = useCallback(async () => {
     const data = await api("/api/queues");
     const queues = data?.queues || {};
-    setMemberQueues(queues);
-    setMemberContext(data?.context || {});
+    setMemberQueues(keepIfSame(queues));
+    setMemberContext(keepIfSame(data?.context || {}));
     setMessagesByAgent((current) => reconcileQueueMessages(current, queues, membersRef.current, localeResolution.locale));
     return queues;
   }, [localeResolution.locale]);
@@ -6616,9 +6643,9 @@ function App() {
       ]);
       pending = false;
     }
-    void pollMemberWork();
-    const timer = window.setInterval(pollMemberWork, 2500);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    // Every 2.5 s while anything is in flight; at rest, on change (ADR-0322).
+    const stop = startPacedPoll(pollMemberWork, 2500);
+    return () => { cancelled = true; stop(); };
   }, [refreshMemberGoals, refreshMemberQueues, localeResolution.locale]);
 
   async function controlMemberGoal(action, goal) {
@@ -6690,7 +6717,7 @@ function App() {
       try {
         const data = await api("/api/runs");
         if (!cancelled) {
-          setRuns(data);
+          setRuns(keepIfSame(data));
           setRunsError("");
           applyReceiptsFromRuns(data);
           // Channel replies whose stream this page lost (reload, restart)
@@ -6704,11 +6731,11 @@ function App() {
         }
       }
     }
-    loadRuns();
-    const timer = window.setInterval(loadRuns, 1800);
+    // Every 1.8 s while anything is in flight; at rest, on change (ADR-0322).
+    const stop = startPacedPoll(loadRuns, 1800);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
     };
   }, []);
 
@@ -9264,12 +9291,13 @@ function App() {
         busy = false;
       }
     }
-    void poll();
-    const timer = window.setInterval(poll, WORKFLOW_POLL_MS);
+    // A step waiting for this window is saved by the bridge, which wakes this
+    // poll at once; at rest it otherwise waits longer (ADR-0322).
+    const stop = startPacedPoll(poll, WORKFLOW_POLL_MS);
     window.addEventListener("focus", poll);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
       window.removeEventListener("focus", poll);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9281,7 +9309,7 @@ function App() {
   const dispatchedRoutineRunsRef = useRef(new Set());
   const loadMemberWork = useCallback(async () => {
     const work = await api("/api/work");
-    setWorkTasks(Array.isArray(work.tasks) ? work.tasks : []);
+    setWorkTasks(keepIfSame(Array.isArray(work.tasks) ? work.tasks : []));
     setDeletedTaskIds(current => {
       const next = new Set([...current, ...(work.deletedTaskIds || [])]);
       return next.size === current.size ? current : next;
@@ -9290,10 +9318,10 @@ function App() {
   useEffect(() => {
     let busy = false;
     const refresh = async () => { if (busy) return; busy = true; try { await loadMemberWork(); } catch { /* Retain the last confirmed work plan while disconnected. */ } finally { busy = false; } };
-    void refresh();
-    const timer = window.setInterval(refresh, 5000);
+    // Every 5 s while anything is in flight; at rest, on change (ADR-0322).
+    const stop = startPacedPoll(refresh, 5000);
     window.addEventListener("focus", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+    return () => { stop(); window.removeEventListener("focus", refresh); };
   }, [loadMemberWork]);
   const loadRoutines = useCallback(async () => {
     let [list, proposals] = await Promise.all([api("/api/routines"), api("/api/routines/proposals?status=proposed"), loadMemberWork().catch(() => null)]);
@@ -9367,12 +9395,13 @@ function App() {
         busy = false;
       }
     }
-    void poll();
-    const timer = window.setInterval(poll, ROUTINE_POLL_MS);
+    // A run queued for this window is saved by the bridge, which wakes this
+    // poll at once; at rest it otherwise waits longer (ADR-0322).
+    const stop = startPacedPoll(poll, ROUTINE_POLL_MS);
     window.addEventListener("focus", poll);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
       window.removeEventListener("focus", poll);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -14847,6 +14876,14 @@ function Conversation({
   const computerEvidenceByMessage = useMemo(() => new Map(visibleMessages.map((message) => [message.id, evidenceForMessage(message, computerEvidenceSessions)])), [visibleMessages, computerEvidenceSessions]);
   // Stable message objects so memoized rows skip re-rendering while typing.
   const localizedMessages = useMemo(() => visibleMessages.map((message) => localizedMessage(message, agent, copy)), [visibleMessages, agent, copy]);
+  // Opening a chat mounts its newest messages first and the rest right
+  // after (ADR-0328): a long history took a tenth of a second or more to
+  // build before anything of the new chat could paint. The deferred id lags
+  // one render behind a member change, and that render carries only the tail.
+  const mountedMemberId = useDeferredValue(agent.id, "");
+  const wholeTranscript = compact || mountedMemberId === agent.id || localizedMessages.length <= CHAT_OPEN_TAIL;
+  const firstMounted = wholeTranscript ? 0 : localizedMessages.length - CHAT_OPEN_TAIL;
+  const mountedMessages = useMemo(() => (firstMounted ? localizedMessages.slice(firstMounted) : localizedMessages), [localizedMessages, firstMounted]);
   // Older questions carry only a clock time; they belong to the day of the
   // reply that follows, so the day line sits above the question, not
   // between it and its answer.
@@ -14910,17 +14947,62 @@ function Conversation({
   }, [mentionQuery, mentionItems.length]);
 
 
+  // Opening a chat (ADR-0328). The conversation is already in memory, so the
+  // first frame of a member's chat is its end: the newest message in view
+  // with nothing to wait for. It used to mount at whatever offset the last
+  // chat left and then glide to the end, a second and a half across the
+  // whole history, and for most of that glide the webview had nothing
+  // rastered, which read as a blank page. So opening never animates. The
+  // jump runs before paint, and again once layout and the older messages
+  // (mounted just after the newest, see `wholeTranscript`) have settled,
+  // unless the view has been moved by then (the reader scrolling, or a search
+  // hit being brought into view); in that case its place is kept.
+  const chatOpenRef = useRef({ memberId: "", moved: false, fromBottom: 0, endFromBottom: 0 });
+  useLayoutEffect(() => {
+    const state = chatOpenRef.current;
+    const anchor = messagesEndRef.current;
+    const scroller = anchor?.closest?.("[data-radix-scroll-area-viewport]") || (anchor ? nearestScrollParent(anchor) : null);
+    const opened = state.memberId !== agent.id;
+    if (opened) Object.assign(state, { memberId: agent.id, moved: false });
+    if (!anchor || !scroller) return undefined;
+    const toEnd = () => {
+      if (state.moved) return;
+      anchor.scrollIntoView({ block: "end", behavior: "auto" });
+      state.endFromBottom = state.fromBottom = scroller.scrollHeight - scroller.scrollTop;
+    };
+    // Older messages mounted above a view that had moved: same distance from the end.
+    if (state.moved) scroller.scrollTop = scroller.scrollHeight - state.fromBottom;
+    toEnd();
+    const frame = window.requestAnimationFrame(toEnd);
+    const timer = window.setTimeout(toEnd, 250);
+    // Measured from the bottom, so content growing above or below the view is
+    // not mistaken for someone scrolling.
+    const track = () => {
+      state.fromBottom = scroller.scrollHeight - scroller.scrollTop;
+      if (Math.abs(state.fromBottom - state.endFromBottom) > 2) state.moved = true;
+    };
+    scroller.addEventListener("scroll", track, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      scroller.removeEventListener("scroll", track);
+    };
+  }, [agent.id, wholeTranscript]);
   // Follow the conversation without fighting the reader. A streamed reply
   // changes `body` on every delta; smooth-scrolling each time restarts a glide
   // that never arrives and drags the view back when someone scrolls up to
   // read. So: glide only for a discrete jump, snap while text grows, and do
-  // neither unless the reader is already at the bottom.
+  // neither unless the reader is already at the bottom. A glide is for a
+  // message arriving in the chat being read, never for opening one.
   const lastScrolledMessageRef = useRef("");
+  const lastScrolledMemberRef = useRef("");
   useEffect(() => {
-    const anchor = messagesEndRef.current;
-    if (!anchor) return undefined;
+    const opened = lastScrolledMemberRef.current !== agent.id;
+    lastScrolledMemberRef.current = agent.id;
     const jumped = lastScrolledMessageRef.current !== `${agent.id}:${latestVisibleMessage?.id || ""}`;
     lastScrolledMessageRef.current = `${agent.id}:${latestVisibleMessage?.id || ""}`;
+    const anchor = messagesEndRef.current;
+    if (!anchor || opened) return undefined;
     const scroller = nearestScrollParent(anchor);
     const distanceFromBottom = scroller
       ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
@@ -15924,9 +16006,10 @@ function Conversation({
                 <div className="flex flex-col gap-6">
                   {/* Noah's chat showed "04:25 PM" above "01:39 AM" with nothing
                       to say they were different days; channels mark each day. */}
-                  {localizedMessages.map((message, index) => {
+                  {mountedMessages.map((message, mountedIndex) => {
+                    const index = firstMounted + mountedIndex;
                     const day = messageDays[index];
-                    const previous = index ? messageDays[index - 1] : "";
+                    const previous = mountedIndex ? messageDays[index - 1] : "";
                     return (
                       <Fragment key={message.id}>
                         {day && day !== previous ? (
