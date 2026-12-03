@@ -82,6 +82,7 @@ import { createRunHistory, runHistoryPath } from "./server/runs/history.mjs";
 import { clearHarnessSessions } from "./server/chats/sessions.mjs";
 import { ChatStore } from "./server/chats/store.mjs";
 import { attachmentPrompt, autohandPromptInput, readAttachmentBytes, resolveAttachments } from "./server/attachments.mjs";
+import { attachmentReferences } from "./src/lib/attachments.js";
 import { proxyBinary } from "./server/remote/proxy.mjs";
 import { createModelCatalog } from "./server/harness/model-catalog.mjs";
 import { createFallbackRouter, routingFailure } from "./server/harness/fallback-router.mjs";
@@ -8374,6 +8375,9 @@ function beginChatRun(payload, workId, startedAt) {
     requestId: String(payload.requestId || ""),
     person: isPersonTurn(payload),
     personPrompt: String(payload.personPrompt || "").slice(0, 20000),
+    // What was attached, as references (never bytes or paths), so the
+    // transcript can show it on any window and on the phone (ADR-0325).
+    attachments: attachmentReferences(payload._messageAttachments),
     mode: "chat",
     kind: "chat",
     // The caller's id for this turn (a channel reply's message id), so a

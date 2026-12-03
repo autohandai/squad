@@ -29,6 +29,7 @@ export async function startMobileFixture({ announcements = [], relayApiUrl } = {
     await writeFile(engine, `#!${process.execPath}
 const args=process.argv.slice(2);if(args[0]==='--version'){console.log('codex 1.0.0');process.exit(0)}if(args[0]==='login'){console.log('Logged in using fixture');process.exit(0)}
 require('node:fs').appendFileSync(${JSON.stringify(counter)},'turn\\n');
+require('node:fs').appendFileSync(${JSON.stringify(counter + '.args')},JSON.stringify(args)+'\\n');
 console.log(JSON.stringify({type:'thread.started',thread_id:'mobile-fixture-thread'}));
 const prompt=args.join(' ');let text='Message received on this computer.';
 if(prompt.includes('PROPOSE_TEAM'))text+='\\nSQUAD_ACTION: '+JSON.stringify({type:'team',name:'Launch crew',objective:'Ship the launch page.',members:[{name:'Ada',role:'Frontend Developer',purpose:'Owns the pages.'},{name:'Lin',role:'QA Engineer',purpose:'Tests every flow.'}]});

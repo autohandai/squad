@@ -115,7 +115,7 @@ export async function createMobileController(ctx) {
   });
   const cards = await createCardStore({ directory });
   adapter = createMobileAdapter({ preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
-    rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}) });
+    rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), directory });
   const listening = () => routes().some(route => route.connected);
   async function close() {
     relay?.close(); relay = null;

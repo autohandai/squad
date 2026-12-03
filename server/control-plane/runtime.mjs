@@ -30,13 +30,13 @@ export function createBridgeClient(origin, { fetchImpl = fetch } = {}) {
   origin = parseBridgeUrl(origin);
   let binding;
   const changed = () => Object.assign(new Error('The signed-in account or selected Squad changed. Reconnect this MCP client.'), { status: 409, code: 'context_changed' });
-  async function raw(path, { method = 'GET', body, rawBody, contentType='application/json',timeoutMs = HTTP_TIMEOUT_MS, signal, context } = {}) {
+  async function raw(path, { method = 'GET', body, rawBody, contentType='application/json', headers: extraHeaders = {}, timeoutMs = HTTP_TIMEOUT_MS, signal, context } = {}) {
     const target = new URL(path, origin);
     if (target.origin !== origin || !target.pathname.startsWith('/api/')) throw new Error('Invalid Squad bridge path.');
     let response;
     try {
       response = await fetchImpl(target.href, { method, redirect: 'error',
-        headers: { ...(body === undefined&&rawBody===undefined ? {} : { 'content-type': contentType }), ...(context ? { 'x-squad-context': context.generation } : {}) },
+        headers: { ...extraHeaders, ...(body === undefined&&rawBody===undefined ? {} : { 'content-type': contentType }), ...(context ? { 'x-squad-context': context.generation } : {}) },
         body: rawBody===undefined?(body === undefined ? undefined : JSON.stringify(body)):rawBody,
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)),
       });
@@ -72,7 +72,7 @@ export function createBridgeClient(origin, { fetchImpl = fetch } = {}) {
     put: (path, body = {}) => call(path, { method: 'PUT', body }),
     patch: (path, body = {}) => call(path, { method: 'PATCH', body }),
     delete: (path, body = {}) => call(path, { method: 'DELETE', body }),
-    upload: (path,rawBody,contentType)=>call(path,{method:'POST',rawBody,contentType,timeoutMs:120_000}),
+    upload: (path,rawBody,contentType,headers={})=>call(path,{method:'POST',rawBody,contentType,headers,timeoutMs:120_000}),
     dataOperation:async input=>{
       const active=await bound();await call('/api/ownership/context');
       const result=await call('/api/ownership/operations',{method:'POST',body:input,timeoutMs:120_000}),next=result.context;

@@ -12,6 +12,7 @@
 // and the launch payload, and the Runs tab offers Retry.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { attachmentReferences } from "../../src/lib/attachments.js";
 
 export const RUN_HISTORY_LIMIT = 200;
 export const RUN_HISTORY_LOG_LINES = 120;
@@ -68,6 +69,7 @@ export function historyRecord(run) {
     requestId: String(run.requestId || ""),
     person: run.person === true,
     personPrompt: String(run.personPrompt || "").slice(0, 20000),
+    ...(Array.isArray(run.attachments) && run.attachments.length ? { attachments: attachmentReferences(run.attachments) } : {}),
     launch: liveChat || run.status === "interrupted" || run.status === "failed" ? (isPlainObject(run.launch) ? run.launch : null) : null,
     autoRetryAt: String(run.autoRetryAt || ""),
     interrupted: run.interrupted === true,
