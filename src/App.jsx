@@ -35,7 +35,7 @@ import { SendButton } from "@/components/chat/SendButton";
 import { MarketplaceSuggestions } from "@/components/marketplace/MarketplaceSuggestions";
 import { spotRecipes } from "@/lib/recipe-observations";
 import { MemberReplyThread, useMemberThreadSummaries } from "@/components/chat/MemberReplyThread";
-import { automationAgenda, reconcileAutomationReplies } from "@/lib/automation-agenda";
+import { automationAgenda, automationReplyLabel, reconcileAutomationReplies } from "@/lib/automation-agenda";
 import { normalizeChannelGoal } from "@/lib/channel-goals";
 import { KeepWorkingSwitch } from "@/components/members/KeepWorkingSwitch";
 import { AgendaLine } from "@/components/chat/AgendaLine";
@@ -16431,6 +16431,7 @@ function AgentResponseMessage({ agent, message, replyAction, computerEvidence = 
         <div className="mb-1 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
           <span className="text-sm font-semibold text-foreground">{message.authorName || agent.name}</span>
           {!compact ? <time title={messageFullTime(message)} dateTime={messageIsoTime(message)}>{message.time}</time> : null}
+          {automationReplyLabel(message) ? <span className="truncate" data-testid="automation-reply-label">· {automationReplyLabel(message)}</span> : null}
           {isLoading && !compact ? (
             <span className="inline-flex items-center gap-1 text-primary">
               <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden="true" />

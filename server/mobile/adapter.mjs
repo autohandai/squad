@@ -13,6 +13,7 @@ import { PROFILE_LIMITS, personalityFromFile } from '../../src/lib/member-shapin
 import { needsResponderPick, resolveMentions, resolveResponderRecipients } from '../../src/lib/channel-responders.js';
 import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, teamCard } from './cards.mjs';
 import { createPhoneMarketplace } from './marketplace.mjs';
+import { jobTurns, latestJobResults, phoneJob, scheduleFromPhone } from './jobs.mjs';
 
 const AVATAR_BYTES = 512 * 1024;
 const PICTURE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
@@ -27,6 +28,8 @@ const groupID = z.object({ groupID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]
 const messageStatus = status => status === 'loading' || status === 'queued' || status === 'running' ? 'loading' : status === 'error' || status === 'failed' ? 'error' : 'complete';
 const clip = (text, limit) => { const value = String(text || '').replace(/\s+/g, ' ').trim(); return value.length > limit ? `${value.slice(0, limit - 1)}…` : value; };
 
+// The zone a job runs in when the phone sends none: this computer's.
+const macTimeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 const memberID = z.object({ memberID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/) });
 /** What the phone shows and edits of a member's profile (contract 0.10; 0.11
  * adds the avatar, personality and skill ids the phone edits, ADR-0281). */
@@ -191,6 +194,10 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
     if (!found) throw Error('This member is no longer in this Squad.');
     return found;
   }
+  async function requireWritable() {
+    const context = await bridge.get('/api/ownership/context');
+    if (!context.canWrite || context.state !== 'ready') throw Error('This Squad is read-only. Choose an authorized Squad on your computer to change scheduled jobs.');
+  }
   async function requireLocalExecution(id) {
     const remotes = await bridge.get('/api/remote/members');
     if ((Array.isArray(remotes) ? remotes : remotes?.members || []).some(row => row.memberId === id)) {
@@ -255,19 +262,26 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           return { id: group.id, name: group.name, memberIDs: [...(group.memberIds || [])], createdAt: group.createdAt || '',
             lastMessageAt: last?.createdAt || null, preview: last ? { author: last.role === 'user' ? 'You' : last.authorName || last.agentId || 'Member', text: clip(last.body, 140) } : null };
         }).sort((a, b) => String(b.lastMessageAt || b.createdAt).localeCompare(String(a.lastMessageAt || a.createdAt))).slice(0, 50);
+        // The newest scheduled-job result per member (contract 0.15): the
+        // phone notices a new one on a refresh and the chat moves up.
+        const jobResults = latestJobResults((await bridge.get('/api/routines').catch(() => null))?.routines || []);
+        for (const [id, result] of jobResults) if (!lastTurns.get(id) || String(result.at) > String(lastTurns.get(id))) lastTurns.set(id, result.at);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink'],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'jobs'],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
             return { id: row.id, name: row.name || row.id, role: row.role || '', presence: row.presence || 'unknown',
               harness: typeof row.harness === 'string' ? row.harness : row.harness?.id || '',
               executionMode: remote ? 'remoteComputer' : 'workspace', computerName: remote?.label || computerName,
-              workspace: remote?.workspace || row.lastWorkspace || '', ...(engines.get(row.id) ? { engine: engines.get(row.id) } : {}), ...(avatars.has(row.id) ? { avatar: avatars.get(row.id) } : {}), ...(voices.get(row.id) ? { voice: voices.get(row.id) } : {}), ...(lastTurns.get(row.id) ? { lastMessageAt: lastTurns.get(row.id) } : {}) };
+              workspace: remote?.workspace || row.lastWorkspace || '', ...(engines.get(row.id) ? { engine: engines.get(row.id) } : {}), ...(avatars.has(row.id) ? { avatar: avatars.get(row.id) } : {}), ...(voices.get(row.id) ? { voice: voices.get(row.id) } : {}), ...(lastTurns.get(row.id) ? { lastMessageAt: lastTurns.get(row.id) } : {}), ...(jobResults.has(row.id) ? { latestJob: jobResults.get(row.id) } : {}) };
           }), ...(channels ? { groups } : {}), ...(avatarStyle ? { appearance: { avatarStyle } } : {}) };
       }
       if (command === 'conversation') {
-        const { memberID: id } = memberID.strict().parse(parameters);
+        // `jobs: true` (contract 0.15): the phone renders turns without a
+        // prompt, so scheduled-job results join the chat. Older phones never
+        // send it and see what they always saw.
+        const { memberID: id, jobs: withJobs = false } = memberID.extend({ jobs: z.boolean().optional() }).strict().parse(parameters);
         const recipient = await member(id);
         const transcript = await tools.get_conversation({ member_id: id, limit: 30 });
         const messages = transcript.messages || [];
@@ -277,9 +291,13 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           if (message.role !== 'user') continue;
           const reply = messages.find(row => row.requestId === message.requestId && row.role === 'agent');
           const attached = byTurn.get(message.requestId);
-          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', status: reply?.status || 'queued', error: '', ...(attached?.length ? { cards: attached } : {}) });
+          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', status: reply?.status || 'queued', error: '', ...(withJobs ? { at: message.startedAt || '' } : {}), ...(attached?.length ? { cards: attached } : {}) });
         }
-        return { turns };
+        if (!withJobs) return { turns };
+        const routines = (await bridge.get(`/api/routines?memberId=${encodeURIComponent(id)}`).catch(() => null))?.routines || [];
+        const oldest = turns.length === 30 ? turns[0].at : '';
+        const results = jobTurns(routines, id).filter(turn => !oldest || String(turn.at) >= oldest);
+        return { turns: [...turns, ...results].sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))) };
       }
       if (command === 'message') {
         const { memberID: id, text } = memberID.extend({ text: z.string().trim().min(1).max(20000) }).strict().parse(parameters);
@@ -482,6 +500,46 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const { installId } = z.object({ installId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/) }).strict().parse(parameters);
         const { linked } = await bridge.post('/api/onboarding/link', { installId });
         return { linked: linked === true };
+      }
+      // Scheduled jobs (contract 0.15, ADR-0326): the member's routines.
+      if (command === 'jobs') {
+        const { memberID: id } = memberID.strict().parse(parameters);
+        await member(id);
+        const [data, context] = await Promise.all([bridge.get(`/api/routines?memberId=${encodeURIComponent(id)}`), bridge.get('/api/ownership/context')]);
+        return { jobs: (data?.routines || []).map(phoneJob), canEdit: Boolean(context?.canWrite) && context.state === 'ready', timeZone: macTimeZone(), now: data?.now || new Date().toISOString() };
+      }
+      if (command === 'job.preview') {
+        const { schedule } = z.object({ schedule: z.unknown() }).strict().parse(parameters);
+        const preview = await bridge.post('/api/routines/preview', { schedule: scheduleFromPhone(schedule, { fallbackTimeZone: macTimeZone() }) });
+        return { summary: preview.description, timeZone: preview.timeZone, next: preview.next || [] };
+      }
+      if (command === 'job.save') {
+        const input = memberID.extend({ jobID: z.string().max(120).optional(), title: z.string().trim().min(1).max(120).optional(), instructions: z.string().trim().min(1).max(12000).optional(),
+          schedule: z.unknown().optional(), enabled: z.boolean().optional() }).strict().parse(parameters);
+        const recipient = await member(input.memberID);
+        await requireWritable();
+        const existing = input.jobID ? await bridge.get(`/api/routines/${encodeURIComponent(input.jobID)}`).catch(() => null) : null;
+        if (input.jobID && (!existing || existing.memberId !== recipient.id)) throw Error('This scheduled job is no longer on this computer.');
+        const schedule = input.schedule === undefined ? undefined : scheduleFromPhone(input.schedule, { fallbackTimeZone: existing?.schedule?.timeZone || macTimeZone() });
+        if (existing) {
+          const patch = { ...(input.title ? { title: input.title } : {}), ...(input.instructions ? { instructions: input.instructions } : {}), ...(schedule ? { schedule, trigger: 'schedule' } : {}), ...(input.enabled === undefined ? {} : { enabled: input.enabled }) };
+          return { job: phoneJob(await bridge.put(`/api/routines/${encodeURIComponent(existing.id)}`, patch)) };
+        }
+        if (!input.title || !input.instructions || !schedule) throw Error('A new job needs a name, what to do, and when.');
+        await requireLocalExecution(recipient.id);
+        if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
+        const created = await bridge.post('/api/routines', { memberId: recipient.id, title: input.title, instructions: input.instructions, workspace: recipient.lastWorkspace, schedule, trigger: 'schedule', enabled: input.enabled !== false, timeZone: schedule.timeZone });
+        return { job: phoneJob(created) };
+      }
+      if (command === 'job.delete' || command === 'job.run') {
+        const input = memberID.extend({ jobID: z.string().min(1).max(120) }).strict().parse(parameters);
+        await member(input.memberID);
+        await requireWritable();
+        const existing = await bridge.get(`/api/routines/${encodeURIComponent(input.jobID)}`).catch(() => null);
+        if (!existing || existing.memberId !== input.memberID) throw Error('This scheduled job is no longer on this computer.');
+        if (command === 'job.delete') { await bridge.delete(`/api/routines/${encodeURIComponent(existing.id)}`); return { deleted: true, jobID: existing.id }; }
+        const started = await bridge.post(`/api/routines/${encodeURIComponent(existing.id)}/run`, {});
+        return { job: phoneJob(started.routine) };
       }
       if (marketplace.commands.includes(command)) return marketplace.execute(command, parameters, { deviceID, requestID });
       throw Error('This action is unavailable from a phone.');

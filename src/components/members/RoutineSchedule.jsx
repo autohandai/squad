@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { DAY_LABELS, MONTH_LABELS, ROUTINE_KINDS, RUN_LIMIT_OPTIONS, formatInZone, scheduleFromDraft, timeZoneChoices } from "@/lib/routines";
+import { DAY_LABELS, MONTH_LABELS, ROUTINE_KINDS, ROUTINE_PRESETS, RUN_LIMIT_OPTIONS, applyRoutinePreset, formatInZone, matchingRoutinePreset, scheduleFromDraft, timeZoneChoices } from "@/lib/routines";
 import { cn } from "@/lib/utils";
 
 // The Schedule section of the Automations editor (ADR-0110). Divider rows,
@@ -107,6 +108,19 @@ export function RoutineSchedule({ value, onChange, preview, locale, copy = {}, c
             </SelectGroup>
           </SelectContent>
         </Select>
+      </Row>
+
+      <Row label={copy.routinePresets || "Quick picks"}>
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Quick picks" data-testid="routine-presets">
+          {ROUTINE_PRESETS.map((preset) => {
+            const active = matchingRoutinePreset(draft) === preset.id;
+            return (
+              <Button key={preset.id} type="button" size="sm" variant={active ? "secondary" : "ghost"} aria-pressed={active} className="h-8 px-2.5 text-xs font-normal" onClick={() => onChange(applyRoutinePreset(draft, preset.id))}>
+                {preset.label}
+              </Button>
+            );
+          })}
+        </div>
       </Row>
 
       {draft.kind === "once" ? (

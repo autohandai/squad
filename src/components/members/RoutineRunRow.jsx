@@ -61,7 +61,7 @@ export function RoutineRunList({ routine, locale, className, emptyText = "No sch
             {runStatusWord(run.status)}
           </span>
           <span className="min-w-0 truncate text-muted-foreground">
-            {[run.reason || run.preview || (run.trigger === "manual" ? "Run now" : run.dispatch === "bridge" ? "Ran on the bridge" : ""), run.note].filter(Boolean).join(" · ")}
+            {[run.lateMinutes > 0 ? `Ran ${run.lateMinutes} min late: the Mac was asleep` : "", run.reason || run.preview || (run.trigger === "manual" ? "Run now" : run.dispatch === "bridge" ? "Ran on the bridge" : ""), run.note].filter(Boolean).join(" · ")}
           </span>
         </li>
       ))}
