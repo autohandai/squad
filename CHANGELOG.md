@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **Share to Squad from any Mac app.** In Safari, Finder, Mail or any app with a Share menu, choose **Squad**, pick a member or a group chat, add a note and Send: the link, text or files arrive in that chat as one message, as they do from Squad for iPhone. Files are sent as their place on this Mac, which a member here can open. Select text, a link or files in any app and choose **Services › Send to Squad member** for the same sheet. Squad has to be open and signed in; if it isn't, the sheet says so and offers Open Squad.
 - **Start Squad as a web server with `squad server`.** `squad server`, `squad server-status` and `squad server-stop` are new names for `squad serve`, `serve-status` and `serve-stop`: the bridge and web app on http://127.0.0.1:19821, without the desktop window. The guide has a section on it.
 - **A leader can set a member's permissions itself.** A member with Manage the team (Chief of Staff by default) can now set another member to Ask me first, Play it safe or Act on its own, and turn its Manage the team and connectors on or off, through the new `squad_set_member_permissions` tool, the same three switches as the Permissions menu. Before, only the menu could. A member never hands out more than it has itself without asking you first.
 - **Group chats hold up to 30 members**, up from 20.

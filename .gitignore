@@ -42,3 +42,7 @@ assets/characters/
 # iCloud helper build outputs (ADR-0255)
 native/icloud-helper/.build/
 src-tauri/helpers/
+
+# Share extension build outputs (ADR-0323)
+native/share-extension/.build/
+src-tauri/plugins/

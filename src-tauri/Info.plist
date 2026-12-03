@@ -5,5 +5,23 @@
   <!-- Merged into the app's Info.plist by Tauri. Dictation (ADR-0260). -->
   <key>NSMicrophoneUsageDescription</key>
   <string>Squad records your voice only while you dictate, and turns it into text on this Mac.</string>
+  <!-- "Send to Squad member" in every app's Services menu (ADR-0323),
+       handled by src/share_services.rs, which opens the share extension. -->
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict><key>default</key><string>Send to Squad member</string></dict>
+      <key>NSMessage</key><string>sendToSquad</string>
+      <key>NSPortName</key><string>Autohand Squad</string>
+      <key>NSSendTypes</key>
+      <array>
+        <string>public.utf8-plain-text</string>
+        <string>public.url</string>
+        <string>public.file-url</string>
+      </array>
+      <key>NSRequiredContext</key><dict/>
+    </dict>
+  </array>
 </dict>
 </plist>
