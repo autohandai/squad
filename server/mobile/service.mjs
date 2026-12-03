@@ -12,7 +12,7 @@ const digest = value => createHash('sha256').update(JSON.stringify(stable(value)
 // A QR's `endpoint` (with `relayToken` for the relay) is its first route;
 // `routes` names the other direct routes the computer serves (ADR-0228).
 const routeListSchema = z.array(z.object({ kind: z.enum(['local', 'tunnel']), endpoint: z.string() }).strict()).max(2);
-const RECEIPTED = ['message', 'delegate', 'group.message', 'card.act', 'marketplace.add', 'marketplace.publish', 'marketplace.unpublish'];
+const RECEIPTED = ['message', 'delegate', 'group.message', 'card.act', 'marketplace.add', 'marketplace.publish', 'marketplace.unpublish', 'job.save', 'job.delete', 'job.run'];
 // Commands that only read; they run alongside other phone requests (ADR-0320).
 const READS = new Set(['snapshot', 'conversation', 'group.conversation', 'inbox', 'tasks', 'announcements', 'avatar', 'member.profile', 'member.skills',
   'member.runtime', 'member.runtime.models', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.mine', 'marketplace.publish.context']);
@@ -103,7 +103,7 @@ export async function createMobileService({ directory, computerName, assertCurre
         const delivery = await afterPushToken(packet.peerID).catch(() => ({ delivery: 'unavailable' }));
         return respond({ ok: true, data: { registered: Boolean(value.token), ...delivery } });
       }
-      if (!['snapshot', 'conversation', 'message', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link', 'activity.register'].includes(command.command)) throw Error('This action is unavailable from a phone.');
+      if (!['snapshot', 'conversation', 'message', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link', 'activity.register', 'jobs', 'job.preview', 'job.save', 'job.delete', 'job.run'].includes(command.command)) throw Error('This action is unavailable from a phone.');
       // A phone that knows this computer syncs (contract 0.15, ADR-0320) says
       // which reply it holds; the command itself never sees `since`.
       let since;

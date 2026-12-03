@@ -5,7 +5,7 @@ import { startBridge } from './reliability-browser.mjs';
 import { createServer } from 'node:http';
 
 /** Real owner-bound bridge/queue, isolated home and an offline fixture engine. */
-export async function startMobileFixture({ announcements = [], relayApiUrl } = {}) {
+export async function startMobileFixture({ announcements = [], relayApiUrl, env = {} } = {}) {
   let member, counter;
   const announcementCalls = [];
   const upstream = createServer(async (request, response) => {
@@ -32,6 +32,8 @@ require('node:fs').appendFileSync(${JSON.stringify(counter)},'turn\\n');
 console.log(JSON.stringify({type:'thread.started',thread_id:'mobile-fixture-thread'}));
 const prompt=args.join(' ');let text='Message received on this computer.';
 if(prompt.includes('PROPOSE_TEAM'))text+='\\nSQUAD_ACTION: '+JSON.stringify({type:'team',name:'Launch crew',objective:'Ship the launch page.',members:[{name:'Ada',role:'Frontend Developer',purpose:'Owns the pages.'},{name:'Lin',role:'QA Engineer',purpose:'Tests every flow.'}]});
+// A scheduled job's run (ADR-0326): its reply, and whether the prompt said it started late.
+if(prompt.includes('is due now'))text='Overnight summary: 2 new issues, none urgent.'+(/starting .* late, because/.test(prompt)?' (This ran late.)':'');
 if(prompt.includes('PROPOSE_SCHEDULE'))text+='\\nSQUAD_ACTION: '+JSON.stringify({type:'schedule',mode:'propose',title:'Morning check',instructions:'Check the build.',timezone:'Europe/London',schedule:{kind:'daily',time:'09:00'}});
 console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text}}));
 console.log(JSON.stringify({type:'turn.completed'}));
@@ -39,7 +41,7 @@ console.log(JSON.stringify({type:'turn.completed'}));
     await chmod(engine, 0o755);
     member = { id: 'fixture-eva', name: 'Eva', role: 'QA Engineer', status: 'online', workspace, projects: [{ path: workspace }],
       harness: { id: 'codex', executablePath: engine }, permissions: { permissionMode: 'restricted' }, memory: [] };
-    return { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, OPENAI_API_KEY: 'fixture-no-provider', AUTOHAND_API_URL: `http://127.0.0.1:${upstream.address().port}`, AUTOHAND_SITE_URL: `http://127.0.0.1:${upstream.address().port}`, ...(relayApiUrl ? { AUTOHAND_SQUAD_API_URL: relayApiUrl } : {}) };
+    return { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, OPENAI_API_KEY: 'fixture-no-provider', AUTOHAND_API_URL: `http://127.0.0.1:${upstream.address().port}`, AUTOHAND_SITE_URL: `http://127.0.0.1:${upstream.address().port}`, ...(relayApiUrl ? { AUTOHAND_SQUAD_API_URL: relayApiUrl } : {}), ...env };
   } });
     const closeBridge = bridge.close;
     bridge.close = async () => { try { await closeBridge(); } finally { await new Promise(resolve => upstream.close(resolve)); } };
