@@ -6,6 +6,7 @@ import { ApiError, body, digest, ok, requireValue, token } from "./http.js";
 import { accessOwner } from "./owners.js";
 import { verifyIdentity } from "./auth.js";
 import { PushUnavailable, pushRequestSchema, pushTokenSchema, sendToApple, type ApnsEnvironment } from "./push.js";
+import { activityPurpose, activityPushSchema, activityTokenSchema, sendActivityToApple } from "./activity-push.js";
 
 const registrationSchema = z.object({
   computerID: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), actorID: z.string().min(1).max(256),
@@ -52,6 +53,21 @@ export class MobileRelay extends DurableObject<Env> {
     const recent = this.ctx.storage.sql.exec<{ minute: number; hour: number }>("SELECT SUM(CASE WHEN at>=? THEN 1 ELSE 0 END) AS minute, COUNT(*) AS hour FROM pushes WHERE device_id=?", now - 60_000, deviceID).one();
     if ((recent.minute || 0) >= 10 || (recent.hour || 0) >= 120) return failure(429, "push_rate_limited", "Too many notifications to this phone. Try again later.");
     this.ctx.storage.sql.exec("INSERT INTO pushes(device_id,at) VALUES (?,?)", deviceID, now);
+    return { success: true, data: { allowed: true } };
+  }
+  /**
+   * Live Activity updates (ADR-0329) have their own allowance, so a long
+   * task's progress never uses up the notifications a permission question
+   * needs: 20 a minute and 300 an hour per phone. The computer already sends
+   * at most one progress update every 15 seconds per activity.
+   */
+  allowActivityPush(deviceID: string, now = Date.now()): ControlResult<{ allowed: true }> {
+    if (!this.paired(deviceID)) return failure(404, "device_not_paired", "This phone is not paired with this computer.");
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS activity_pushes (device_id TEXT NOT NULL, at INTEGER NOT NULL)");
+    this.ctx.storage.sql.exec("DELETE FROM activity_pushes WHERE at<?", now - 3600_000);
+    const recent = this.ctx.storage.sql.exec<{ minute: number; hour: number }>("SELECT SUM(CASE WHEN at>=? THEN 1 ELSE 0 END) AS minute, COUNT(*) AS hour FROM activity_pushes WHERE device_id=?", now - 60_000, deviceID).one();
+    if ((recent.minute || 0) >= 20 || (recent.hour || 0) >= 300) return failure(429, "push_rate_limited", "Too many Live Activity updates to this phone. Try again later.");
+    this.ctx.storage.sql.exec("INSERT INTO activity_pushes(device_id,at) VALUES (?,?)", deviceID, now);
     return { success: true, data: { allowed: true } };
   }
   configure(scope: RelayScope): ControlResult<{ roomID: string }> {
@@ -230,6 +246,8 @@ export async function mobileRelayRoutes(request: Request, env: Env, user: Princi
     // Tokens of phones this computer no longer has go with their routes.
     if (!input.deviceIDs.length) await env.DB.prepare("DELETE FROM mobile_push_tokens WHERE route_id=?").bind(row.id).run();
     else await env.DB.prepare(`DELETE FROM mobile_push_tokens WHERE route_id=? AND device_id NOT IN (${input.deviceIDs.map(() => "?").join(",")})`).bind(row.id, ...input.deviceIDs).run();
+    if (!input.deviceIDs.length) await env.DB.prepare("DELETE FROM mobile_activity_tokens WHERE route_id=?").bind(row.id).run();
+    else await env.DB.prepare(`DELETE FROM mobile_activity_tokens WHERE route_id=? AND device_id NOT IN (${input.deviceIDs.map(() => "?").join(",")})`).bind(row.id, ...input.deviceIDs).run();
     return ok(await room.synchronize(input.deviceIDs));
   }
   // Notifications (ADR-0324): the computer registers the token its phone
@@ -273,6 +291,46 @@ export async function mobileRelayRoutes(request: Request, env: Env, user: Princi
     await env.DB.prepare("UPDATE mobile_push_tokens SET last_sent_at=? WHERE route_id=? AND device_id=?").bind(new Date().toISOString(), row.id, deviceID).run();
     return ok({ sent: true, apnsID: result.apnsID });
   }
+  // Live Activities (ADR-0329): the computer hands over the tokens its phone
+  // sent it, then asks for an update while the phone is not connected.
+  const activityToken = path.match(/^\/devices\/([a-f0-9-]{36})\/activity-token$/);
+  if (activityToken && request.method === "PUT") {
+    const deviceID = z.uuid().parse(activityToken[1]), input = await body(request, activityTokenSchema);
+    requireValue(await room.paired(deviceID), 404, "device_not_paired", "This phone is not paired with this computer.");
+    if (!input.token) {
+      await env.DB.prepare("DELETE FROM mobile_activity_tokens WHERE route_id=? AND device_id=? AND purpose=?").bind(row.id, deviceID, input.purpose).run();
+      return ok({ registered: false });
+    }
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO mobile_activity_tokens(route_id,device_id,purpose,token,environment,updated_at) VALUES (?,?,?,?,?,?)
+        ON CONFLICT(route_id,device_id,purpose) DO UPDATE SET token=excluded.token,environment=excluded.environment,updated_at=excluded.updated_at`).bind(row.id, deviceID, input.purpose, input.token, input.environment, now),
+      // An activity that ended without a word leaves its token behind: keep the newest eight per phone.
+      env.DB.prepare(`DELETE FROM mobile_activity_tokens WHERE route_id=? AND device_id=? AND purpose LIKE 'activity:%' AND purpose NOT IN
+        (SELECT purpose FROM mobile_activity_tokens WHERE route_id=? AND device_id=? AND purpose LIKE 'activity:%' ORDER BY updated_at DESC LIMIT 8)`).bind(row.id, deviceID, row.id, deviceID),
+    ]);
+    return ok({ registered: true, purpose: input.purpose, updatedAt: now });
+  }
+  const activity = path.match(/^\/devices\/([a-f0-9-]{36})\/activity$/);
+  if (activity && request.method === "POST") {
+    const deviceID = z.uuid().parse(activity[1]), input = await body(request, activityPushSchema, 4 * 1024), wanted = activityPurpose(input);
+    const target = await env.DB.prepare("SELECT token,environment FROM mobile_activity_tokens WHERE route_id=? AND device_id=? AND purpose=?").bind(row.id, deviceID, wanted)
+      .first<{ token: string; environment: ApnsEnvironment }>();
+    requireValue(target, 404, "push_not_registered", "This phone has no Live Activity to update for this computer.");
+    accepted(await room.allowActivityPush(deviceID));
+    let result;
+    try { result = await sendActivityToApple(env, target, input); }
+    catch (failure) {
+      if (failure instanceof PushUnavailable) throw new ApiError(503, "push_unavailable", "Notifications are not set up on this relay.");
+      throw new ApiError(502, "push_failed", "Apple did not take the update. Try again.");
+    }
+    const forget = () => env.DB.prepare("DELETE FROM mobile_activity_tokens WHERE route_id=? AND device_id=? AND purpose=? AND token=?").bind(row.id, deviceID, wanted, target.token).run();
+    if (result.gone) { await forget(); throw new ApiError(410, "push_token_gone", "This Live Activity is no longer on the phone."); }
+    requireValue(result.status >= 200 && result.status < 300, result.status === 429 ? 429 : 502, "push_failed", "Apple did not take the update. Try again.");
+    // An ended activity's token is dead.
+    if (input.event === "end") await forget();
+    return ok({ sent: true });
+  }
   if (path === "/devices/grants" && request.method === "POST") {
     const input = await body(request, z.object({ grants: z.array(z.object({ deviceID: z.uuid(), hash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(20) }).strict());
     return ok(accepted(await room.grant(input.grants)));
@@ -291,6 +349,7 @@ export async function mobileRelayRoutes(request: Request, env: Env, user: Princi
   const device = path.match(/^\/devices\/([a-f0-9-]{36})$/);
   if (device && request.method === "DELETE") {
     await env.DB.prepare("DELETE FROM mobile_push_tokens WHERE route_id=? AND device_id=?").bind(row.id, device[1]).run();
+    await env.DB.prepare("DELETE FROM mobile_activity_tokens WHERE route_id=? AND device_id=?").bind(row.id, device[1]).run();
     return ok(await room.revoke(device[1]));
   }
   return null;
