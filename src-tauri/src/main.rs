@@ -43,6 +43,7 @@ mod quick_chat;
 mod main_window_material;
 mod quick_chat_appearance;
 mod quick_chat_preferences;
+mod share_services;
 mod system_reset;
 mod tray_art;
 mod tray_bridge;
@@ -143,6 +144,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             dock_badge::initialize();
+            share_services::install();
             computer_use_grant::prepare_bridge_secret()?;
             point_runtime_at_bundle(app.handle());
             let shell = Arc::new(Shell {

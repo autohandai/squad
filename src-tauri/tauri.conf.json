@@ -47,6 +47,9 @@
     ],
     "macOS": {
       "minimumSystemVersion": "12.0",
+      "files": {
+        "PlugIns/Squad Share.appex": "plugins/Squad Share.appex"
+      },
       "entitlements": "entitlements.plist",
       "hardenedRuntime": true,
       "dmg": {
