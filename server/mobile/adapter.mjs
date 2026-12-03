@@ -202,6 +202,18 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
   // at all (ADR-0291), the first fallback that can answer. The same route
   // keys, health and readiness the desktop's chat header reads.
   const harnessCatalog = async () => (await bridge.get('/api/harnesses').catch(() => null))?.harnesses || [];
+  // The snapshot's engine lines read the catalog through a 30-second cache,
+  // refreshed in the background once stale (ADR-0320): /api/harnesses
+  // detects every engine and took 0.5 s idle and 7.9 s on a busy computer,
+  // inside every phone snapshot. The runtime pages still ask afresh.
+  const CATALOG_MS = 30_000;
+  let catalog = null, catalogAt = 0, catalogRefresh = null;
+  const refreshCatalog = () => catalogRefresh ||= harnessCatalog().then(list => { catalog = list; catalogAt = Date.now(); return list; }).finally(() => { catalogRefresh = null; });
+  async function cachedCatalog() {
+    if (!catalog) return refreshCatalog();
+    if (Date.now() - catalogAt > CATALOG_MS) void refreshCatalog().catch(() => {});
+    return catalog;
+  }
   function phoneEngineStatus(using) {
     const status = { primary: using.primaryLabel };
     if (!using.fallback) return status;
@@ -241,7 +253,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         // the menu bar reads; uploaded pictures stay on the computer.
         // A picture the person uploaded travels as `picture:<hash>` (ADR-0252).
         const avatars = new Map(members.map(row => [row.id, phoneAvatar(avatarOf(channels, status, row.id))]).filter(([, avatar]) => avatar));
-        const harnesses = await harnessCatalog();
+        const harnesses = await cachedCatalog();
         const engines = new Map(await Promise.all(members.map(async row => [row.id, await engineStatus(row.id, channels?.agentChannelAccess?.[row.id]?.agent, harnesses)])));
         // Recency for Recent chats: the newest direct turn per member, and
         // each group's newest message (contract 0.4).

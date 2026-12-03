@@ -34,6 +34,8 @@ list to the section for that version.
 
 ### Changed
 
+- **Squad for iPhone refreshes with far less data.** An updated phone now asks this computer only for what changed since its last refresh, on the same Wi-Fi and through the relay. A quiet refresh of a long chat was about 50 KB every three seconds and is now a few hundred bytes; a new reply is a few KB. Phones that haven't updated get the same replies as before (ADR-0320).
+- **The phone's chat keeps up while Home refreshes.** A chat refresh from the phone used to wait behind Home's refresh, which on a busy computer with a large squad took several seconds; reads from the phone now run alongside each other, while messages and other changes still go one at a time. Home's refresh no longer re-checks every engine each time (at most every 30 seconds), and the phone keeps its connection between refreshes.
 - **A member whose engine isn't installed shows who answers instead.** The chat header used to name the saved engine even when it wasn't installed on this computer; it now names the fallback that answers, as it already did while an engine was over its usage limit. A model the engine refuses now tries that engine's default model before moving to another engine.
 - **Squad starts on one screen.** Opening Squad used to show three screens in a row: a dark one, a dark one laid out differently, then a light checklist. Now one screen stays from the first frame until Squad is ready, in the theme you chose in Settings even when your Mac is set otherwise. The logo and the three birds stay put and only the line under them says what Squad is doing. A problem at startup shows on that same screen, with Retry.
 

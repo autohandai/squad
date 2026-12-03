@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs';
 import { commandSchema, packetSchema, sealPacket, openPacket, confirmationCode, validateEndpoint } from './protocol.mjs';
+import { SINCE, SYNCED, createSyncState } from './sync.mjs';
 
 const deviceSchema = z.object({ deviceID: z.uuid(), deviceName: z.string().trim().min(1).max(100), deviceKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/) }).strict();
 const stable = value => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
@@ -11,6 +12,9 @@ const digest = value => createHash('sha256').update(JSON.stringify(stable(value)
 // `routes` names the other direct routes the computer serves (ADR-0228).
 const routeListSchema = z.array(z.object({ kind: z.enum(['local', 'tunnel']), endpoint: z.string() }).strict()).max(2);
 const RECEIPTED = ['message', 'delegate', 'group.message', 'card.act', 'marketplace.add', 'marketplace.publish', 'marketplace.unpublish'];
+// Commands that only read; they run alongside other phone requests (ADR-0320).
+const READS = new Set(['snapshot', 'conversation', 'group.conversation', 'inbox', 'tasks', 'announcements', 'avatar', 'member.profile', 'member.skills',
+  'member.runtime', 'member.runtime.models', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.mine', 'marketplace.publish.context']);
 const deny = () => Object.assign(Error('This device is not connected. Pair it again in Squad.'), { status: 401 });
 
 /** Owner-scoped device credentials. No native OS grants or general API proxy. */
@@ -21,6 +25,8 @@ export async function createMobileService({ directory, computerName, assertCurre
   if (state.version !== 1 || !state.computerID || !state.devices || !state.receipts) throw Error('The paired-device store is unreadable. Existing data was preserved.');
   if (state === initial) await writePersistentJson(file, state);
   let offer = null, claim = null, approved = false, rejected = false, chain = Promise.resolve(), waiting = 0;
+  // What each phone was last sent, as fingerprints only (contract 0.15, ADR-0320).
+  const sync = createSyncState();
   const freshOffer = () => offer && offer.expiresAt > now() / 1000;
   const serial = fn => { const result = chain.then(fn); chain = result.catch(() => {}); return result; };
   async function save(next) { await writePersistentJson(file, next); state = next; }
@@ -49,6 +55,14 @@ export async function createMobileService({ directory, computerName, assertCurre
     const snapshot = Object.fromEntries([...lastSeen].filter(([key]) => state.devices[key]));
     serial(() => writePersistentJson(presenceFile, snapshot)).catch(() => {});
   }
+  /** The paired device behind a read-only command, or null for anything else. */
+  function readable(input) {
+    try {
+      const packet = packetSchema.parse(input), device = packet.kind === 'device' && packet.computerID === state.computerID ? state.devices[packet.peerID] : null;
+      if (!device) return null;
+      return READS.has(commandSchema.parse(openPacket(packet, Buffer.from(device.key, 'base64'))).command) ? { peerID: packet.peerID, key: device.key } : null;
+    } catch { return null; }
+  }
   async function handle(input, via) {
     const packet = packetSchema.parse(input);
     if (packet.computerID !== state.computerID) throw deny();
@@ -64,7 +78,7 @@ export async function createMobileService({ directory, computerName, assertCurre
     try {
       if (Math.abs(now() / 1000 - command.issuedAt) > 120) throw Error('Your phone’s clock is out of sync. Set its time automatically and retry.');
       await assertCurrent();
-      const { parameters } = command;
+      let { parameters } = command;
       if (packet.kind === 'pair') {
         if (command.command === 'pair.claim') {
           const next = deviceSchema.parse(parameters);
@@ -76,20 +90,29 @@ export async function createMobileService({ directory, computerName, assertCurre
         return respond({ ok: true, data: { state: approved ? 'approved' : rejected ? 'rejected' : 'pending' } });
       }
       if (command.command === 'device.disconnect') {
-        const next = structuredClone(state); delete next.devices[packet.peerID]; await save(next); lastSeen.delete(packet.peerID);
+        const next = structuredClone(state); delete next.devices[packet.peerID]; await save(next); lastSeen.delete(packet.peerID); sync.forget(packet.peerID);
         await afterRevoke(packet.peerID);
         return respond({ ok: true, data: { removed: true } });
       }
       if (!['snapshot', 'conversation', 'message', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link'].includes(command.command)) throw Error('This action is unavailable from a phone.');
+      // A phone that knows this computer syncs (contract 0.15, ADR-0320) says
+      // which reply it holds; the command itself never sees `since`.
+      let since;
+      if (SYNCED[command.command] && parameters && 'since' in parameters) {
+        ({ since, ...parameters } = parameters);
+        since = z.string().regex(SINCE).parse(since);
+      }
+      const answer = data => since === undefined ? data : sync.reply({ deviceID: packet.peerID, command: command.command, parameters, since, data });
       if (command.command === 'snapshot') {
         // Routes travel only inside this device's authenticated reply (ADR-0228).
         const data = await execute(command.command, parameters, { deviceID: packet.peerID, requestID: packet.requestID });
         const advertised = await routes(packet.peerID);
-        return respond({ ok: true, data: advertised?.length ? { ...data, routes: advertised } : data });
+        const capabilities = Array.isArray(data?.capabilities) ? { capabilities: [...data.capabilities, 'sync'] } : {};
+        return respond({ ok: true, data: answer({ ...data, ...capabilities, ...(advertised?.length ? { routes: advertised } : {}) }) });
       }
       // Anything with an effect is receipt-protected (contract 0.4 adds a
       // group post and a card decision).
-      if (!RECEIPTED.includes(command.command)) return respond({ ok: true, data: await execute(command.command, parameters, { deviceID: packet.peerID, requestID: packet.requestID }) });
+      if (!RECEIPTED.includes(command.command)) return respond({ ok: true, data: answer(await execute(command.command, parameters, { deviceID: packet.peerID, requestID: packet.requestID })) });
       const receiptID = `${packet.peerID}:${packet.requestID}`, hash = digest({ command: command.command, parameters });
       const previous = state.receipts[receiptID];
       if (previous) {
@@ -147,7 +170,7 @@ export async function createMobileService({ directory, computerName, assertCurre
     }),
     revoke: deviceID => serial(async () => {
       await assertCurrent();
-      const next = structuredClone(state); delete next.devices[deviceID]; await save(next); lastSeen.delete(deviceID);
+      const next = structuredClone(state); delete next.devices[deviceID]; await save(next); lastSeen.delete(deviceID); sync.forget(deviceID);
       await afterRevoke(deviceID);
       if (claim?.deviceID === deviceID) { offer = null; claim = null; }
       return { removed: true };
@@ -155,7 +178,16 @@ export async function createMobileService({ directory, computerName, assertCurre
     packet: (input, via = 'local') => {
       if (waiting >= 16) return Promise.reject(Object.assign(Error('Try again in a moment.'), { status: 429 }));
       waiting++;
-      return serial(() => handle(input, via)).finally(() => waiting--);
+      // A read from a paired phone does not wait behind another phone
+      // request: a chat refresh used to queue behind a whole snapshot
+      // (ADR-0320). Everything else keeps its turn in line. A read that
+      // finishes after its phone was disconnected is refused, as it would
+      // have been in line.
+      const read = readable(input);
+      const work = read
+        ? handle(input, via).then(reply => { if (state.devices[read.peerID]?.key !== read.key) throw deny(); return reply; })
+        : serial(() => handle(input, via));
+      return work.finally(() => waiting--);
     },
   };
 }
