@@ -31,12 +31,16 @@ export const pushRequestSchema = z.object({
 }).strict();
 export type PushRequest = z.infer<typeof pushRequestSchema>;
 
-const VISIBLE: Record<PushKind, { body: string; category: string; level: string; relevance: number; ttl: number }> = {
+// `pushType` is Apple's apns-push-type. Every kind is an alert today; a Live
+// Activity kind would say `liveactivity` and gets its own topic (ADR-0324,
+// "The seam").
+type ApnsPushType = "alert" | "liveactivity";
+const VISIBLE: Record<PushKind, { body: string; category: string; level: string; relevance: number; ttl: number; pushType: ApnsPushType }> = {
   // The engine waits an hour for a decision (ADR-0161); after that the
   // notification can only be wrong.
-  permission: { body: "A member is asking for permission.", category: "SQUAD_PERMISSION", level: "time-sensitive", relevance: 1, ttl: 3600 },
-  question: { body: "A member is waiting for your answer.", category: "SQUAD_QUESTION", level: "active", relevance: 0.8, ttl: 3600 },
-  reply: { body: "A member replied.", category: "SQUAD_REPLY", level: "active", relevance: 0.5, ttl: 86_400 },
+  permission: { body: "A member is asking for permission.", category: "SQUAD_PERMISSION", level: "time-sensitive", relevance: 1, ttl: 3600, pushType: "alert" },
+  question: { body: "A member is waiting for your answer.", category: "SQUAD_QUESTION", level: "active", relevance: 0.8, ttl: 3600, pushType: "alert" },
+  reply: { body: "A member replied.", category: "SQUAD_REPLY", level: "active", relevance: 0.5, ttl: 86_400, pushType: "alert" },
 };
 
 /** The JSON Apple receives. Only fixed words, opaque ids and the sealed part. */
@@ -101,14 +105,14 @@ export async function sendToApple(env: Pick<Env, "APNS_KEY_ID" | "APNS_PRIVATE_K
   const body = JSON.stringify(apnsPayload(request, computerID));
   if (new TextEncoder().encode(body).byteLength > 4096) return { status: 413, reason: "PayloadTooLarge", apnsID: request.pushID, gone: false };
   const host = target.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
-  const ttl = VISIBLE[request.kind].ttl;
+  const { ttl, pushType } = VISIBLE[request.kind];
   const attempt = async (force: boolean) => fetcher(`https://${host}/3/device/${target.token}`, {
     method: "POST",
     headers: {
       authorization: `bearer ${await providerToken(env, undefined, force)}`,
       "content-type": "application/json",
-      "apns-push-type": "alert",
-      "apns-topic": topic,
+      "apns-push-type": pushType,
+      "apns-topic": pushType === "alert" ? topic : `${topic}.push-type.${pushType}`,
       "apns-priority": "10",
       "apns-expiration": String(Math.floor(Date.now() / 1000) + ttl),
       "apns-id": request.pushID,

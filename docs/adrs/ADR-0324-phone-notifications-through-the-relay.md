@@ -99,6 +99,56 @@ logs. Sealing costs one service extension on the phone (ADR-0042). Apple and
 the Squad API see: that a permission/question/reply push happened, a random
 computer id, a random card id, a per-member hash and ciphertext.
 
+## The seam for Live Activities and the Watch
+
+What a later lane reuses as is, and the three places it has to add to.
+
+Reused unchanged:
+
+- **Who may push**: `POST /v1/mobile-relays/:room/devices/:device/push`,
+  authenticated as the computer, only to a phone the Durable Object says is
+  paired, rate limited per phone.
+- **The sealed body**: `pushKey(deviceKey)` and `sealPush(body, key,
+  {computerID, pushID})` in `server/mobile/push.mjs`; the phone's
+  `PushEnvelope.open` and `PushKeyStore` in SquadMobileCore, readable by any
+  extension in the keychain group (a widget extension included).
+- **When to push**: `createPushNotifier` already decides "this phone is away"
+  and dedupes; `notifier.push(deviceID, {kind, memberID, title, body})` is the
+  one call a new event source makes (the scheduled-jobs hook uses it today).
+- **APNs auth**: `providerToken` and the 410 / BadDeviceToken clean-up in
+  `services/squad-api/src/push.ts`.
+
+To add for **Live Activities** (lock screen progress):
+
+1. A new kind in three tables that must stay in step: `pushKinds` and
+   `VISIBLE` in `services/squad-api/src/push.ts`, `PushKind` in
+   SquadMobileCore `Push.swift`. Each `VISIBLE` row already names its
+   `pushType`; `liveactivity` is typed and `sendToApple` derives the topic
+   `<bundle>.push-type.liveactivity` from it. `apnsPayload` needs a branch
+   for the activity's `event` and `content-state`.
+2. A second token per phone. A Live Activity has its own push token (and
+   iOS 17.2+ a push-to-start token). `mobile_push_tokens` is keyed
+   `(route_id, device_id)`: add a `purpose` column (`alert`, `activity-start`,
+   `activity:<id>`) to the key in a new migration, and a `purpose` field to
+   `push.register`. Nothing else in the route changes.
+3. ActivityKit reads `content-state` in clear from the payload, before any
+   extension runs, so a Live Activity cannot use the sealed body for what it
+   draws. Send only what is not private (a state such as `working`, `waiting`,
+   `done`, a step count, a start time) and let the widget read names from what the app
+   already keeps on the phone. This is a real limit of the design, not an
+   oversight.
+
+For the **Watch**: nothing to add on the Mac or the API. iOS forwards a
+phone's notifications to a paired Watch while the phone is locked, actions
+included, and runs the action in the phone app. **Not tried, and one thing
+to check first**: the phone answers with the device key, kept in a Keychain
+item readable only while the phone is unlocked (squad-mobile ADR-0042). An
+answer tapped on the Watch runs with the phone still locked, so on a cold
+start it cannot read that key and the person gets "Not answered". The Watch
+lane must decide between a separate, narrower answer key readable after
+first unlock, or sending Watch answers through a Watch app of its own
+(its own token, the same `push.register` plus the `purpose` column above).
+
 ## Evidence (what was run)
 
 - `services/squad-api`: `npx tsx --test test/push.test.ts`, 5 tests pass. The
