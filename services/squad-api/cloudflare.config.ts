@@ -47,6 +47,13 @@ export default defineConfig({
       // scoped to it; without one, replies answer "not switched on yet".
       CF_ACCOUNT_ID: bindings.text(env.CLOUDFLARE_ACCOUNT_ID || ""),
       ...(env.SQUAD_EMAIL_SENDING ? { EMAIL_SENDING_TOKEN: bindings.secret() } : {}),
+      // Phone notifications through Apple (ADR-0324): the team and app the
+      // APNs key belongs to, and the key itself once the owner created it
+      // (SQUAD_APNS=1 at deploy). Without the key every push answers 503
+      // push_unavailable and the computer stops asking for an hour.
+      APNS_TEAM_ID: bindings.text("J59GX2DRN2"),
+      APNS_TOPIC: bindings.text("ai.autohand.squad.mobile"),
+      ...(env.SQUAD_APNS ? { APNS_KEY_ID: bindings.secret(), APNS_PRIVATE_KEY: bindings.secret() } : {}),
     },
   },
 });

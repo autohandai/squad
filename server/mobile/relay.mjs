@@ -63,6 +63,20 @@ export function createMobileRelay({ service, identity, ownerScope, baseUrl = squ
     catch (failure) { if (failure.status === 404) { grantsSupported = false; return; } throw failure; }
     if (minted.length && room === roomID) await service.saveRelayGrants(room, minted);
   });
+  /**
+   * Phone push tokens (ADR-0324): the relay keeps each phone's token so the
+   * computer can ask it to notify that phone. A relay without the route
+   * answers 404 and pushes simply stay off.
+   */
+  const registerPush = deviceID => inOrder(async () => {
+    if (stopped || !roomID) return { delivery: 'unavailable' };
+    const target = service.pushTarget(deviceID);
+    try {
+      if (target) await control(`/devices/${deviceID}/push-token`, 'PUT', target);
+      else await control(`/devices/${deviceID}/push-token`, 'DELETE');
+      return { delivery: target ? 'relay' : 'off' };
+    } catch (failure) { return { delivery: 'unavailable', reason: failure.code || failure.message }; }
+  });
   function disconnected() {
     leaseUntil = 0;
     if (stopped || retry) return;
@@ -83,6 +97,9 @@ export function createMobileRelay({ service, identity, ownerScope, baseUrl = squ
       if (computerName) void client.request(`/v1/mobile-relays/${roomID}/name`, { method: 'PUT', body: { computerName: computerName.slice(0, 120) } }).catch(() => {});
       await inOrder(() => control('/devices/sync', 'POST', { deviceIDs: service.status().devices.map(device => device.id) }));
       await grant().catch(() => { /* Retried on the next connection or approval. */ });
+      // Re-register every phone's push token: the relay may be new, or have
+      // dropped one Apple called gone.
+      for (const { deviceID } of service.pushTargets?.() || []) await registerPush(deviceID);
       if (current().token !== credential.token) throw Error('The account changed. Reconnect the phone connection.');
       const next = await connect(`${origin}/v1/mobile-relays/${roomID}/host`, { headers: { authorization: `Bearer ${token}`, 'x-autohand-identity': credential.token } });
       if (stopped) { next.close(); throw Error('Phone connections are off.'); }
@@ -145,6 +162,9 @@ export function createMobileRelay({ service, identity, ownerScope, baseUrl = squ
     status: () => ({ connected: Boolean(socket?.open && leaseUntil > Date.now() && Date.now() - lastPong <= 45_000), endpoint: roomID ? `${origin}/mobile/${roomID}` : '', roomID, error,
       origin, latencyMs, lastSeenAt: lastPong ? new Date(lastPong).toISOString() : '' }),
     grant,
+    registerPush,
+    /** Ask the relay to notify one phone; rejects with the API's status and code. */
+    push: (deviceID, request) => control(`/devices/${deviceID}/push`, 'POST', request),
     async offer(metadata) {
       if (!socket?.open || leaseUntil <= Date.now()) throw Error('Wait for the relay to connect before pairing a phone.');
       return z.object({ endpoint: z.string(), relayToken: z.string().regex(/^[a-f0-9]{64}$/) }).parse(await control('/offers', 'POST', { pairingID: metadata.pairingID, expiresAt: metadata.expiresAt }));

@@ -13,6 +13,8 @@ import { squadApiUrl } from '../squad-cloud/client.mjs';
 import { assignMemberTask } from '../routes/work.route.mjs';
 import { emitBridgeEvent } from '../events.mjs';
 import { createCardStore } from './cards.mjs';
+import { createPushNotifier } from './push.mjs';
+import { bridgeEvents } from '../events.mjs';
 
 // Independent routes (ADR-0228): the same computer can listen on the local
 // network, keep the Autohand relay connected, and serve a user-operated tunnel
@@ -101,7 +103,16 @@ export async function createMobileController(ctx) {
       return { kind, endpoint, ...(token ? { relayToken: token } : {}) };
     });
   }
-  const service = await createMobileService({ directory, computerName: hostname(), assertCurrent: () => adapter.assertCurrent(), execute: (...args) => adapter.execute(...args),
+  let notifier = null;
+  const service = await createMobileService({ directory, computerName: hostname(), assertCurrent: () => adapter.assertCurrent(),
+    execute: async (command, parameters, meta) => {
+      const result = await adapter.execute(command, parameters, meta);
+      // A message from a phone: notify that phone when the reply is done, if
+      // it has gone away by then (ADR-0324).
+      if (command === 'message' && typeof parameters?.memberID === 'string') notifier?.awaitReply(meta?.deviceID, parameters.memberID);
+      return result;
+    },
+    afterPushToken: async deviceID => relay?.status().roomID ? relay.registerPush(deviceID) : { delivery: 'unavailable', reason: 'relay_off' },
     routes: async deviceID => deviceRoutes(deviceID),
     beforeApprove: async input => {
       if (!input.relay) return;
@@ -116,6 +127,20 @@ export async function createMobileController(ctx) {
   const cards = await createCardStore({ directory });
   adapter = createMobileAdapter({ preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
     rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}) });
+  // Pushes go through the relay; without it (Wi-Fi only) there are none.
+  notifier = createPushNotifier({ service, cards, events: ctx.events || bridgeEvents,
+    deliver: (deviceID, request) => {
+      if (!relay?.status().roomID) return Promise.reject(Object.assign(Error('The relay is off.'), { code: 'relay_off' }));
+      return relay.push(deviceID, request);
+    },
+    memberName: async id => (await adapter.memberName?.(id)) || '',
+    log: message => ctx.logEvent?.(ctx.SEVERITY?.WARN ?? 13, message, { 'event.name': 'mobile.push.failed' }) });
+  // Scheduled-job results (ADR-0326). The hook ships with that lane; until
+  // it is merged the import fails and job pushes are simply off.
+  // The listener lives as long as this controller, like the notifier.
+  void import('../routines/finished-hook.mjs').then(({ onScheduledJobFinished }) => {
+    onScheduledJobFinished(job => notifier.jobFinished(job));
+  }).catch(() => {});
   const listening = () => routes().some(route => route.connected);
   async function close() {
     relay?.close(); relay = null;
