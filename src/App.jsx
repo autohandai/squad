@@ -443,6 +443,7 @@ import { SettingsShell, SettingsSectionHeader } from "@/components/settings/Sett
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { isNoTextReply, isRecoveryNotice, withoutRecoveryNotices, withoutReflectionPreamble, recoverCompletedHandoffParents, recoverInterruptedChats, recoverInterruptedHandoffs, recoverOrphanedChats, restoreRepliesFromRuns, settleChannelReplies } from "@/lib/chat-recovery";
 import { getAttentionBadgeClient } from "@/lib/attention-badge";
+import { CONTINUE_ROUTE, activeChatForRoute, chatContinuityPayload, continuityDestination, continuityFromRoute, getChatContinuityClient, isContinueRoute, messageElementIds, messageInView, turnIdForMessage } from "@/lib/chat-continuity";
 import { ActivityFeed } from "@/components/activity/ActivityFeed";
 import { DefaultWorkspaceConsent } from "@/components/chat/DefaultWorkspaceConsent";
 import { CanvasList } from "@/components/canvases/CanvasList";
@@ -5591,8 +5592,18 @@ function App() {
     if (!requestedMessageId) return;
     const path = route.split("?")[0];
     if (path !== "/conversations/new" && !path.startsWith(`${CHANNELS_ROUTE}/`)) return;
-    const selector = `[data-message-id="${CSS.escape(requestedMessageId)}"]`;
-    highlightSearchHit(() => document.querySelector(selector)?.closest("article") || document.querySelector(selector));
+    // A chat continued from the iPhone (ADR-0327) names a member turn by its
+    // request id, which this window draws as `<id>-u` and `<id>-a`; the
+    // transcript holding it may still be arriving, so this looks for longer.
+    const memberId = new URLSearchParams(route.split("?")[1] || "").get("member") || "";
+    highlightSearchHit(() => {
+      const ids = messageElementIds(requestedMessageId, searchStateRef.current.messagesByAgent?.[memberId]);
+      for (const id of ids.length ? ids : [requestedMessageId]) {
+        const element = document.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+        if (element) return element.closest("article") || element;
+      }
+      return null;
+    }, { attempts: 100 });
     const next = routeWithParams(route, { message: null });
     window.history.replaceState({}, "", next);
     setRoute(next);
@@ -7131,6 +7142,93 @@ function App() {
     }
     document.title = `${inboxCount ? `(${inboxCount}) ` : ""}${page ? `${page} · ` : ""}Autohand Squad`;
   }, [route, channels, agents, inboxCount]);
+  // Handoff between Mac and iPhone (ADR-0327). The chat on screen in this
+  // window is advertised to the person's iPhone, and `/continue?…` is a chat
+  // arriving from it, which lands on the chat and message it names.
+  const chatContinuity = useMemo(() => getChatContinuityClient(), []);
+  const [phonePairing, setPhonePairing] = useState(null);
+  const [continuityNotice, setContinuityNotice] = useState("");
+  const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
+  const [readingMessageId, setReadingMessageId] = useState("");
+  const activeChat = useMemo(() => activeChatForRoute(route, { agents, channels, activeAgentId }), [route, agents, channels, activeAgentId]);
+  const activeChatKey = activeChat ? `${activeChat.kind}:${activeChat.chatId}` : "";
+  const continuing = isContinueRoute(route);
+  useEffect(() => {
+    const onVisibility = () => setPageVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  // This computer's pairing id, and whether a phone is paired at all. Asked
+  // again when the chat changes, so a phone paired a minute ago counts.
+  useEffect(() => {
+    if (!(chatContinuity || continuing) || !bridgeAnswered || runtime?.bridgeUnavailable || runtime?.account?.signedIn !== true) return undefined;
+    let cancelled = false;
+    api("/api/mobile/status")
+      .then((status) => { if (!cancelled) setPhonePairing({ computerId: String(status?.computerID || ""), computerName: String(status?.computerName || ""), paired: (status?.devices || []).length > 0 }); })
+      .catch(() => { if (!cancelled) setPhonePairing((current) => current || { computerId: "", computerName: "", paired: false }); });
+    return () => { cancelled = true; };
+  }, [chatContinuity, continuing, bridgeAnswered, runtime?.bridgeUnavailable, runtime?.account?.signedIn, activeChatKey]);
+  useEffect(() => {
+    if (!continuing) return;
+    const land = (target, notice) => {
+      setContinuityNotice(notice);
+      window.history.replaceState({ squadOwnership: currentOwnership()?.storageKey }, "", target);
+      setRoute(target);
+    };
+    const request = continuityFromRoute(route);
+    if (!request) { land("/conversations/new", ""); return; }
+    // Decided once this window knows its members, its group chats and
+    // which computer it is.
+    if (!phonePairing || !channelsBridgeReady || !setupSnapshot) return;
+    const destination = continuityDestination(request, { computerId: phonePairing.computerId, agents, channels });
+    land(destination.route || "/conversations/new", destination.notice);
+  }, [continuing, route, phonePairing, channelsBridgeReady, setupSnapshot, agents, channels]);
+  // The lowest message in view is the one being read. Measured after a
+  // scroll settles or a message arrives, never on a timer.
+  const activeChatMessageCount = activeChat ? (activeChat.kind === "member" ? messagesByAgent[activeChat.chatId] : messagesByChannel[activeChat.chatId])?.length || 0 : 0;
+  useEffect(() => {
+    if (!chatContinuity || !activeChatKey) { setReadingMessageId(""); return undefined; }
+    let timer = 0;
+    const measure = () => {
+      timer = 0;
+      const nodes = [...document.querySelectorAll("main [data-message-id]")];
+      const scroller = nodes.length ? nearestScrollParent(nodes.at(-1)) : null;
+      const frame = scroller?.getBoundingClientRect() || { top: 0, bottom: window.innerHeight };
+      setReadingMessageId(messageInView(
+        nodes.map((node) => { const box = node.getBoundingClientRect(); return { id: node.dataset.messageId || "", top: box.top, bottom: box.bottom }; }),
+        { top: Math.max(0, frame.top), bottom: Math.min(window.innerHeight, frame.bottom) },
+      ));
+    };
+    const schedule = () => { if (!timer) timer = window.setTimeout(measure, 400); };
+    schedule();
+    document.addEventListener("scroll", schedule, { capture: true, passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("scroll", schedule, { capture: true });
+      window.removeEventListener("resize", schedule);
+    };
+  }, [chatContinuity, activeChatKey, activeChatMessageCount]);
+  const readingTurnId = useMemo(() => {
+    if (!activeChat || !readingMessageId) return "";
+    if (activeChat.kind === "group") return readingMessageId;
+    return turnIdForMessage((messagesByAgent[activeChat.chatId] || []).find((message) => message.id === readingMessageId) || { id: readingMessageId });
+  }, [activeChat, readingMessageId, messagesByAgent]);
+  useEffect(() => {
+    if (!chatContinuity) return;
+    const open = pageVisible && bridgeAnswered && !runtime?.bridgeUnavailable && runtime?.account?.signedIn === true && phonePairing?.paired;
+    const payload = open && activeChat
+      ? chatContinuityPayload({ computerId: phonePairing.computerId, computerName: phonePairing.computerName, kind: activeChat.kind, chatId: activeChat.chatId, messageId: readingTurnId })
+      : null;
+    // Chat keeps working if macOS refuses; the next change tries again.
+    void chatContinuity.set(payload ? { ...payload, title: activeChat.title } : null).catch(() => {});
+  }, [chatContinuity, pageVisible, bridgeAnswered, runtime?.bridgeUnavailable, runtime?.account?.signedIn, phonePairing, activeChat, readingTurnId]);
+  useEffect(() => {
+    if (!continuityNotice || continuing) return undefined;
+    const timer = window.setTimeout(() => setContinuityNotice(""), 12000);
+    return () => window.clearTimeout(timer);
+  }, [continuityNotice, continuing]);
+
   const attentionBadge = useMemo(() => getAttentionBadgeClient(), []);
   useEffect(() => {
     if (!attentionBadge || !bridgeAnswered || runtime?.bridgeUnavailable) return;
@@ -10504,6 +10602,10 @@ function App() {
             <LegacyImportNotice api={api} onOpenBackups={() => openSettings("backups")} />
             {updateScreen.open ? <UpdateScreen updates={updates} operation={updatesUpgradeResult} error={updatesError} requested={updateScreen.pending} onRetry={() => void installUpdate()} onDownload={() => { setUpdateScreen({ open: false, pending: false }); void upgradeApp(); }} onOpenReleases={openReleasePage} onClose={() => { setUpdateScreen({ open: false, pending: false }); setUpdatesError(""); }} /> : null}
             {bridgeLine ? <div role="status" aria-live="polite" data-testid="bridge-status" className="px-6 py-2 text-xs text-muted-foreground">{bridgeLine}</div> : null}
+            {continuityNotice ? <div role="status" className="flex items-start gap-3 px-6 py-2 text-sm text-muted-foreground" data-testid="chat-continuity-notice">
+              <span className="min-w-0 flex-1">{continuityNotice}</span>
+              <Button type="button" variant="ghost" size="icon-sm" className="size-6 shrink-0" aria-label="Dismiss" onClick={() => setContinuityNotice("")}><X className="size-3.5" /></Button>
+            </div> : null}
             {exportNotice ? <div role={exportNotice.error ? "alert" : "status"} className={`flex items-start gap-3 px-6 py-2 text-sm ${exportNotice.error ? "text-destructive" : "text-muted-foreground"}`} data-testid="text-export-status">
               <span className="min-w-0 flex-1">{exportNotice.message}</span>
               <Button type="button" variant="ghost" size="icon-sm" className="size-6 shrink-0" aria-label="Dismiss export status" onClick={() => setExportNotice(null)}><X className="size-3.5" /></Button>
@@ -10571,6 +10673,10 @@ function App() {
                   </>
                 }
               />
+            ) : routePath === CONTINUE_ROUTE ? (
+              <section className="mx-auto max-w-2xl px-6 py-12">
+                <p className="text-sm text-muted-foreground" role="status" data-testid="chat-continuity-opening">Opening the chat from your iPhone…</p>
+              </section>
             ) : routePath === "/messages/new" ? (
               <ConversationComposer agents={agents} channels={channels.filter(channel => !isGroupChat(channel))} presenceFor={entryFor} onOpenChannel={(channel) => navigate(channelsPath(channel.id))} api={api} avatarStyle={avatarStyle} onOpenListing={openMarketplaceListing} renderAvatar={(agent, className) => <AgentAvatar agent={agent} className={className} />} onStart={startConversation} onCancel={() => navigate(squadDirectoryPath())} />
             ) : routePath === "/memory" ? (

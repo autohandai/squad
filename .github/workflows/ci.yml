@@ -109,6 +109,7 @@ jobs:
           bun run check:shared-conversations
           bun run check:native-notifications
           bun run check:attention-badge
+          bun run check:chat-continuity
           bun run check:project-observer
           bun run check:project-observer-bridge
           bun run check:computer-use
@@ -168,6 +169,7 @@ jobs:
           node scripts/check-outside-context.mjs
           node scripts/check-member-default-routing-browser.mjs
           bun run check:group-chats:browser
+          bun run check:chat-continuity:browser
           bun run check:channel-lifecycle:browser
           bun run check:channel-actions:browser
           bun run check:channel-notifications
@@ -409,6 +411,9 @@ jobs:
 
       - name: Check native Quick Chat preferences and positioning
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml quick_chat -- --test-threads=1
+
+      - name: Check the Handoff payload and route (ADR-0327)
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml chat_continuity -- --test-threads=1
 
       - name: Check the desktop shell compiles
         run: bun run desktop:check

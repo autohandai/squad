@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 mod artifact_preview;
+mod chat_continuity;
 mod deep_link;
 mod info_windows;
 mod text_exports;
@@ -122,6 +123,7 @@ fn main() {
             computer_use_grant::squad_confirm_computer_use,
             computer_use_grant::squad_revoke_computer_use,
             dock_badge::squad_set_attention_badge,
+            chat_continuity::squad_set_chat_continuity,
             native_notifications::squad_notification_permission,
             native_notifications::squad_notification_test,
             native_notifications::squad_notification_settings,
@@ -136,7 +138,7 @@ fn main() {
         // `squad://` argument (Windows, Linux) to the deep-link plugin below.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(route) = deep_link::route_from_args(&args) {
-                open_marketplace_route(app, route);
+                open_app_route(app, route);
             }
             focus_main_window(app);
         }))
@@ -171,6 +173,8 @@ fn main() {
             });
             app.manage(shell.clone());
             install_deep_links(app);
+            // Chats handed over from Squad for iPhone (ADR-0327).
+            chat_continuity::install(app.handle());
             #[cfg(target_os = "macos")]
             native_notifications::install(app.handle(), shell.clone());
 
@@ -261,7 +265,8 @@ fn main() {
                         computer_use_grant::clear_bridge_secret_env();
                         *lock(&shell.app_url) = Some(url.clone());
                         // Opened by a squad:// link: the first page is that
-                        // agent in the Marketplace dialog (ADR-0246).
+                        // agent in the Marketplace dialog (ADR-0246). Opened
+                        // by Handoff: the chat the phone was showing (ADR-0327).
                         let first = lock(&shell.pending_link_route)
                             .take()
                             .and_then(|route| deep_link::cold_start_url(&url, &route))
@@ -1124,6 +1129,7 @@ fn clear_private_native_ui(app: &AppHandle, shell: &Arc<Shell>) {
     computer_use_grant::clear_stale_dialog();
     native_notifications::invalidate_scope();
     dock_badge::invalidate_scope();
+    chat_continuity::clear(app);
     let ids: Vec<String> = lock(&shell.member_trays).keys().cloned().collect();
     for id in ids {
         drop(app.remove_tray_by_id(&format!("member-tray:{id}")));
@@ -1478,20 +1484,21 @@ fn install_deep_links(app: &mut tauri::App) {
     let handle = app.handle().clone();
     app.deep_link().on_open_url(move |event| {
         if let Some(route) = deep_link::route_from_args(event.urls().iter().map(|url| url.as_str())) {
-            open_marketplace_route(&handle, route);
+            open_app_route(&handle, route);
         }
     });
     // A link that launched the app before the handler existed.
     if let Ok(Some(urls)) = app.deep_link().get_current() {
         if let Some(route) = deep_link::route_from_args(urls.iter().map(|url| url.as_str())) {
-            open_marketplace_route(app.handle(), route);
+            open_app_route(app.handle(), route);
         }
     }
 }
 
-/// Route the app to an agent, or keep the route for the first page when the
-/// bridge is still starting.
-fn open_marketplace_route(handle: &AppHandle, route: String) {
+/// Route the app to a marketplace agent or a chat continued from another
+/// device, or keep the route for the first page when the bridge is still
+/// starting.
+fn open_app_route(handle: &AppHandle, route: String) {
     let shell = handle.state::<Arc<Shell>>().inner().clone();
     if lock(&shell.app_url).is_some() {
         navigate_app(handle, &shell, &route);

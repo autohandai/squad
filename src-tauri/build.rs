@@ -5,6 +5,7 @@ fn main() {
             "squad_confirm_computer_use",
             "squad_revoke_computer_use",
             "squad_set_attention_badge",
+            "squad_set_chat_continuity",
             "squad_notification_permission",
             "squad_notification_test",
             "squad_notification_settings",
