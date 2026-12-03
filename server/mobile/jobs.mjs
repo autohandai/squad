@@ -1,4 +1,4 @@
-// Scheduled jobs from the phone (contract 0.15, ADR-0326). A job is a member
+// Scheduled jobs from the phone (contract 0.16, ADR-0326). A job is a member
 // routine (ADR-0110) as the phone sees it: the same records, store and
 // scheduler as the desktop Automations, never a second copy.
 //

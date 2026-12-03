@@ -91,7 +91,7 @@ needs to hear "a job finished" without depending on the bridge's event bus.
    overnight. The person sees a fixed label that does not depend on the
    model: in the desktop chat, "Scheduled · Overnight issues · ran 1 hr 10
    min late" (`automationReplyLabel`); in the run list, "Ran 70 min late";
-   on the phone, the same label (contract 0.15).
+   on the phone, the same label (contract 0.16).
 3. **A removed member's job pauses** the first time it comes due, with a
    skipped record ("this member is no longer in the Squad"). Jobs from the
    phone also require the member to exist (`member()` in the host).
@@ -102,7 +102,7 @@ needs to hear "a job finished" without depending on the bridge's event bus.
    reason, scheduledFor, finishedAt, lateMinutes }`. Listener failures are
    logged and contained. Nothing in this lane registers a listener; the push
    lane does.
-5. **Phone host, contract 0.15, capability `jobs`** (`server/mobile/jobs.mjs`,
+5. **Phone host, contract 0.16, capability `jobs`** (`server/mobile/jobs.mjs`,
    `adapter.mjs`). The commands are `jobs`, `job.preview`, `job.save`
    (create, edit, pause and resume through `enabled`), `job.delete` and
    `job.run`. `job.save`, `job.delete` and `job.run` are receipt-protected.

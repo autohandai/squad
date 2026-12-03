@@ -262,7 +262,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           return { id: group.id, name: group.name, memberIDs: [...(group.memberIds || [])], createdAt: group.createdAt || '',
             lastMessageAt: last?.createdAt || null, preview: last ? { author: last.role === 'user' ? 'You' : last.authorName || last.agentId || 'Member', text: clip(last.body, 140) } : null };
         }).sort((a, b) => String(b.lastMessageAt || b.createdAt).localeCompare(String(a.lastMessageAt || a.createdAt))).slice(0, 50);
-        // The newest scheduled-job result per member (contract 0.15): the
+        // The newest scheduled-job result per member (contract 0.16): the
         // phone notices a new one on a refresh and the chat moves up.
         const jobResults = latestJobResults((await bridge.get('/api/routines').catch(() => null))?.routines || []);
         for (const [id, result] of jobResults) if (!lastTurns.get(id) || String(result.at) > String(lastTurns.get(id))) lastTurns.set(id, result.at);
@@ -278,7 +278,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           }), ...(channels ? { groups } : {}), ...(avatarStyle ? { appearance: { avatarStyle } } : {}) };
       }
       if (command === 'conversation') {
-        // `jobs: true` (contract 0.15): the phone renders turns without a
+        // `jobs: true` (contract 0.16): the phone renders turns without a
         // prompt, so scheduled-job results join the chat. Older phones never
         // send it and see what they always saw.
         const { memberID: id, jobs: withJobs = false } = memberID.extend({ jobs: z.boolean().optional() }).strict().parse(parameters);
@@ -501,7 +501,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const { linked } = await bridge.post('/api/onboarding/link', { installId });
         return { linked: linked === true };
       }
-      // Scheduled jobs (contract 0.15, ADR-0326): the member's routines.
+      // Scheduled jobs (contract 0.16, ADR-0326): the member's routines.
       if (command === 'jobs') {
         const { memberID: id } = memberID.strict().parse(parameters);
         await member(id);
