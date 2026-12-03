@@ -13,6 +13,7 @@ import { PROFILE_LIMITS, personalityFromFile } from '../../src/lib/member-shapin
 import { needsResponderPick, resolveMentions, resolveResponderRecipients } from '../../src/lib/channel-responders.js';
 import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, teamCard } from './cards.mjs';
 import { createPhoneMarketplace } from './marketplace.mjs';
+import { memberActivity } from '../member-activity.mjs';
 
 const AVATAR_BYTES = 512 * 1024;
 const PICTURE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
@@ -45,7 +46,7 @@ function phoneProfile(id, profile, context, avatar = '') {
   };
 }
 /** The phone uses the same roster, transcripts and durable queue as MCP/CLI. */
-export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {} }) {
+export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null }) {
   const bridge = createBridgeClient(origin), tools = createTools(bridge);
   // The marketplace (contract 0.5, ADR-0256): reads through this computer,
   // an Add the Squad window carries out.
@@ -257,9 +258,12 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const engines = new Map(await Promise.all(members.map(async row => [row.id, await engineStatus(row.id, channels?.agentChannelAccess?.[row.id]?.agent, harnesses)])));
         // Recency for Recent chats: the newest direct turn per member, and
         // each group's newest message (contract 0.4).
+        const previews = new Map();
         const lastTurns = new Map(await Promise.all(members.map(async row => {
           const transcript = await tools.get_conversation({ member_id: row.id, limit: 1 }).catch(() => null);
           const last = (transcript?.messages || []).at(-1);
+          // The newest message's first words, for the phone's widgets (0.19).
+          if (last?.body && (last.role === 'user' || last.completedAt)) previews.set(row.id, { from: last.role === 'user' ? 'you' : 'member', text: clip(last.body, 140) });
           return [row.id, last ? last.completedAt || last.startedAt || null : null];
         })));
         const groups = groupsOf(channels).map(group => {
@@ -268,15 +272,21 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
             lastMessageAt: last?.createdAt || null, preview: last ? { author: last.role === 'user' ? 'You' : last.authorName || last.agentId || 'Member', text: clip(last.body, 140) } : null };
         }).sort((a, b) => String(b.lastMessageAt || b.createdAt).localeCompare(String(a.lastMessageAt || a.createdAt))).slice(0, 50);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push'],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush'],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
             return { id: row.id, name: row.name || row.id, role: row.role || '', presence: row.presence || 'unknown',
               harness: typeof row.harness === 'string' ? row.harness : row.harness?.id || '',
               executionMode: remote ? 'remoteComputer' : 'workspace', computerName: remote?.label || computerName,
-              workspace: remote?.workspace || row.lastWorkspace || '', ...(engines.get(row.id) ? { engine: engines.get(row.id) } : {}), ...(avatars.has(row.id) ? { avatar: avatars.get(row.id) } : {}), ...(voices.get(row.id) ? { voice: voices.get(row.id) } : {}), ...(lastTurns.get(row.id) ? { lastMessageAt: lastTurns.get(row.id) } : {}) };
+              workspace: remote?.workspace || row.lastWorkspace || '', ...(engines.get(row.id) ? { engine: engines.get(row.id) } : {}), ...(activity.forPhone(row.id, deviceID) ? { activity: activity.forPhone(row.id, deviceID) } : {}), ...(previews.get(row.id) ? { lastMessage: previews.get(row.id) } : {}), ...(avatars.has(row.id) ? { avatar: avatars.get(row.id) } : {}), ...(voices.get(row.id) ? { voice: voices.get(row.id) } : {}), ...(lastTurns.get(row.id) ? { lastMessageAt: lastTurns.get(row.id) } : {}) };
           }), ...(channels ? { groups } : {}), ...(avatarStyle ? { appearance: { avatarStyle } } : {}) };
+      }
+      // A Live Activity's push token (contract 0.19, ADR-0329): kept by the
+      // relay, so this computer can update the activity while Squad is closed.
+      if (command === 'activity.register') {
+        const pusher = activityPush();
+        return pusher ? pusher.register(deviceID, parameters) : { registered: false, delivery: 'unavailable', reason: 'relay_off' };
       }
       if (command === 'conversation') {
         const { memberID: id } = memberID.strict().parse(parameters);
@@ -298,7 +308,10 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const recipient = await member(id);
         await requireLocalExecution(id);
         if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
-        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` });
+        // The turn that answers this is this phone's: its lock screen follows
+        // it (0.19). Said before the queue takes it, which can start the turn at once.
+        activity.expect(id, deviceID);
+        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` }).catch(failure => { activity.unexpect(id, deviceID); throw failure; });
         return { messageID: item.id, status: item.status };
       }
       if (command === 'delegate' && assignTask) {
@@ -307,8 +320,9 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         await requireLocalExecution(recipient.id);
         const context = await bridge.get('/api/ownership/context');
         if (!context.canWrite || context.state !== 'ready') throw Error('This Squad is read-only. Choose an authorized Squad on your computer before assigning work.');
+        activity.expect(recipient.id, deviceID);
         const receipt = await assignTask({ from: { id: `person:${context.actor.id}`, name: context.actor.name || 'the person' }, to: recipient,
-          title: input.title, detail: input.detail, requestId: `mobile_${deviceID}_${requestID}` });
+          title: input.title, detail: input.detail, requestId: `mobile_${deviceID}_${requestID}` }).catch(failure => { activity.unexpect(recipient.id, deviceID); throw failure; });
         return { taskID: receipt.taskId, status: receipt.status === 'done' ? 'completed' : receipt.status, assignee: recipient.id };
       }
       if (command === 'tasks' && assignTask) {
