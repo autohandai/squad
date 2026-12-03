@@ -168,7 +168,15 @@ first unlock, or sending Watch answers through a Watch app of its own
 - `bun run check:mobile` passes, including the new `check-mobile-push.mjs`
   (sealing vector shared with the Swift tests, presence, dedupe, reply only
   when asked, 410 forgets, 503 pauses).
-- Phone side and simulator proof: squad-mobile ADR-0042.
+- Phone side, simulator (squad-mobile ADR-0042, 4 December): a payload made
+  as `apnsPayload` makes it, delivered with `xcrun simctl push`, shows a Time
+  Sensitive banner with Allow and Deny; Allow and Deny each reached the
+  fixture host once as `card.act` with request id `push-<pushID>`, Squad
+  never opening. The simulator does not run the service extension for
+  `simctl push`, so the opened text was unit tested, not seen end to end.
+- Re-run on 4 December after the push-type change: API `npm test` 63 tests,
+  61 pass, 2 skipped, 0 fail; `npm run typecheck` exit 0; `bun run
+  check:mobile` passes.
 
 ## Consequences
 
@@ -190,6 +198,22 @@ first unlock, or sending Watch answers through a Watch app of its own
   a tap opens the chat.
 - A custom relay (ADR-0282) without APNs secrets pauses pushes for an hour
   after each 503.
+
+## Owner steps before this works on a real phone
+
+1. Apple Developer portal, team J59GX2DRN2: create an APNs auth key (Keys,
+   Apple Push Notifications service, both environments). Note the 10-character
+   key id and download the `.p8` once.
+2. Confirm App ID `ai.autohand.squad.mobile` has Push Notifications and Time
+   Sensitive Notifications, and that `ai.autohand.squad.mobile.notifications`
+   exists (automatic signing in the phone's release workflow should create
+   both; the CI dry run shows whether it does).
+3. In `services/squad-api`: set the secrets `APNS_KEY_ID` and
+   `APNS_PRIVATE_KEY` (the `.p8` text), apply D1 migration
+   `0008_mobile_push_tokens.sql`, deploy with `SQUAD_APNS=1`.
+4. Ship the phone build (squad-mobile ADR-0042) and follow its device check.
+   A 503 `push_unavailable` in the bridge log (`mobile.push.failed`) means the
+   key is missing; 403 from Apple means the key id, team or topic is wrong.
 
 ## What was learnt
 
