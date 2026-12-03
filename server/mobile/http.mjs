@@ -16,6 +16,8 @@ export function createMobileHTTP(service) {
       json(200, await service.packet(JSON.parse(Buffer.concat(chunks, size).toString('utf8'))));
     } catch (failure) { if (!res.headersSent && !res.destroyed) json(failure.status || 401, { error: 'The encrypted request could not be accepted.' }); }
   });
-  server.headersTimeout = 10000; server.requestTimeout = 15000; server.keepAliveTimeout = 5000;
+  // A phone refreshes Home every eight seconds; at five seconds every one of
+  // those opened a new connection (ADR-0320). Thirty keeps it open between them.
+  server.headersTimeout = 10000; server.requestTimeout = 15000; server.keepAliveTimeout = 30000;
   return server;
 }
