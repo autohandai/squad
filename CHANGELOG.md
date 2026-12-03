@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **Send photos and files to members from your iPhone.** Share a screenshot, a photo, a PDF or a text file from any app, or attach one in a member or group chat, and the member gets it the way it would from this Mac: photos as images it can see, PDFs and text as files it can open. Files arrive in small encrypted pieces over Wi-Fi or the relay and resume where they stopped if the connection drops, so nothing is sent twice. Up to 10 files a message, 25 MB each; zips, Office files and videos aren't taken from the phone. The chat on the phone shows what you sent with each message.
 - **Start Squad as a web server with `squad server`.** `squad server`, `squad server-status` and `squad server-stop` are new names for `squad serve`, `serve-status` and `serve-stop`: the bridge and web app on http://127.0.0.1:19821, without the desktop window. The guide has a section on it.
 - **A leader can set a member's permissions itself.** A member with Manage the team (Chief of Staff by default) can now set another member to Ask me first, Play it safe or Act on its own, and turn its Manage the team and connectors on or off, through the new `squad_set_member_permissions` tool, the same three switches as the Permissions menu. Before, only the menu could. A member never hands out more than it has itself without asking you first.
 - **Group chats hold up to 30 members**, up from 20.

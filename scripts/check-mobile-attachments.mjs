@@ -166,6 +166,11 @@ try {
   console.log(`uploaded ${image.length} + ${pdf.length} bytes; largest packet ${largest} bytes`);
   assert.ok(largest < 128 * 1024);
   assert.equal(photo.mime, 'image/png'); assert.equal(report.mime, 'application/pdf'); assert.equal(report.kind, 'file');
+  // Throughput on the local route: a 4 MB photo-sized file, chunk after chunk.
+  const large = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(4 * 1024 * 1024 - 4)]);
+  const started = performance.now(), big = await upload('large.jpg', 'image/jpeg', large), seconds = (performance.now() - started) / 1000;
+  console.log(`4 MB upload over the local route: ${Math.ceil(large.length / CHUNK_BYTES)} chunks in ${seconds.toFixed(2)} s (${(large.length / 1048576 / seconds).toFixed(1)} MB/s)`);
+  assert.equal(big.size, large.length);
   const zip = await request('attachment.begin', { uploadID: randomUUID(), name: 'site.zip', contentType: 'application/zip', size: 10, sha256: sha(Buffer.from('x')) });
   assert.equal(zip.ok, false); assert.match(zip.error, /Zip/);
 
