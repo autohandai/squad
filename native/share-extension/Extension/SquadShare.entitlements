@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Squad Share.appex (ADR-0323). App extensions must be sandboxed. The
+     extension reaches Squad's bridge on loopback and reads one file: the
+     web-server record Squad writes on start, to learn the bridge's port.
+     No keychain, no App Group, no account token. -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.security.network.client</key><true/>
+  <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+  <array>
+    <string>/.autohand/squad/web-server.json</string>
+  </array>
+</dict>
+</plist>
