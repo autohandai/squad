@@ -170,7 +170,9 @@ console.log(JSON.stringify({type:'turn.completed'}));
   // 1. Bytes per refresh: an older phone (no since), a first sync, nothing changed, and one change.
   const commands = [['snapshot', {}], ['inbox', {}], ['conversation', { memberID: long }], ['group.conversation', { groupID: groups[0] }], ['announcements', { appVersion: '0.3.0' }]];
   const etags = {};
-  for (const route of [local, relay]) {
+  // A computer before 0.15 (for an interleaved before run) gets no `since`.
+  const syncs = snapshot.capabilities.includes('sync');
+  for (const route of syncs ? [local, relay] : []) {
     for (const [command, parameters] of commands) {
       const old = await request(route, command, parameters);
       const first = await request(route, command, { ...parameters, since: '' });
@@ -184,7 +186,7 @@ console.log(JSON.stringify({type:'turn.completed'}));
   await waitDone(long, 31, 'One more: can you summarise where we landed?');
   const at = new Date().toISOString();
   await bridge.api('/api/channels/sync', 'PUT', { messages: { [groups[0]]: [{ id: `bench-new-${randomUUID()}`, role: 'user', body: 'Thanks all, shipping at four.', authorName: 'You', status: 'complete', createdAt: at, updatedAt: at }] } });
-  for (const route of [local, relay]) {
+  for (const route of syncs ? [local, relay] : []) {
     for (const [command, parameters] of commands) {
       const old = await request(route, command, parameters);
       const changed = await request(route, command, { ...parameters, since: etags[`${route.kind}:${command}`] ?? '' });
@@ -217,7 +219,7 @@ console.log(JSON.stringify({type:'turn.completed'}));
     }
     return totals;
   }
-  for (const synced of [false, true]) {
+  for (const synced of syncs ? [false, true] : [false]) {
     const totals = await session(synced);
     results.session.push({ synced, seconds: SESSION_SECONDS, ...totals });
     console.log(`\n${SESSION_SECONDS} s with a chat open (${synced ? 'incremental sync' : 'before: whole replies'}): ${totals.requests} requests, received ${kb(totals.received)}, sent ${kb(totals.sent)}`);
