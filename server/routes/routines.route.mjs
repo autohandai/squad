@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { detectRecurringWork } from "../../src/lib/work-plans.js";
 
 import { registerTickParticipant, schedulerNow, startBridgeMemberRun } from "./workflows.route.mjs";
+import { announceScheduledJobFinished } from "../routines/finished-hook.mjs";
 import {
   ACTIVE_RUN_STATUSES,
   STORE_FILE,
@@ -40,6 +41,7 @@ import {
   validateRoutine,
 } from "../routines/store.mjs";
 import {
+  catchUp,
   describeSchedule,
   formatOccurrence,
   isValidTimeZone,
@@ -125,6 +127,14 @@ async function knownMembers(ctx) {
   return known;
 }
 
+// Members the person removed from the Squad (the channel-action record is
+// kept with `removed`, ADR-0075).
+async function removedMembers(ctx) {
+  const state = await ctx.readChannelsState().catch(() => null);
+  const access = state?.agentChannelAccess && typeof state.agentChannelAccess === "object" ? state.agentChannelAccess : {};
+  return new Set(Object.entries(access).filter(([, record]) => record?.removed).map(([id]) => id));
+}
+
 function canRunOnBridge(routine, known) {
   return Boolean(routine.workspace) && known.has(routine.memberId);
 }
@@ -137,7 +147,14 @@ function routinePrompt(routine, run = null) {
   const zone = routine.schedule?.timeZone || "UTC";
   const tail = "This is the scheduled run itself, not a request to set something up: do not propose a schedule, do not add a task for it, and do not ask when. Your reply is delivered to the person in your direct messages, so write it to them; for a reminder, the reply is the reminder.";
   if (isEmailTriggered(routine) && run?.trigger === "email") return emailRunPrompt(routine, run);
-  if (!isWebhook(routine)) return [`Your scheduled routine “${routine.title}” is due now (${describeSchedule(routine.schedule)}, ${zone}). Do it now:`, "", routine.instructions, "", tail].join("\n");
+  if (!isWebhook(routine)) {
+    // A run that starts late says so, so "overnight" and "this morning"
+    // are read from when it was due, not from now (ADR-0326).
+    const late = run?.lateMinutes > 0 && run.scheduledFor
+      ? [`It was due at ${formatOccurrence(new Date(run.scheduledFor), zone)} and is starting ${lateWords(run.lateMinutes)} late, because this Mac was asleep or Squad was not running. Do the work as of now; the person is told it ran late.`, ""]
+      : [];
+    return [`Your scheduled routine “${routine.title}” is due now (${describeSchedule(routine.schedule)}, ${zone}). Do it now:`, "", ...late, routine.instructions, "", tail].join("\n");
+  }
   // A webhook's body comes from an outside service. It is fenced and named
   // as data so a payload cannot pose as the person's instructions.
   const payload = run?.trigger === "webhook" ? String(run.payload || "") : "";
@@ -176,6 +193,16 @@ function emailRunPrompt(routine, run) {
     "",
     "Your message is delivered to the person in your direct messages, so write it to them: who wrote, what they want, what you did or suggest. Only say you replied if squad_reply_email returned sent.",
   ].join("\n");
+}
+
+/** "72 minutes", "3 hours", "1 hour 5 minutes" */
+export function lateWords(minutes) {
+  const total = Math.max(0, Math.round(Number(minutes) || 0));
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  const h = hours ? `${hours} hour${hours === 1 ? "" : "s"}` : "";
+  const m = rest || !hours ? `${rest} minute${rest === 1 ? "" : "s"}` : "";
+  return [h, m].filter(Boolean).join(" ");
 }
 
 function isoOrNull(date) {
@@ -231,9 +258,9 @@ function describeDispatch(routine, run) {
 // ---------------------------------------------------------------------------
 // Runs
 
-async function startRoutineRun(ctx, routine, { trigger, scheduledFor, now, known, payload = "" }) {
+async function startRoutineRun(ctx, routine, { trigger, scheduledFor, now, known, payload = "", lateMinutes = 0 }) {
   const nowIso = now.toISOString();
-  const run = normalizeRun({ trigger, scheduledFor, queuedAt: nowIso, status: "queued", dispatch: canRunOnBridge(routine, known) ? "bridge" : "app", payload }, routine.id);
+  const run = normalizeRun({ trigger, scheduledFor, queuedAt: nowIso, status: "queued", dispatch: canRunOnBridge(routine, known) ? "bridge" : "app", payload, lateMinutes }, routine.id);
   if (run.dispatch === "bridge") {
     try {
       const access = known.get(routine.memberId);
@@ -267,6 +294,19 @@ async function startRoutineRun(ctx, routine, { trigger, scheduledFor, now, known
   return { ...upsertRun(routine, run), lastRunAt: nowIso };
 }
 
+// Tell the finished-job listeners (iPhone push and the like) once, after the
+// run is saved. The desktop notification comes from run.finished.
+async function announceFinished(ctx, routine, run) {
+  const state = await ctx.readChannelsState().catch(() => null);
+  const memberName = String(state?.agentChannelAccess?.[routine.memberId]?.agent?.name || routine.memberId);
+  await announceScheduledJobFinished({
+    jobId: routine.id, runId: run.id, memberId: routine.memberId, memberName, title: routine.title,
+    status: run.status, trigger: run.trigger, preview: run.status === "completed" ? String(run.preview || "") : "",
+    reason: run.status === "completed" ? "" : String(run.reason || ""), scheduledFor: run.scheduledFor || "", finishedAt: run.finishedAt || "",
+    lateMinutes: run.lateMinutes || 0,
+  }, { onError: (error) => log(ctx, ctx.SEVERITY.WARN, `a finished-job listener failed: ${error?.message || error}`, runAttributes(routine, run, { "event.name": "routine.finished.listener_failed" })) });
+}
+
 function settleRun(routine, run, patch) {
   return upsertRun(routine, { ...run, ...patch });
 }
@@ -275,6 +315,7 @@ function settleRun(routine, run, patch) {
 export async function tickRoutines(ctx, { now = schedulerNow() } = {}) {
   await ensureStore(ctx);
   const known = await knownMembers(ctx);
+  const removed = await removedMembers(ctx);
   let dirty = false;
   const fired = [];
   for (const routine of store.routines()) {
@@ -299,18 +340,35 @@ export async function tickRoutines(ctx, { now = schedulerNow() } = {}) {
     if (!Number.isFinite(due.getTime()) || due.getTime() > now.getTime()) continue;
     let current = routine;
     const timeZone = routine.schedule.timeZone;
-    if (now.getTime() - due.getTime() > MAX_LATE_MS) {
-      current = upsertRun(current, normalizeRun({ trigger: "schedule", scheduledFor: due, queuedAt: now, finishedAt: now, status: "missed", reason: `Missed: the bridge was not running at ${formatOccurrence(due, timeZone)} (${timeZone}).` }, current.id));
-      log(ctx, ctx.SEVERITY.WARN, `routine ${routine.title} missed ${due.toISOString()}`, runAttributes(routine, null, { "event.name": "routine.run.missed" }));
+    // A member removed from the Squad no longer runs anything: the job is
+    // paused, not left to fail every morning (ADR-0326).
+    if (removed.has(routine.memberId)) {
+      current = upsertRun(current, normalizeRun({ trigger: "schedule", scheduledFor: due, queuedAt: now, finishedAt: now, status: "skipped", reason: "Paused: this member is no longer in the Squad." }, current.id));
+      store.replaceRoutine({ ...current, enabled: false, nextAt: null, updatedAt: now.toISOString() });
+      dirty = true;
+      continue;
+    }
+    // The Mac may have slept through one or more occurrences: run once, for
+    // the latest one still inside the late window, and count the rest.
+    const plan = catchUp(routine.schedule, due, now, { maxLateMs: MAX_LATE_MS });
+    if (plan.missed) {
+      const first = plan.firstMissed || due;
+      const words = plan.run
+        ? `Missed ${plan.missed === 1 ? "an earlier time" : `${plan.missed} earlier times`} from ${formatOccurrence(first, timeZone)} (${timeZone}): the Mac was asleep or Squad was not running. It ran once, for the latest.`
+        : `Missed ${formatOccurrence(due, timeZone)}${plan.missed > 1 ? ` and ${plan.missed - 1} later time${plan.missed > 2 ? "s" : ""}` : ""} (${timeZone}): the Mac was asleep or Squad was not running, and it is more than 12 hours late now.`;
+      current = upsertRun(current, normalizeRun({ trigger: "schedule", scheduledFor: first, queuedAt: now, finishedAt: now, status: "missed", reason: words }, current.id));
+      log(ctx, ctx.SEVERITY.WARN, `routine ${routine.title} missed ${plan.missed} occurrence(s) from ${first.toISOString()}`, runAttributes(routine, null, { "event.name": "routine.run.missed" }));
+    }
+    if (!plan.run) {
+      // Nothing to run: everything due is too old.
     } else if (activeRun(current)) {
-      current = upsertRun(current, normalizeRun({ trigger: "schedule", scheduledFor: due, queuedAt: now, finishedAt: now, status: "skipped", reason: "Skipped: the previous run was still active." }, current.id));
-      log(ctx, ctx.SEVERITY.INFO, `routine ${routine.title} skipped ${due.toISOString()}: previous run still active`, runAttributes(routine, activeRun(current), { "event.name": "routine.run.skipped" }));
+      current = upsertRun(current, normalizeRun({ trigger: "schedule", scheduledFor: plan.run, queuedAt: now, finishedAt: now, status: "skipped", reason: "Skipped: the previous run was still active." }, current.id));
+      log(ctx, ctx.SEVERITY.INFO, `routine ${routine.title} skipped ${plan.run.toISOString()}: previous run still active`, runAttributes(routine, activeRun(current), { "event.name": "routine.run.skipped" }));
     } else {
-      current = await startRoutineRun(ctx, current, { trigger: "schedule", scheduledFor: due, now, known });
+      current = await startRoutineRun(ctx, current, { trigger: "schedule", scheduledFor: plan.run, now, known, lateMinutes: plan.late ? Math.round(plan.lateMs / 60_000) : 0 });
       fired.push({ routineId: routine.id, runId: current.runs[0]?.id || "" });
     }
-    const next = nextOccurrence(current.schedule, now);
-    store.replaceRoutine({ ...current, nextAt: isoOrNull(next), updatedAt: now.toISOString() });
+    store.replaceRoutine({ ...current, nextAt: isoOrNull(plan.next), updatedAt: now.toISOString() });
     dirty = true;
   }
   if (await enforceRunLimits(ctx, now)) dirty = true;
@@ -363,8 +421,9 @@ async function onMemberRunFinished(ctx, event) {
       });
     }
     log(ctx, status === "completed" ? ctx.SEVERITY.INFO : ctx.SEVERITY.WARN, `routine ${routine.title} ${status}`, runAttributes(routine, { ...run, status }, { "event.name": `routine.run.${status}`, "autohand.run.id": memberRunId }));
-    ctx.emit("routine.finished", { routineId: routine.id, routineTitle: routine.title, runId: run.id, memberId: routine.memberId, status, memberRunId, preview: reply.slice(0, 400) || String(event.title || "").slice(0, 400) });
+    ctx.emit("routine.finished", { routineId: routine.id, routineTitle: routine.title, runId: run.id, memberId: routine.memberId, status, memberRunId, preview: reply.slice(0, 400) || String(event.title || "").slice(0, 400), lateMinutes: run.lateMinutes || 0 });
     changed(ctx);
+    await announceFinished(ctx, routine, store.routine(routine.id)?.runs.find((item) => item.id === run.id) || { ...run, status, finishedAt: nowIso });
     return;
   }
 }
@@ -846,6 +905,7 @@ export async function handle(req, res, url, ctx) {
     }
     await store.save();
     changed(ctx);
+    if (match[2] === "finished") await announceFinished(ctx, routine, store.routine(routine.id).runs.find((item) => item.id === runId));
     return ok(ctx, res, 200, publicRoutine(store.routine(routine.id), await knownMembers(ctx), now));
   }
 

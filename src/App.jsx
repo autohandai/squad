@@ -6,7 +6,7 @@ import { currentOwnership, ownedBroadcastName, physicalStorageKey } from "@/lib/
 import { QuickChatPanel } from "@/components/chat/QuickChatPanel";
 import { QuickChatPreferences, saveQuickChatSettings } from "@/components/settings/QuickChatPreferences";
 import { BackupSettings } from "@/components/settings/BackupSettings";
-import React, { Fragment, Suspense, createContext, lazy, memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import React, { Fragment, Suspense, createContext, lazy, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useProjectObserver } from "@/lib/use-project-observer";
 import { onDesktopMenu } from "@/lib/desktop-menu";
 import { isSystemResetPending, pendingSystemReset, allowsPendingResetRequest } from "@/lib/system-reset";
@@ -35,7 +35,7 @@ import { SendButton } from "@/components/chat/SendButton";
 import { MarketplaceSuggestions } from "@/components/marketplace/MarketplaceSuggestions";
 import { spotRecipes } from "@/lib/recipe-observations";
 import { MemberReplyThread, useMemberThreadSummaries } from "@/components/chat/MemberReplyThread";
-import { automationAgenda, reconcileAutomationReplies } from "@/lib/automation-agenda";
+import { automationAgenda, automationReplyLabel, reconcileAutomationReplies } from "@/lib/automation-agenda";
 import { normalizeChannelGoal } from "@/lib/channel-goals";
 import { KeepWorkingSwitch } from "@/components/members/KeepWorkingSwitch";
 import { AgendaLine } from "@/components/chat/AgendaLine";
@@ -374,6 +374,7 @@ import { beginBreak, endBreak, isOnBreak, memberAvailability } from "@/lib/membe
 import { briefingContext, buildBriefing, hasNews } from "@/lib/member-briefing";
 import { applyProposal, normalizeMemoryEntries, proposalSummary, reviewMember } from "@/lib/chief-of-staff";
 import { bridgeStatusLine, presencePollInterval } from "@/lib/bridge-status";
+import { bridgeBusy, keepIfSame, setPulseBusy, setPulseLive, startPacedPoll, wakePolls } from "@/lib/bridge-pace";
 import { takeTable } from "@/lib/markdown-table";
 import { MEMBER_DESIGNER_ID, editDraftRole } from "@/lib/member-draft";
 import { parseLocalJson, writeLocalJson, compactChannelMessagesCache, isStorageQuotaError } from "@/lib/local-cache";
@@ -443,6 +444,7 @@ import { SettingsShell, SettingsSectionHeader } from "@/components/settings/Sett
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { isNoTextReply, isRecoveryNotice, withoutRecoveryNotices, withoutReflectionPreamble, recoverCompletedHandoffParents, recoverInterruptedChats, recoverInterruptedHandoffs, recoverOrphanedChats, restoreRepliesFromRuns, settleChannelReplies } from "@/lib/chat-recovery";
 import { getAttentionBadgeClient } from "@/lib/attention-badge";
+import { CONTINUE_ROUTE, activeChatForRoute, chatContinuityPayload, continuityDestination, continuityFromRoute, getChatContinuityClient, isContinueRoute, messageElementIds, messageInView, turnIdForMessage } from "@/lib/chat-continuity";
 import { ActivityFeed } from "@/components/activity/ActivityFeed";
 import { DefaultWorkspaceConsent } from "@/components/chat/DefaultWorkspaceConsent";
 import { CanvasList } from "@/components/canvases/CanvasList";
@@ -1384,6 +1386,8 @@ const MISSION_CONTROL_ROUTE = "/work";
 const LEGACY_WORK_ROUTE = "/mission-control";
 const SQUAD_DIRECTORY_ROUTE = "/squad";
 const CHANNELS_ROUTE = "/channels";
+// How many of a chat's newest messages mount in its first frame (ADR-0328).
+const CHAT_OPEN_TAIL = 24;
 /** One shared empty list, so `x || NO_ITEMS` keeps memoised values stable. */
 const NO_ITEMS = Object.freeze([]);
 // Channel sync (issues #86, #87): changed messages only, coalesced, and split
@@ -5493,13 +5497,15 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     void loadNotifications();
-    const interval = window.setInterval(() => {
-      if (cancelled) return;
-      void loadNotifications(newestNotificationAt(notificationsRef.current));
-    }, NOTIFICATION_POLL_MS);
+    // A notification is posted on a bridge event, which wakes this poll; at
+    // rest it otherwise waits longer than 10 s (ADR-0322).
+    const stop = startPacedPoll(() => {
+      if (cancelled) return undefined;
+      return loadNotifications(newestNotificationAt(notificationsRef.current));
+    }, NOTIFICATION_POLL_MS, { immediate: false });
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      stop();
     };
   }, [loadNotifications]);
 
@@ -5591,8 +5597,18 @@ function App() {
     if (!requestedMessageId) return;
     const path = route.split("?")[0];
     if (path !== "/conversations/new" && !path.startsWith(`${CHANNELS_ROUTE}/`)) return;
-    const selector = `[data-message-id="${CSS.escape(requestedMessageId)}"]`;
-    highlightSearchHit(() => document.querySelector(selector)?.closest("article") || document.querySelector(selector));
+    // A chat continued from the iPhone (ADR-0327) names a member turn by its
+    // request id, which this window draws as `<id>-u` and `<id>-a`; the
+    // transcript holding it may still be arriving, so this looks for longer.
+    const memberId = new URLSearchParams(route.split("?")[1] || "").get("member") || "";
+    highlightSearchHit(() => {
+      const ids = messageElementIds(requestedMessageId, searchStateRef.current.messagesByAgent?.[memberId]);
+      for (const id of ids.length ? ids : [requestedMessageId]) {
+        const element = document.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+        if (element) return element.closest("article") || element;
+      }
+      return null;
+    }, { attempts: 100 });
     const next = routeWithParams(route, { message: null });
     window.history.replaceState({}, "", next);
     setRoute(next);
@@ -6455,7 +6471,13 @@ function App() {
       source.addEventListener("relay.status", () => void refreshRelayStatus());
       source.addEventListener("relay.presence", () => void refreshRelayStatus());
     }
-    return () => source.close();
+    // The pace of every mirror poll (ADR-0322): while this stream is open the
+    // polls rest between changes, and `state.changed` wakes them all. A
+    // (re)opened stream may have missed a change, so it wakes them too.
+    source.addEventListener("open", () => { setPulseLive(true); wakePolls("stream-open"); });
+    source.addEventListener("error", () => setPulseLive(false));
+    source.addEventListener("state.changed", () => wakePolls("changed"));
+    return () => { setPulseLive(false); source.close(); };
   }, [relayConfig.enabled, reloadChannelsFromBridge, refreshRelayStatus,vaultRequests.reload, loadNotificationSettings]);
 
   const relayWorkspaces = useMemo(
@@ -6504,7 +6526,7 @@ function App() {
           })
         );
       }
-      setPresenceMap(presence);
+      setPresenceMap(keepIfSame(presence));
       setBridgeReachable(true);
       // A reply this page is not streaming, for a member the bridge says is
       // not running anything, has ended without its final update.
@@ -6520,6 +6542,22 @@ function App() {
     const timer = window.setInterval(loadPresence, presencePollInterval(bridgeReachable));
     return () => window.clearInterval(timer);
   }, [loadPresence, bridgeReachable]);
+  // Whether anything is in flight decides the pace of the mirror polls
+  // (ADR-0322). Presence keeps its own 10 s poll, so a member that starts
+  // working without any request (a timed goal step) still hurries them.
+  const pulseInputsRef = useRef({});
+  pulseInputsRef.current = { presence: presenceMap, runs, extra: channelPurposeRunning };
+  useEffect(() => {
+    setPulseBusy(() => bridgeBusy({
+      ...pulseInputsRef.current,
+      streams: [...chatMembersRef.current.values()].filter((count) => count > 0).length + channelStreamsRef.current.size,
+    }));
+    return () => setPulseBusy(null);
+  }, []);
+  const pulseBusyNow = bridgeBusy({ presence: presenceMap, runs, extra: channelPurposeRunning });
+  useEffect(() => {
+    if (pulseBusyNow) wakePolls("busy");
+  }, [pulseBusyNow]);
   // The bridge was away and is back (ADR-0123): re-read the runtime so the
   // recovery keyed on serverStartedAt runs, and note how long it was gone.
   const bridgeAwaySinceRef = useRef(0);
@@ -6552,7 +6590,7 @@ function App() {
     try {
       const data = await api("/api/goals");
       const goals = Array.isArray(data) ? data : data?.goals || [];
-      setMemberGoals(goals);
+      setMemberGoals(keepIfSame(goals));
       setMemberGoalsError("");
       setMessagesByAgent((current) => reconcileGoalMessages(current, goals, membersRef.current, localeResolution.locale));
       return goals;
@@ -6568,8 +6606,8 @@ function App() {
   const refreshMemberQueues = useCallback(async () => {
     const data = await api("/api/queues");
     const queues = data?.queues || {};
-    setMemberQueues(queues);
-    setMemberContext(data?.context || {});
+    setMemberQueues(keepIfSame(queues));
+    setMemberContext(keepIfSame(data?.context || {}));
     setMessagesByAgent((current) => reconcileQueueMessages(current, queues, membersRef.current, localeResolution.locale));
     return queues;
   }, [localeResolution.locale]);
@@ -6605,9 +6643,9 @@ function App() {
       ]);
       pending = false;
     }
-    void pollMemberWork();
-    const timer = window.setInterval(pollMemberWork, 2500);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    // Every 2.5 s while anything is in flight; at rest, on change (ADR-0322).
+    const stop = startPacedPoll(pollMemberWork, 2500);
+    return () => { cancelled = true; stop(); };
   }, [refreshMemberGoals, refreshMemberQueues, localeResolution.locale]);
 
   async function controlMemberGoal(action, goal) {
@@ -6679,7 +6717,7 @@ function App() {
       try {
         const data = await api("/api/runs");
         if (!cancelled) {
-          setRuns(data);
+          setRuns(keepIfSame(data));
           setRunsError("");
           applyReceiptsFromRuns(data);
           // Channel replies whose stream this page lost (reload, restart)
@@ -6693,11 +6731,11 @@ function App() {
         }
       }
     }
-    loadRuns();
-    const timer = window.setInterval(loadRuns, 1800);
+    // Every 1.8 s while anything is in flight; at rest, on change (ADR-0322).
+    const stop = startPacedPoll(loadRuns, 1800);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
     };
   }, []);
 
@@ -7131,6 +7169,93 @@ function App() {
     }
     document.title = `${inboxCount ? `(${inboxCount}) ` : ""}${page ? `${page} · ` : ""}Autohand Squad`;
   }, [route, channels, agents, inboxCount]);
+  // Handoff between Mac and iPhone (ADR-0327). The chat on screen in this
+  // window is advertised to the person's iPhone, and `/continue?…` is a chat
+  // arriving from it, which lands on the chat and message it names.
+  const chatContinuity = useMemo(() => getChatContinuityClient(), []);
+  const [phonePairing, setPhonePairing] = useState(null);
+  const [continuityNotice, setContinuityNotice] = useState("");
+  const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
+  const [readingMessageId, setReadingMessageId] = useState("");
+  const activeChat = useMemo(() => activeChatForRoute(route, { agents, channels, activeAgentId }), [route, agents, channels, activeAgentId]);
+  const activeChatKey = activeChat ? `${activeChat.kind}:${activeChat.chatId}` : "";
+  const continuing = isContinueRoute(route);
+  useEffect(() => {
+    const onVisibility = () => setPageVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  // This computer's pairing id, and whether a phone is paired at all. Asked
+  // again when the chat changes, so a phone paired a minute ago counts.
+  useEffect(() => {
+    if (!(chatContinuity || continuing) || !bridgeAnswered || runtime?.bridgeUnavailable || runtime?.account?.signedIn !== true) return undefined;
+    let cancelled = false;
+    api("/api/mobile/status")
+      .then((status) => { if (!cancelled) setPhonePairing({ computerId: String(status?.computerID || ""), computerName: String(status?.computerName || ""), paired: (status?.devices || []).length > 0 }); })
+      .catch(() => { if (!cancelled) setPhonePairing((current) => current || { computerId: "", computerName: "", paired: false }); });
+    return () => { cancelled = true; };
+  }, [chatContinuity, continuing, bridgeAnswered, runtime?.bridgeUnavailable, runtime?.account?.signedIn, activeChatKey]);
+  useEffect(() => {
+    if (!continuing) return;
+    const land = (target, notice) => {
+      setContinuityNotice(notice);
+      window.history.replaceState({ squadOwnership: currentOwnership()?.storageKey }, "", target);
+      setRoute(target);
+    };
+    const request = continuityFromRoute(route);
+    if (!request) { land("/conversations/new", ""); return; }
+    // Decided once this window knows its members, its group chats and
+    // which computer it is.
+    if (!phonePairing || !channelsBridgeReady || !setupSnapshot) return;
+    const destination = continuityDestination(request, { computerId: phonePairing.computerId, agents, channels });
+    land(destination.route || "/conversations/new", destination.notice);
+  }, [continuing, route, phonePairing, channelsBridgeReady, setupSnapshot, agents, channels]);
+  // The lowest message in view is the one being read. Measured after a
+  // scroll settles or a message arrives, never on a timer.
+  const activeChatMessageCount = activeChat ? (activeChat.kind === "member" ? messagesByAgent[activeChat.chatId] : messagesByChannel[activeChat.chatId])?.length || 0 : 0;
+  useEffect(() => {
+    if (!chatContinuity || !activeChatKey) { setReadingMessageId(""); return undefined; }
+    let timer = 0;
+    const measure = () => {
+      timer = 0;
+      const nodes = [...document.querySelectorAll("main [data-message-id]")];
+      const scroller = nodes.length ? nearestScrollParent(nodes.at(-1)) : null;
+      const frame = scroller?.getBoundingClientRect() || { top: 0, bottom: window.innerHeight };
+      setReadingMessageId(messageInView(
+        nodes.map((node) => { const box = node.getBoundingClientRect(); return { id: node.dataset.messageId || "", top: box.top, bottom: box.bottom }; }),
+        { top: Math.max(0, frame.top), bottom: Math.min(window.innerHeight, frame.bottom) },
+      ));
+    };
+    const schedule = () => { if (!timer) timer = window.setTimeout(measure, 400); };
+    schedule();
+    document.addEventListener("scroll", schedule, { capture: true, passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("scroll", schedule, { capture: true });
+      window.removeEventListener("resize", schedule);
+    };
+  }, [chatContinuity, activeChatKey, activeChatMessageCount]);
+  const readingTurnId = useMemo(() => {
+    if (!activeChat || !readingMessageId) return "";
+    if (activeChat.kind === "group") return readingMessageId;
+    return turnIdForMessage((messagesByAgent[activeChat.chatId] || []).find((message) => message.id === readingMessageId) || { id: readingMessageId });
+  }, [activeChat, readingMessageId, messagesByAgent]);
+  useEffect(() => {
+    if (!chatContinuity) return;
+    const open = pageVisible && bridgeAnswered && !runtime?.bridgeUnavailable && runtime?.account?.signedIn === true && phonePairing?.paired;
+    const payload = open && activeChat
+      ? chatContinuityPayload({ computerId: phonePairing.computerId, computerName: phonePairing.computerName, kind: activeChat.kind, chatId: activeChat.chatId, messageId: readingTurnId })
+      : null;
+    // Chat keeps working if macOS refuses; the next change tries again.
+    void chatContinuity.set(payload ? { ...payload, title: activeChat.title } : null).catch(() => {});
+  }, [chatContinuity, pageVisible, bridgeAnswered, runtime?.bridgeUnavailable, runtime?.account?.signedIn, phonePairing, activeChat, readingTurnId]);
+  useEffect(() => {
+    if (!continuityNotice || continuing) return undefined;
+    const timer = window.setTimeout(() => setContinuityNotice(""), 12000);
+    return () => window.clearTimeout(timer);
+  }, [continuityNotice, continuing]);
+
   const attentionBadge = useMemo(() => getAttentionBadgeClient(), []);
   useEffect(() => {
     if (!attentionBadge || !bridgeAnswered || runtime?.bridgeUnavailable) return;
@@ -9166,12 +9291,13 @@ function App() {
         busy = false;
       }
     }
-    void poll();
-    const timer = window.setInterval(poll, WORKFLOW_POLL_MS);
+    // A step waiting for this window is saved by the bridge, which wakes this
+    // poll at once; at rest it otherwise waits longer (ADR-0322).
+    const stop = startPacedPoll(poll, WORKFLOW_POLL_MS);
     window.addEventListener("focus", poll);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
       window.removeEventListener("focus", poll);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9183,7 +9309,7 @@ function App() {
   const dispatchedRoutineRunsRef = useRef(new Set());
   const loadMemberWork = useCallback(async () => {
     const work = await api("/api/work");
-    setWorkTasks(Array.isArray(work.tasks) ? work.tasks : []);
+    setWorkTasks(keepIfSame(Array.isArray(work.tasks) ? work.tasks : []));
     setDeletedTaskIds(current => {
       const next = new Set([...current, ...(work.deletedTaskIds || [])]);
       return next.size === current.size ? current : next;
@@ -9192,10 +9318,10 @@ function App() {
   useEffect(() => {
     let busy = false;
     const refresh = async () => { if (busy) return; busy = true; try { await loadMemberWork(); } catch { /* Retain the last confirmed work plan while disconnected. */ } finally { busy = false; } };
-    void refresh();
-    const timer = window.setInterval(refresh, 5000);
+    // Every 5 s while anything is in flight; at rest, on change (ADR-0322).
+    const stop = startPacedPoll(refresh, 5000);
     window.addEventListener("focus", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+    return () => { stop(); window.removeEventListener("focus", refresh); };
   }, [loadMemberWork]);
   const loadRoutines = useCallback(async () => {
     let [list, proposals] = await Promise.all([api("/api/routines"), api("/api/routines/proposals?status=proposed"), loadMemberWork().catch(() => null)]);
@@ -9269,12 +9395,13 @@ function App() {
         busy = false;
       }
     }
-    void poll();
-    const timer = window.setInterval(poll, ROUTINE_POLL_MS);
+    // A run queued for this window is saved by the bridge, which wakes this
+    // poll at once; at rest it otherwise waits longer (ADR-0322).
+    const stop = startPacedPoll(poll, ROUTINE_POLL_MS);
     window.addEventListener("focus", poll);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
       window.removeEventListener("focus", poll);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -10504,6 +10631,10 @@ function App() {
             <LegacyImportNotice api={api} onOpenBackups={() => openSettings("backups")} />
             {updateScreen.open ? <UpdateScreen updates={updates} operation={updatesUpgradeResult} error={updatesError} requested={updateScreen.pending} onRetry={() => void installUpdate()} onDownload={() => { setUpdateScreen({ open: false, pending: false }); void upgradeApp(); }} onOpenReleases={openReleasePage} onClose={() => { setUpdateScreen({ open: false, pending: false }); setUpdatesError(""); }} /> : null}
             {bridgeLine ? <div role="status" aria-live="polite" data-testid="bridge-status" className="px-6 py-2 text-xs text-muted-foreground">{bridgeLine}</div> : null}
+            {continuityNotice ? <div role="status" className="flex items-start gap-3 px-6 py-2 text-sm text-muted-foreground" data-testid="chat-continuity-notice">
+              <span className="min-w-0 flex-1">{continuityNotice}</span>
+              <Button type="button" variant="ghost" size="icon-sm" className="size-6 shrink-0" aria-label="Dismiss" onClick={() => setContinuityNotice("")}><X className="size-3.5" /></Button>
+            </div> : null}
             {exportNotice ? <div role={exportNotice.error ? "alert" : "status"} className={`flex items-start gap-3 px-6 py-2 text-sm ${exportNotice.error ? "text-destructive" : "text-muted-foreground"}`} data-testid="text-export-status">
               <span className="min-w-0 flex-1">{exportNotice.message}</span>
               <Button type="button" variant="ghost" size="icon-sm" className="size-6 shrink-0" aria-label="Dismiss export status" onClick={() => setExportNotice(null)}><X className="size-3.5" /></Button>
@@ -10571,6 +10702,10 @@ function App() {
                   </>
                 }
               />
+            ) : routePath === CONTINUE_ROUTE ? (
+              <section className="mx-auto max-w-2xl px-6 py-12">
+                <p className="text-sm text-muted-foreground" role="status" data-testid="chat-continuity-opening">Opening the chat from your iPhone…</p>
+              </section>
             ) : routePath === "/messages/new" ? (
               <ConversationComposer agents={agents} channels={channels.filter(channel => !isGroupChat(channel))} presenceFor={entryFor} onOpenChannel={(channel) => navigate(channelsPath(channel.id))} api={api} avatarStyle={avatarStyle} onOpenListing={openMarketplaceListing} renderAvatar={(agent, className) => <AgentAvatar agent={agent} className={className} />} onStart={startConversation} onCancel={() => navigate(squadDirectoryPath())} />
             ) : routePath === "/memory" ? (
@@ -14741,6 +14876,14 @@ function Conversation({
   const computerEvidenceByMessage = useMemo(() => new Map(visibleMessages.map((message) => [message.id, evidenceForMessage(message, computerEvidenceSessions)])), [visibleMessages, computerEvidenceSessions]);
   // Stable message objects so memoized rows skip re-rendering while typing.
   const localizedMessages = useMemo(() => visibleMessages.map((message) => localizedMessage(message, agent, copy)), [visibleMessages, agent, copy]);
+  // Opening a chat mounts its newest messages first and the rest right
+  // after (ADR-0328): a long history took a tenth of a second or more to
+  // build before anything of the new chat could paint. The deferred id lags
+  // one render behind a member change, and that render carries only the tail.
+  const mountedMemberId = useDeferredValue(agent.id, "");
+  const wholeTranscript = compact || mountedMemberId === agent.id || localizedMessages.length <= CHAT_OPEN_TAIL;
+  const firstMounted = wholeTranscript ? 0 : localizedMessages.length - CHAT_OPEN_TAIL;
+  const mountedMessages = useMemo(() => (firstMounted ? localizedMessages.slice(firstMounted) : localizedMessages), [localizedMessages, firstMounted]);
   // Older questions carry only a clock time; they belong to the day of the
   // reply that follows, so the day line sits above the question, not
   // between it and its answer.
@@ -14804,17 +14947,62 @@ function Conversation({
   }, [mentionQuery, mentionItems.length]);
 
 
+  // Opening a chat (ADR-0328). The conversation is already in memory, so the
+  // first frame of a member's chat is its end: the newest message in view
+  // with nothing to wait for. It used to mount at whatever offset the last
+  // chat left and then glide to the end, a second and a half across the
+  // whole history, and for most of that glide the webview had nothing
+  // rastered, which read as a blank page. So opening never animates. The
+  // jump runs before paint, and again once layout and the older messages
+  // (mounted just after the newest, see `wholeTranscript`) have settled,
+  // unless the view has been moved by then (the reader scrolling, or a search
+  // hit being brought into view); in that case its place is kept.
+  const chatOpenRef = useRef({ memberId: "", moved: false, fromBottom: 0, endFromBottom: 0 });
+  useLayoutEffect(() => {
+    const state = chatOpenRef.current;
+    const anchor = messagesEndRef.current;
+    const scroller = anchor?.closest?.("[data-radix-scroll-area-viewport]") || (anchor ? nearestScrollParent(anchor) : null);
+    const opened = state.memberId !== agent.id;
+    if (opened) Object.assign(state, { memberId: agent.id, moved: false });
+    if (!anchor || !scroller) return undefined;
+    const toEnd = () => {
+      if (state.moved) return;
+      anchor.scrollIntoView({ block: "end", behavior: "auto" });
+      state.endFromBottom = state.fromBottom = scroller.scrollHeight - scroller.scrollTop;
+    };
+    // Older messages mounted above a view that had moved: same distance from the end.
+    if (state.moved) scroller.scrollTop = scroller.scrollHeight - state.fromBottom;
+    toEnd();
+    const frame = window.requestAnimationFrame(toEnd);
+    const timer = window.setTimeout(toEnd, 250);
+    // Measured from the bottom, so content growing above or below the view is
+    // not mistaken for someone scrolling.
+    const track = () => {
+      state.fromBottom = scroller.scrollHeight - scroller.scrollTop;
+      if (Math.abs(state.fromBottom - state.endFromBottom) > 2) state.moved = true;
+    };
+    scroller.addEventListener("scroll", track, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      scroller.removeEventListener("scroll", track);
+    };
+  }, [agent.id, wholeTranscript]);
   // Follow the conversation without fighting the reader. A streamed reply
   // changes `body` on every delta; smooth-scrolling each time restarts a glide
   // that never arrives and drags the view back when someone scrolls up to
   // read. So: glide only for a discrete jump, snap while text grows, and do
-  // neither unless the reader is already at the bottom.
+  // neither unless the reader is already at the bottom. A glide is for a
+  // message arriving in the chat being read, never for opening one.
   const lastScrolledMessageRef = useRef("");
+  const lastScrolledMemberRef = useRef("");
   useEffect(() => {
-    const anchor = messagesEndRef.current;
-    if (!anchor) return undefined;
+    const opened = lastScrolledMemberRef.current !== agent.id;
+    lastScrolledMemberRef.current = agent.id;
     const jumped = lastScrolledMessageRef.current !== `${agent.id}:${latestVisibleMessage?.id || ""}`;
     lastScrolledMessageRef.current = `${agent.id}:${latestVisibleMessage?.id || ""}`;
+    const anchor = messagesEndRef.current;
+    if (!anchor || opened) return undefined;
     const scroller = nearestScrollParent(anchor);
     const distanceFromBottom = scroller
       ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
@@ -15818,9 +16006,10 @@ function Conversation({
                 <div className="flex flex-col gap-6">
                   {/* Noah's chat showed "04:25 PM" above "01:39 AM" with nothing
                       to say they were different days; channels mark each day. */}
-                  {localizedMessages.map((message, index) => {
+                  {mountedMessages.map((message, mountedIndex) => {
+                    const index = firstMounted + mountedIndex;
                     const day = messageDays[index];
-                    const previous = index ? messageDays[index - 1] : "";
+                    const previous = mountedIndex ? messageDays[index - 1] : "";
                     return (
                       <Fragment key={message.id}>
                         {day && day !== previous ? (
@@ -16431,6 +16620,7 @@ function AgentResponseMessage({ agent, message, replyAction, computerEvidence = 
         <div className="mb-1 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
           <span className="text-sm font-semibold text-foreground">{message.authorName || agent.name}</span>
           {!compact ? <time title={messageFullTime(message)} dateTime={messageIsoTime(message)}>{message.time}</time> : null}
+          {automationReplyLabel(message) ? <span className="truncate" data-testid="automation-reply-label">· {automationReplyLabel(message)}</span> : null}
           {isLoading && !compact ? (
             <span className="inline-flex items-center gap-1 text-primary">
               <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden="true" />

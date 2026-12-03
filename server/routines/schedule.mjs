@@ -24,6 +24,7 @@ export const MIN_INTERVAL_MINUTES = 1;
 export const MAX_INTERVAL_MINUTES = 1440;
 export const MAX_RUN_MINUTES = 24 * 60;
 export const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const DAY_FULL_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 export const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const MINUTE = 60_000;
@@ -411,6 +412,45 @@ export function nextOccurrence(schedule, after = new Date()) {
   return null;
 }
 
+/**
+ * What a tick does with a routine whose `nextAt` has come (ADR-0326).
+ *
+ * The bridge only ticks while the Mac is awake and Squad is running, so a
+ * routine can come due long after `nextAt`. It runs once, for the latest
+ * occurrence that is not older than `maxLateMs`, never once per occurrence
+ * it slept through; the earlier ones are counted as missed. Before this a
+ * daily 08:00 routine whose Mac slept from Friday evening to Monday 09:00
+ * looked only at Saturday 08:00, found it 49 hours old, recorded it as
+ * missed and moved on to Tuesday: Monday's run, an hour late, never
+ * happened.
+ *
+ *   run      the occurrence to run now, or null (nothing due, or too late)
+ *   lateMs   how far behind `run` the clock is (0 when on time)
+ *   late     true when lateMs is more than `graceMs` (a tick is 30 s)
+ *   missed   occurrences passed over without a run (earlier ones, or the
+ *            latest when even it is older than maxLateMs)
+ *   firstMissed  the earliest of those, or null
+ *   next     the first occurrence strictly after `now`
+ */
+export function catchUp(schedule, nextAt, now = new Date(), { maxLateMs = 12 * 60 * MINUTE, graceMs = 2 * MINUTE, limit = 5000 } = {}) {
+  const at = new Date(now);
+  const due = nextAt ? new Date(nextAt) : null;
+  const idle = { run: null, lateMs: 0, late: false, missed: 0, firstMissed: null, next: nextOccurrence(schedule, at) };
+  if (!due || !Number.isFinite(due.getTime()) || due.getTime() > at.getTime()) return { ...idle, next: due && Number.isFinite(due.getTime()) ? due : idle.next };
+  let latest = due;
+  let passed = 0;
+  for (let guard = 0; guard < limit; guard += 1) {
+    const following = nextOccurrence(schedule, latest);
+    if (!following || following.getTime() > at.getTime()) break;
+    latest = following;
+    passed += 1;
+  }
+  const lateMs = at.getTime() - latest.getTime();
+  const next = nextOccurrence(schedule, at);
+  if (lateMs > maxLateMs) return { run: null, lateMs, late: true, missed: passed + 1, firstMissed: due, next };
+  return { run: latest, lateMs, late: lateMs > graceMs, missed: passed, firstMissed: passed ? due : null, next };
+}
+
 /** Up to `count` occurrences strictly after `after`, in order. */
 export function nextOccurrences(schedule, after = new Date(), count = 3) {
   const list = [];
@@ -449,7 +489,7 @@ export function describeSchedule(schedule) {
     case "weekdays": {
       const days = Array.isArray(schedule.days) ? [...new Set(schedule.days)].sort((a, b) => a - b) : [];
       const key = days.join(",");
-      const label = key === "0,1,2,3,4,5,6" ? "Every day" : key === "1,2,3,4,5" ? "Weekdays (Mon–Fri)" : key === "0,6" ? "Weekends" : days.map((day) => DAY_LABELS[day]).join(", ");
+      const label = key === "0,1,2,3,4,5,6" ? "Every day" : key === "1,2,3,4,5" ? "Weekdays (Mon–Fri)" : key === "0,6" ? "Weekends" : days.length === 1 ? `Every ${DAY_FULL_NAMES[days[0]]}` : days.map((day) => DAY_LABELS[day]).join(", ");
       return `${label || "No days"} at ${time}`;
     }
     case "interval": {

@@ -35,8 +35,11 @@ function summary(pending) {
 }
 
 export class PersonQuestions {
-  constructor({ log = () => {}, now = () => new Date().toISOString(), waitMs = QUESTION_WAIT_MS } = {}) {
+  constructor({ log = () => {}, now = () => new Date().toISOString(), waitMs = QUESTION_WAIT_MS, asked = () => {} } = {}) {
     this.pending = new Map();
+    // Told of every question once it waits, so a phone away from the
+    // computer can be notified (ADR-0324).
+    this.asked = asked;
     this.streams = new Map();
     this.log = log;
     this.now = now;
@@ -70,6 +73,7 @@ export class PersonQuestions {
     const pending = { requestId, runId: String(runId), agentId: String(agentId || ""), question: text, options: choices, createdAt, send };
     this.pending.set(requestId, pending);
     send({ type: "question_request", requestId, question: text, options: choices, timestamp: createdAt });
+    try { this.asked(summary(pending)); } catch (error) { this.log(`question ${requestId} could not be announced: ${error?.message || error}`); }
     return new Promise((resolve) => {
       pending.resolve = resolve;
       // Referenced on purpose: it is cleared by the answer or when the reply

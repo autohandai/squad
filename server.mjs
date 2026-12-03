@@ -55,7 +55,9 @@ import { privateLaunch } from "./server/queues/store.mjs";
 import { ProjectObserver } from "./server/project-observer.mjs";
 import { createProjectObserverReview } from "./server/project-observer-review.mjs";
 import { cleanWorkResult, withWorkProgress } from "./server/work-progress.mjs";
+import { memberActivity } from "./server/member-activity.mjs";
 import { bridgeEvents, emitBridgeEvent } from "./server/events.mjs";
+import { ChangeNotingMap, noteChange, requestChanges } from "./server/changes.mjs";
 import { handlePluginRoute, loadRoutePlugins } from "./server/routes/index.mjs";
 import { proxyJson, proxyStream, remoteRequestAuth, resolveRemote } from "./server/routes/remote.route.mjs";
 import { isRemoteTransport } from "./server/remote/auth.mjs";
@@ -411,7 +413,9 @@ let sdkSessions = null;
 // Permission requests of live Autohand turns, answered from the chat (ADR-0161).
 const permissionApprovals = new PermissionApprovals({ log: (message) => logEvent(SEVERITY.WARN, message, { "event.name": "chat.permission.warn" }) });
 // Questions a member asks the person mid-reply (squad_ask, ADR-0161 §2.1).
-const personQuestions = new PersonQuestions({ log: (message) => logEvent(SEVERITY.WARN, message, { "event.name": "chat.question.warn" }) });
+const personQuestions = new PersonQuestions({ log: (message) => logEvent(SEVERITY.WARN, message, { "event.name": "chat.question.warn" }),
+  // A paired phone away from the computer hears about it (ADR-0324).
+  asked: (question) => emitBridgeEvent("question.pending", { memberId: question.agentId, runId: question.runId, requestId: question.requestId, question: question.question }) });
 // Staged file changes of every SDK turn, accepted at turn end so they land
 // on disk (ADR-0161): the CLI's RPC preview mode waits for this decision.
 const changeBatches = new ChangeBatches({ log: (message) => logEvent(SEVERITY.WARN, message, { "event.name": "chat.changes.warn" }) });
@@ -554,7 +558,8 @@ const automaticUpdates = createAutomaticUpdates({
 // invoke the installer, stop work, or close the application.
 const automaticUpdateTimer = setInterval(() => void automaticUpdates.check(), 5 * 60_000);
 automaticUpdateTimer.unref();
-const runs = new Map();
+// Adding or removing a run tells open windows to refresh (ADR-0322).
+const runs = new ChangeNotingMap("runs");
 const memberAvailability = new MemberAvailability(squadStateDir);
 const activeChats = new Map();
 const conversationChanges = createConversationChanges({ isBusy: memberId => isMemberWorking(memberId) });
@@ -7472,6 +7477,8 @@ async function streamChatWithSdk(payload, { workspace, prompt, agentRuntime, tim
       if (!event) return;
       if (event?.type === "permission_request") {
         const card = permissionApprovals.request(event, { sdk, runId, agentId, send: (data) => stream.send("sdk", data) });
+        // A paired phone away from the computer is notified (ADR-0324).
+        if (card) emitBridgeEvent("permission.pending", { memberId: agentId, runId, requestId: card.requestId, tool: card.tool, description: card.description });
         stream.send("sdk", card || chatStreamEventFromSdkEvent(event));
         return;
       }
@@ -8282,6 +8289,10 @@ async function executeChatTurn(payload, { stream, signal, startedAt = Date.now()
   // Always-on (ADR-0125): a person's message stops whatever the agenda
   // started for this member; the agenda route listens for this.
   emitBridgeEvent("chat.started", { memberId, requestId: String(payload.requestId || ""), person: isPersonTurn(payload), channelId: String(channelContextFromPayload(payload)?.id || "") });
+  // What the member is doing, read off this turn's own stream, for a paired
+  // phone's lock screen and widgets (ADR-0329).
+  const activity = memberActivity.begin(memberId, { quiet: quietRun(payload) || payload.dryRun === true });
+  stream = activity.observe(stream);
   const actionContext = payload._channelActionContext || await agentChannelActions.begin(payload);
   const originalStream = stream;
   const liveEvidence = (data) => { if (data.runId === workId) originalStream.send("computer-use", { sessionId: data.sessionId, runId: workId, files: data.files }); };
@@ -8334,9 +8345,11 @@ async function executeChatTurn(payload, { stream, signal, startedAt = Date.now()
     originalStream.send("done", completed);
     return completed;
   } catch (error) {
+    activity.finish(runSignal.aborted ? "stopped" : "failed");
     finishChatRun(run, { error, aborted: runSignal.aborted });
     throw error;
   } finally {
+    activity.finish("failed"); // Only if nothing above ended it.
     signal?.removeEventListener("abort", forwardAbort);
     personQuestions.settleRun(workId, { reason: runSignal.aborted ? "the reply was stopped" : "the reply ended" });
     detachQuestions();
@@ -10072,6 +10085,9 @@ server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith("/api/")) {
+    // A request that may have changed state tells open windows to refresh
+    // instead of them polling for it (ADR-0322).
+    if (requestChanges(req.method, url.pathname)) res.once("finish", () => { if (res.statusCode < 400) noteChange(`${req.method} ${url.pathname}`); });
     // Another machine's bridge presenting a token this one minted: the
     // same-origin check does not apply (there is no browser Origin), only
     // the member-serving routes are reachable, and the token's label goes

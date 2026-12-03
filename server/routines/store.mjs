@@ -12,7 +12,7 @@
 //               bridge-owned, never taken from a client)
 //   run       { id, routineId, trigger: schedule|manual|webhook, scheduledFor, queuedAt, startedAt,
 //               finishedAt, status, dispatch: bridge|app|"", memberRunId, reason, preview, note,
-//               payload }
+//               payload, lateMinutes }
 //   status    queued | running | completed | failed | stopped | skipped | missed | interrupted
 //   proposal  { id, type: "schedule", memberId, workspace, requestId, digest, title,
 //               instructions, schedule, status: proposed|confirmed|declined|failed, message,
@@ -21,6 +21,7 @@
 import { randomUUID } from "node:crypto";
 
 import { readPersistentJson, writePersistentJson } from "../persistent-json.mjs";
+import { noteChange } from "../changes.mjs";
 import { normalizeSchedule, MAX_RUN_MINUTES } from "./schedule.mjs";
 import { WEBHOOK_PAYLOAD_CHARS, normalizeWebhook } from "./webhook.mjs";
 
@@ -78,6 +79,9 @@ export function normalizeRun(input, routineId = "") {
     // The JSON a webhook call delivered (ADR-0254), bounded, so an app
     // dispatch and the run history carry what the member was given.
     payload: text(source.payload, WEBHOOK_PAYLOAD_CHARS + 80),
+    // Minutes between the occurrence and the start when the Mac slept
+    // through it (ADR-0326); 0 when it ran on time.
+    lateMinutes: Number.isFinite(Number(source.lateMinutes)) && Number(source.lateMinutes) > 0 ? Math.min(Math.round(Number(source.lateMinutes)), 24 * 60) : 0,
   };
 }
 
@@ -197,6 +201,9 @@ export function createRoutinesStore(path, { now = () => new Date().toISOString()
   function save() {
     const snapshot = { version: 1, updatedAt: now(), routines: structuredClone(state.routines), proposals: structuredClone(state.proposals) };
     writing = writing.catch(() => {}).then(() => writePersistentJson(path, snapshot));
+    // A run queued for the app to start (or any other routine change) wakes
+    // open windows, which no longer poll for it every 15 s (ADR-0322).
+    void writing.then(() => noteChange("routines"), () => {});
     return writing;
   }
 

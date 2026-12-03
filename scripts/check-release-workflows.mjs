@@ -80,6 +80,20 @@ assertIncludes(stepOf(runtimeReleaseJob, 'Smoke test portable application'), 'no
 const dmgSmoke = stepOf(desktopReleaseJob, 'Mount and smoke test the macOS app');
 assertIncludes(dmgSmoke, 'node scripts/verify-macos-signature.mjs "$app" --team "$APPLE_TEAM_ID"', 'The DMG smoke proves the nested host carries the release team');
 if (dmgSmoke.indexOf('verify-macos-signature.mjs') > dmgSmoke.indexOf('xcrun stapler validate')) throw new Error('Check the nested host before trusting the stapled outer app');
+// Squad Share.appex (ADR-0323): staged and signed with the release identity
+// before Tauri signs the app, copied to Contents/PlugIns, and verified in the
+// DMG smoke before the stapled outer app is trusted.
+assertIncludes(dmgSmoke, 'node scripts/verify-share-extension.mjs "$app" --team "$APPLE_TEAM_ID"', 'The DMG smoke proves the share extension is sandboxed and carries the release team');
+if (dmgSmoke.indexOf('verify-share-extension.mjs') > dmgSmoke.indexOf('xcrun stapler validate')) throw new Error('Check the share extension before trusting the stapled outer app');
+const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+if (tauriConfig.bundle?.macOS?.files?.['PlugIns/Squad Share.appex'] !== 'plugins/Squad Share.appex') throw new Error('tauri.conf.json copies the staged share extension into Contents/PlugIns');
+const desktopStager = readFileSync(new URL('./stage-desktop.mjs', import.meta.url), 'utf8');
+assertIncludes(desktopStager, 'await buildShareExtension()', 'desktop:stage builds and signs the share extension before tauri build');
+const shareBuilder = readFileSync(new URL('./build-share-extension.mjs', import.meta.url), 'utf8');
+assertIncludes(shareBuilder, 'signIdentity = releaseSigningIdentity(process.env)', 'The share extension is signed with the identity prepare-apple-signing exports');
+assertIncludes(shareBuilder, "assertReleaseSignature(readMacSignature(bundle), signIdentity, 'The Squad share extension')", 'A release share extension must carry the team, hardened runtime and timestamp');
+assertIncludes(shareBuilder, "if (bridgeUrl && signIdentity !== '-')", 'A development bridge URL can never be signed for release');
+if (desktopReleaseJob.indexOf('name: Prepare macOS code signing') > desktopReleaseJob.indexOf('name: Stage runtime and sidecars')) throw new Error('Import the identity before staging signs the share extension');
 // The DMG itself is notarized and stapled, not only the app inside (ADR-0319).
 const dmgNotary = stepOf(desktopReleaseJob, 'Notarize and staple the macOS disk image');
 for (const needle of ['xcrun notarytool submit "$dmg"', 'xcrun stapler staple "$dmg"', 'xcrun stapler validate "$dmg"', '--context context:primary-signature']) assertIncludes(dmgNotary, needle, `The DMG notarization step runs ${needle}`);

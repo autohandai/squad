@@ -704,6 +704,9 @@ jobs:
           # The nested Autohand Computer Use host must carry the release team,
           # or macOS treats it as a different app from the CLI's copy (ADR-0248).
           node scripts/verify-macos-signature.mjs "$app" --team "$APPLE_TEAM_ID"
+          # Squad Share.appex keeps its sandbox and carries the release team
+          # after Tauri signed the app around it (ADR-0323).
+          node scripts/verify-share-extension.mjs "$app" --team "$APPLE_TEAM_ID"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
           # The published DMG itself carries the notarization ticket (ADR-0319).

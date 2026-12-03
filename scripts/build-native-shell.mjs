@@ -11,6 +11,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ICLOUD_HELPER, buildICloudHelper } from "./build-icloud-helper.mjs";
+import { verifyShareExtension } from "./verify-share-extension.mjs";
+import { identityTeam } from "./lib/macos-signing.mjs";
 
 const nativeEnv = { ...process.env };
 if (process.platform === "darwin" && !nativeEnv.APPLE_SIGNING_IDENTITY?.trim()) {
@@ -37,7 +39,21 @@ child.once("error", (error) => {
 child.once("exit", (code) => {
   process.exitCode = code ?? 1;
   if (code === 0 && helper) process.exitCode = checkNestedHelper(helper) ? 0 : 1;
+  if (code === 0 && process.platform === "darwin") process.exitCode = checkShareExtension() ? process.exitCode : 1;
 });
+
+/** Squad Share.appex must survive Tauri's signing of the outer app sandboxed (ADR-0323). */
+function checkShareExtension() {
+  const root = fileURLToPath(new URL("../src-tauri/target/", import.meta.url));
+  const candidates = [join(root, "release/bundle/macos"), ...readdirSync(root).map((triple) => join(root, triple, "release/bundle/macos"))];
+  const bundleDir = candidates.find((dir) => existsSync(join(dir, "Autohand Squad.app")));
+  if (!bundleDir) { console.error("Built app not found; the share extension was not checked."); return false; }
+  const identity = nativeEnv.APPLE_SIGNING_IDENTITY;
+  try {
+    verifyShareExtension(join(bundleDir, "Autohand Squad.app"), { team: identityTeam(identity) || "", allowAdhoc: identity === "-" });
+    return true;
+  } catch (error) { console.error(error.message); return false; }
+}
 
 /**
  * Tauri signs code it finds under Contents/Helpers itself, and whether that

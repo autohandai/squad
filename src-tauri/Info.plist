@@ -5,5 +5,31 @@
   <!-- Merged into the app's Info.plist by Tauri. Dictation (ADR-0260). -->
   <key>NSMicrophoneUsageDescription</key>
   <string>Squad records your voice only while you dictate, and turns it into text on this Mac.</string>
+  <!-- "Send to Squad member" in every app's Services menu (ADR-0323),
+       handled by src/share_services.rs, which opens the share extension. -->
+  <!-- Handoff with Squad for iPhone (ADR-0327): the chat open here appears
+       on the iPhone, and the other way round. The same string is
+       ACTIVITY_TYPE in src/chat_continuity.rs and in the iPhone app's
+       Info.plist. No entitlement goes with it. -->
+  <key>NSUserActivityTypes</key>
+  <array>
+    <string>ai.autohand.squad.chat</string>
+  </array>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict><key>default</key><string>Send to Squad member</string></dict>
+      <key>NSMessage</key><string>sendToSquad</string>
+      <key>NSPortName</key><string>Autohand Squad</string>
+      <key>NSSendTypes</key>
+      <array>
+        <string>public.utf8-plain-text</string>
+        <string>public.url</string>
+        <string>public.file-url</string>
+      </array>
+      <key>NSRequiredContext</key><dict/>
+    </dict>
+  </array>
 </dict>
 </plist>

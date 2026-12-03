@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { readPersistentJson, writePersistentJson } from './persistent-json.mjs';
+import { noteChange } from './changes.mjs';
 import { cleanWorkResult, normalizeChecklist } from './work-progress.mjs';
 import { harnessAssignmentFromAgent } from './harness/registry.mjs';
 import { attachmentReferences } from '../src/lib/attachments.js';
@@ -65,6 +66,8 @@ export class GoalManager {
   save() {
     const snapshot = { version: 1, goals: structuredClone([...this.records.values()]) };
     this.writing = this.writing.catch(() => {}).then(() => writePersistentJson(this.filename, snapshot));
+    // Open windows mirror the goals; a change wakes them (ADR-0322).
+    void this.writing.then(() => noteChange("goals"), () => {});
     return this.writing;
   }
   notify(goal, event = 'goal', payload = publicGoal(goal)) {

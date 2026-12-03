@@ -90,7 +90,7 @@ where
 /// with the route appended. `None` when the bridge URL already carries a path
 /// or query, which a route must not overwrite.
 pub fn cold_start_url(bridge: &str, route: &str) -> Option<String> {
-    if bridge.contains('?') || bridge.contains('#') || !(route.starts_with("/marketplace/agents/") || route.starts_with("/marketplace/teams/")) {
+    if bridge.contains('?') || bridge.contains('#') || !(route.starts_with("/marketplace/agents/") || route.starts_with("/marketplace/teams/") || route.starts_with("/continue?")) {
         return None;
     }
     let (scheme, rest) = bridge.split_once("://")?;
@@ -175,6 +175,12 @@ mod tests {
         assert_eq!(cold_start_url("http://127.0.0.1:19821", route).as_deref(), Some("http://127.0.0.1:19821/marketplace/agents/abcdefgh1234"));
         assert_eq!(cold_start_url("http://127.0.0.1:19821/", route).as_deref(), Some("http://127.0.0.1:19821/marketplace/agents/abcdefgh1234"));
         assert_eq!(cold_start_url("http://127.0.0.1:19821/squad", route), None);
+        // A chat handed over from the iPhone before the bridge was up (ADR-0327).
+        assert_eq!(
+            cold_start_url("http://127.0.0.1:19821", "/continue?v=1&computer=c&kind=member&chat=abner").as_deref(),
+            Some("http://127.0.0.1:19821/continue?v=1&computer=c&kind=member&chat=abner")
+        );
+        assert_eq!(cold_start_url("http://127.0.0.1:19821", "/continue"), None);
         assert_eq!(cold_start_url("http://127.0.0.1:19821/?token=x", route), None);
         assert_eq!(cold_start_url("http://127.0.0.1:19821", "/settings"), None);
         assert_eq!(cold_start_url("file:///index.html", route), None);

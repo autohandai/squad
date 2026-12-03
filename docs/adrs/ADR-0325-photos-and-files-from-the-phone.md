@@ -3,6 +3,7 @@
 Status: accepted on `lane/attachments`, 4 December 2026. Related: squad-mobile
 ADR-0043 (the phone's half), ADR-0036 and ADR-0041 there (share extension,
 outbox), ADR-0228 (routes), ADR-0163 (transcripts any window can read).
+Phone contract 0.17, capability `attachments`.
 
 ## Intent
 

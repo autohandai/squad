@@ -117,5 +117,6 @@ export function createIdentityService({ serviceRoot, configPath, origin = identi
     if (write && !access.canWrite) throw fail('This team is read-only. Backup and retrieval remain available.', 403, 'owner_read_only');
     return access;
   }
-  return { credential, verify, owners, personal, authorize, origin, teamSquads };
+  // configPath lets the broker watch the file this identity reads (ADR-0322).
+  return { credential, verify, owners, personal, authorize, origin, teamSquads, configPath };
 }

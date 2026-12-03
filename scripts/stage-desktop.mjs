@@ -20,6 +20,7 @@ import { stageProductTelemetry } from './stage-product-telemetry.mjs';
 import { stageConnectorClients } from './stage-connector-clients.mjs';
 import { stageComputerUse } from './stage-computer-use.mjs';
 import { stageVoiceHelper } from './stage-voice-helper.mjs';
+import { buildShareExtension } from './build-share-extension.mjs';
 import { stageClaudeSdk } from './stage-claude-sdk.mjs';
 import { stageRuntimeSources } from './lib/stage-runtime-sources.mjs';
 import { releaseSigningIdentity, signMacCode } from './lib/macos-signing.mjs';
@@ -130,6 +131,12 @@ async function stageRuntime() {
   await stageKaleTts(rootDir, runtimeDir);
   await stageComputerUse({ rootDir, runtimeDir, hostPath: process.env.AUTOHAND_SQUAD_COMPUTER_USE_HOST || join(rootDir, 'vendor', 'computer-use', 'Autohand Computer Use.app') });
   await stageVoiceHelper({ rootDir, runtimeDir });
+  if (process.platform === 'darwin') {
+    // Squad Share.appex (ADR-0323), signed here; tauri.conf.json copies it to
+    // Contents/PlugIns before Tauri signs the outer app.
+    const share = await buildShareExtension();
+    console.log(`Built the share extension ${share.bundleId} (${share.arch}, ${share.signing}).`);
+  }
   await stageAppInfo({ rootDir, runtimeDir, nodeVersion: selectedNodeVersion });
   await stageProductTelemetry({ rootDir, runtimeDir });
   await stageConnectorClients({ runtimeDir, envFile: join(rootDir, '.env') });

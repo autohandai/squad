@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { STAGES as STAGE_WORDS } from '../server/member-activity.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { startMobileFixture } from './lib/mobile-fixture.mjs';
 import { until } from './lib/reliability-browser.mjs';
@@ -170,6 +171,11 @@ try {
   assert.equal((await request('delegate', parameters, { id })).data.taskID, assigned.data.taskID);
   assert.equal((await request('delegate', { ...parameters, title: 'Different task' }, { id })).ok, false);
   await until(async () => (await request('tasks')).data?.tasks.find(task => task.id === assigned.data.taskID)?.status === 'completed', 'the delegated task completes through the real queue');
+  // The turn that ran it is what a lock screen would have followed (contract 0.19, ADR-0329).
+  assert.ok(snapshot.data.capabilities.includes('activity'), 'the host reports what members are doing');
+  const worked = (await request('snapshot')).data.members.find(row => row.id === member.id).activity;
+  assert.equal(worked?.state, 'done', `the finished turn is reported as done: ${JSON.stringify(worked)}`);
+  assert.ok(STAGE_WORDS.includes(worked.stage) && Date.parse(worked.endedAt) >= Date.parse(worked.startedAt) && worked.asked === true, `this phone delegated it: ${JSON.stringify(worked)}`);
   const tasks = (await request('tasks')).data.tasks;
   assert.equal(tasks.filter(task => task.id === assigned.data.taskID).length, 1);
   assert.equal((await bridge.api('/api/work')).data.tasks.find(task => task.id === assigned.data.taskID).status, 'done');

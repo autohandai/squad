@@ -13,6 +13,8 @@ import { PROFILE_LIMITS, personalityFromFile } from '../../src/lib/member-shapin
 import { needsResponderPick, resolveMentions, resolveResponderRecipients } from '../../src/lib/channel-responders.js';
 import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, teamCard } from './cards.mjs';
 import { createPhoneMarketplace } from './marketplace.mjs';
+import { memberActivity } from '../member-activity.mjs';
+import { jobTurns, latestJobResults, phoneJob, scheduleFromPhone } from './jobs.mjs';
 import { FILES_PER_MESSAGE, LIMITS as ATTACHMENT_LIMITS, createUploadStore } from './uploads.mjs';
 import { ATTACHMENT_ID, attachmentOnlyPrompt } from '../../src/lib/attachments.js';
 
@@ -35,6 +37,8 @@ const withAttachments = schema => schema.extend({ text: z.string().trim().max(20
   .refine(input => input.text.length > 0 || input.attachments?.length, { message: 'Write a message or attach a file.' });
 const clip = (text, limit) => { const value = String(text || '').replace(/\s+/g, ' ').trim(); return value.length > limit ? `${value.slice(0, limit - 1)}…` : value; };
 
+// The zone a job runs in when the phone sends none: this computer's.
+const macTimeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 const memberID = z.object({ memberID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/) });
 /** What the phone shows and edits of a member's profile (contract 0.10; 0.11
  * adds the avatar, personality and skill ids the phone edits, ADR-0281). */
@@ -53,7 +57,7 @@ function phoneProfile(id, profile, context, avatar = '') {
   };
 }
 /** The phone uses the same roster, transcripts and durable queue as MCP/CLI. */
-export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {}, directory = '' }) {
+export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null, directory = '' }) {
   const bridge = createBridgeClient(origin), tools = createTools(bridge);
   // Photos and files from the phone, kept in the desktop's attachment store
   // (Squad ADR-0325): the same file a member gets from the desktop's composer.
@@ -208,6 +212,10 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
     if (!found) throw Error('This member is no longer in this Squad.');
     return found;
   }
+  async function requireWritable() {
+    const context = await bridge.get('/api/ownership/context');
+    if (!context.canWrite || context.state !== 'ready') throw Error('This Squad is read-only. Choose an authorized Squad on your computer to change scheduled jobs.');
+  }
   async function requireLocalExecution(id) {
     const remotes = await bridge.get('/api/remote/members');
     if ((Array.isArray(remotes) ? remotes : remotes?.members || []).some(row => row.memberId === id)) {
@@ -219,6 +227,18 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
   // at all (ADR-0291), the first fallback that can answer. The same route
   // keys, health and readiness the desktop's chat header reads.
   const harnessCatalog = async () => (await bridge.get('/api/harnesses').catch(() => null))?.harnesses || [];
+  // The snapshot's engine lines read the catalog through a 30-second cache,
+  // refreshed in the background once stale (ADR-0320): /api/harnesses
+  // detects every engine and took 0.5 s idle and 7.9 s on a busy computer,
+  // inside every phone snapshot. The runtime pages still ask afresh.
+  const CATALOG_MS = 30_000;
+  let catalog = null, catalogAt = 0, catalogRefresh = null;
+  const refreshCatalog = () => catalogRefresh ||= harnessCatalog().then(list => { catalog = list; catalogAt = Date.now(); return list; }).finally(() => { catalogRefresh = null; });
+  async function cachedCatalog() {
+    if (!catalog) return refreshCatalog();
+    if (Date.now() - catalogAt > CATALOG_MS) void refreshCatalog().catch(() => {});
+    return catalog;
+  }
   function phoneEngineStatus(using) {
     const status = { primary: using.primaryLabel };
     if (!using.fallback) return status;
@@ -258,13 +278,16 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         // the menu bar reads; uploaded pictures stay on the computer.
         // A picture the person uploaded travels as `picture:<hash>` (ADR-0252).
         const avatars = new Map(members.map(row => [row.id, phoneAvatar(avatarOf(channels, status, row.id))]).filter(([, avatar]) => avatar));
-        const harnesses = await harnessCatalog();
+        const harnesses = await cachedCatalog();
         const engines = new Map(await Promise.all(members.map(async row => [row.id, await engineStatus(row.id, channels?.agentChannelAccess?.[row.id]?.agent, harnesses)])));
         // Recency for Recent chats: the newest direct turn per member, and
         // each group's newest message (contract 0.4).
+        const previews = new Map();
         const lastTurns = new Map(await Promise.all(members.map(async row => {
           const transcript = await tools.get_conversation({ member_id: row.id, limit: 1 }).catch(() => null);
           const last = (transcript?.messages || []).at(-1);
+          // The newest message's first words, for the phone's widgets (0.19).
+          if (last?.body && (last.role === 'user' || last.completedAt)) previews.set(row.id, { from: last.role === 'user' ? 'you' : 'member', text: clip(last.body, 140) });
           return [row.id, last ? last.completedAt || last.startedAt || null : null];
         })));
         const groups = groupsOf(channels).map(group => {
@@ -272,19 +295,32 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           return { id: group.id, name: group.name, memberIDs: [...(group.memberIds || [])], createdAt: group.createdAt || '',
             lastMessageAt: last?.createdAt || null, preview: last ? { author: last.role === 'user' ? 'You' : last.authorName || last.agentId || 'Member', text: clip(last.body, 140) } : null };
         }).sort((a, b) => String(b.lastMessageAt || b.createdAt).localeCompare(String(a.lastMessageAt || a.createdAt))).slice(0, 50);
+        // The newest scheduled-job result per member (contract 0.16): the
+        // phone notices a new one on a refresh and the chat moves up.
+        const jobResults = latestJobResults((await bridge.get('/api/routines').catch(() => null))?.routines || []);
+        for (const [id, result] of jobResults) if (!lastTurns.get(id) || String(result.at) > String(lastTurns.get(id))) lastTurns.set(id, result.at);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', ...(uploads ? ['attachments'] : [])],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', ...(uploads ? ['attachments'] : [])],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
             return { id: row.id, name: row.name || row.id, role: row.role || '', presence: row.presence || 'unknown',
               harness: typeof row.harness === 'string' ? row.harness : row.harness?.id || '',
               executionMode: remote ? 'remoteComputer' : 'workspace', computerName: remote?.label || computerName,
-              workspace: remote?.workspace || row.lastWorkspace || '', ...(engines.get(row.id) ? { engine: engines.get(row.id) } : {}), ...(avatars.has(row.id) ? { avatar: avatars.get(row.id) } : {}), ...(voices.get(row.id) ? { voice: voices.get(row.id) } : {}), ...(lastTurns.get(row.id) ? { lastMessageAt: lastTurns.get(row.id) } : {}) };
+              workspace: remote?.workspace || row.lastWorkspace || '', ...(engines.get(row.id) ? { engine: engines.get(row.id) } : {}), ...(activity.forPhone(row.id, deviceID) ? { activity: activity.forPhone(row.id, deviceID) } : {}), ...(previews.get(row.id) ? { lastMessage: previews.get(row.id) } : {}), ...(avatars.has(row.id) ? { avatar: avatars.get(row.id) } : {}), ...(voices.get(row.id) ? { voice: voices.get(row.id) } : {}), ...(lastTurns.get(row.id) ? { lastMessageAt: lastTurns.get(row.id) } : {}), ...(jobResults.has(row.id) ? { latestJob: jobResults.get(row.id) } : {}) };
           }), ...(channels ? { groups } : {}), ...(avatarStyle ? { appearance: { avatarStyle } } : {}), ...(uploads ? { attachmentLimits: ATTACHMENT_LIMITS } : {}) };
       }
+      // A Live Activity's push token (contract 0.19, ADR-0329): kept by the
+      // relay, so this computer can update the activity while Squad is closed.
+      if (command === 'activity.register') {
+        const pusher = activityPush();
+        return pusher ? pusher.register(deviceID, parameters) : { registered: false, delivery: 'unavailable', reason: 'relay_off' };
+      }
       if (command === 'conversation') {
-        const { memberID: id } = memberID.strict().parse(parameters);
+        // `jobs: true` (contract 0.16): the phone renders turns without a
+        // prompt, so scheduled-job results join the chat. Older phones never
+        // send it and see what they always saw.
+        const { memberID: id, jobs: withJobs = false } = memberID.extend({ jobs: z.boolean().optional() }).strict().parse(parameters);
         const recipient = await member(id);
         const transcript = await tools.get_conversation({ member_id: id, limit: 30 });
         const messages = transcript.messages || [];
@@ -295,9 +331,13 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           const reply = messages.find(row => row.requestId === message.requestId && row.role === 'agent');
           const attached = byTurn.get(message.requestId);
           const files = phoneAttachments(message.attachments);
-          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', status: reply?.status || 'queued', error: '', ...(attached?.length ? { cards: attached } : {}), ...(files.length ? { attachments: files } : {}) });
+          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', status: reply?.status || 'queued', error: '', ...(withJobs ? { at: message.startedAt || '' } : {}), ...(attached?.length ? { cards: attached } : {}), ...(files.length ? { attachments: files } : {}) });
         }
-        return { turns };
+        if (!withJobs) return { turns };
+        const routines = (await bridge.get(`/api/routines?memberId=${encodeURIComponent(id)}`).catch(() => null))?.routines || [];
+        const oldest = turns.length === 30 ? turns[0].at : '';
+        const results = jobTurns(routines, id).filter(turn => !oldest || String(turn.at) >= oldest);
+        return { turns: [...turns, ...results].sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))) };
       }
       if (command === 'message') {
         const { memberID: id, text: typed, attachments: ids } = withAttachments(memberID).parse(parameters);
@@ -306,7 +346,10 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
         const files = await attached(deviceID, ids);
         const text = typed || attachmentOnlyPrompt(files);
-        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}`, ...(files.length ? { attachments: files } : {}) });
+        // The turn that answers this is this phone's: its lock screen follows
+        // it (0.19). Said before the queue takes it, which can start the turn at once.
+        activity.expect(id, deviceID);
+        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}`, ...(files.length ? { attachments: files } : {}) }).catch(failure => { activity.unexpect(id, deviceID); throw failure; });
         return { messageID: item.id, status: item.status };
       }
       if (command === 'delegate' && assignTask) {
@@ -315,8 +358,9 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         await requireLocalExecution(recipient.id);
         const context = await bridge.get('/api/ownership/context');
         if (!context.canWrite || context.state !== 'ready') throw Error('This Squad is read-only. Choose an authorized Squad on your computer before assigning work.');
+        activity.expect(recipient.id, deviceID);
         const receipt = await assignTask({ from: { id: `person:${context.actor.id}`, name: context.actor.name || 'the person' }, to: recipient,
-          title: input.title, detail: input.detail, requestId: `mobile_${deviceID}_${requestID}` });
+          title: input.title, detail: input.detail, requestId: `mobile_${deviceID}_${requestID}` }).catch(failure => { activity.unexpect(recipient.id, deviceID); throw failure; });
         return { taskID: receipt.taskId, status: receipt.status === 'done' ? 'completed' : receipt.status, assignee: recipient.id };
       }
       if (command === 'tasks' && assignTask) {
@@ -506,11 +550,51 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const { linked } = await bridge.post('/api/onboarding/link', { installId });
         return { linked: linked === true };
       }
-      // Photos and files, in 64 KiB sealed chunks (Squad ADR-0325). Not
+      // Photos and files, in 64 KiB sealed chunks (contract 0.17, ADR-0325). Not
       // receipt-protected: each step is idempotent by the phone's upload id.
       if (command === 'attachment.begin' && uploads) return uploads.begin(deviceID, parameters);
       if (command === 'attachment.chunk' && uploads) return uploads.chunk(deviceID, parameters);
       if (command === 'attachment.finish' && uploads) return uploads.finish(deviceID, parameters);
+      // Scheduled jobs (contract 0.16, ADR-0326): the member's routines.
+      if (command === 'jobs') {
+        const { memberID: id } = memberID.strict().parse(parameters);
+        await member(id);
+        const [data, context] = await Promise.all([bridge.get(`/api/routines?memberId=${encodeURIComponent(id)}`), bridge.get('/api/ownership/context')]);
+        return { jobs: (data?.routines || []).map(phoneJob), canEdit: Boolean(context?.canWrite) && context.state === 'ready', timeZone: macTimeZone(), now: data?.now || new Date().toISOString() };
+      }
+      if (command === 'job.preview') {
+        const { schedule } = z.object({ schedule: z.unknown() }).strict().parse(parameters);
+        const preview = await bridge.post('/api/routines/preview', { schedule: scheduleFromPhone(schedule, { fallbackTimeZone: macTimeZone() }) });
+        return { summary: preview.description, timeZone: preview.timeZone, next: preview.next || [] };
+      }
+      if (command === 'job.save') {
+        const input = memberID.extend({ jobID: z.string().max(120).optional(), title: z.string().trim().min(1).max(120).optional(), instructions: z.string().trim().min(1).max(12000).optional(),
+          schedule: z.unknown().optional(), enabled: z.boolean().optional() }).strict().parse(parameters);
+        const recipient = await member(input.memberID);
+        await requireWritable();
+        const existing = input.jobID ? await bridge.get(`/api/routines/${encodeURIComponent(input.jobID)}`).catch(() => null) : null;
+        if (input.jobID && (!existing || existing.memberId !== recipient.id)) throw Error('This scheduled job is no longer on this computer.');
+        const schedule = input.schedule === undefined ? undefined : scheduleFromPhone(input.schedule, { fallbackTimeZone: existing?.schedule?.timeZone || macTimeZone() });
+        if (existing) {
+          const patch = { ...(input.title ? { title: input.title } : {}), ...(input.instructions ? { instructions: input.instructions } : {}), ...(schedule ? { schedule, trigger: 'schedule' } : {}), ...(input.enabled === undefined ? {} : { enabled: input.enabled }) };
+          return { job: phoneJob(await bridge.put(`/api/routines/${encodeURIComponent(existing.id)}`, patch)) };
+        }
+        if (!input.title || !input.instructions || !schedule) throw Error('A new job needs a name, what to do, and when.');
+        await requireLocalExecution(recipient.id);
+        if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
+        const created = await bridge.post('/api/routines', { memberId: recipient.id, title: input.title, instructions: input.instructions, workspace: recipient.lastWorkspace, schedule, trigger: 'schedule', enabled: input.enabled !== false, timeZone: schedule.timeZone });
+        return { job: phoneJob(created) };
+      }
+      if (command === 'job.delete' || command === 'job.run') {
+        const input = memberID.extend({ jobID: z.string().min(1).max(120) }).strict().parse(parameters);
+        await member(input.memberID);
+        await requireWritable();
+        const existing = await bridge.get(`/api/routines/${encodeURIComponent(input.jobID)}`).catch(() => null);
+        if (!existing || existing.memberId !== input.memberID) throw Error('This scheduled job is no longer on this computer.');
+        if (command === 'job.delete') { await bridge.delete(`/api/routines/${encodeURIComponent(existing.id)}`); return { deleted: true, jobID: existing.id }; }
+        const started = await bridge.post(`/api/routines/${encodeURIComponent(existing.id)}/run`, {});
+        return { job: phoneJob(started.routine) };
+      }
       if (marketplace.commands.includes(command)) return marketplace.execute(command, parameters, { deviceID, requestID });
       throw Error('This action is unavailable from a phone.');
   }
@@ -522,6 +606,8 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
     assertCurrent: () => bridge.get('/api/ownership/context'),
     execute,
     /** Team decisions the Squad window has not carried out yet (ADR-0252). */
+    /** A member's display name, for notifications (ADR-0324). */
+    memberName: async id => (await member(id)).name || '',
     teamDecisions: () => (cards ? cards.entries().filter(entry => entry.kind === 'team' && entry.desktopApplied === false) : []).map(({ id, receiptId, runId, memberId, workspace, proposal, action, state }) => ({ cardID: id, receiptId, runId, memberId, workspace, proposal, action, state })),
     /** One window carries a decision out; a second one is refused for two minutes. */
     async claimTeam(receiptId) {
