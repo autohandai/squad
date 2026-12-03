@@ -231,9 +231,10 @@ jobs:
           retention-days: 7
 
   # Squad at rest (ADR-0322): 30 members and four group chats open in Chrome,
-  # then left alone. Fails when the bridge's timers or the app's requests per
-  # minute, or bridge/browser CPU or heap growth, pass their budgets. Its own
-  # job so its two and a half minutes never push the web job past its timeout.
+  # then left alone. Fails when the bridge's timers, the app's requests or the
+  # page's style recalcs per minute, or bridge/page CPU or heap growth, pass
+  # their budgets. Its own job so its three minutes never push the web job past
+  # its timeout.
   idle:
     name: Idle budget
     runs-on: ubuntu-latest
@@ -259,6 +260,11 @@ jobs:
 
       - name: Fetch pinned Autohand Code CLI
         run: bun run cli:fetch
+
+      # The check opens the built app, so it measures this commit's sources
+      # and not the dist/ that was last committed.
+      - name: Build web app
+        run: bun run build
 
       - name: Check idle CPU, timers and polls
         run: bun run check:idle

@@ -32,13 +32,28 @@ const withBrowser = !args['no-browser'];
 const reportOnly = Boolean(args['report-only']);
 
 // Budgets. Idle means nobody is typing, no member is working and no phone is
-// connected. Before ADR-0322 the bridge ran ~2.4% CPU and served ~150 requests
-// a minute with the app open; the budgets leave room for a slow CI runner.
+// connected. The numbers behind them are in ADR-0322 (five-minute windows on
+// an M-series Mac, before -> after): bridge timers 262 -> 48 a minute, app
+// requests 265 -> 52 a minute, page style recalcs 104 -> 17 a minute, page
+// main-thread time 6.7% -> 1.6%, bridge CPU 0.9% -> 0.5%, browser CPU 13.5% ->
+// 4.9%.
+//
+// The counters are the guard: they do not depend on how fast or how busy the
+// machine is, and each sits between the two measurements with room for a
+// 90-second window catching one more 30-second poll than the next (a new
+// one-second poll adds 60 a minute and fails). The CPU and time budgets are
+// backstops, loose on purpose: process CPU moves with machine load. The
+// browser backstop is the page's own renderer process (9.7-10.3% before,
+// 3.0-4.3% after); the whole browser tree is reported and not budgeted,
+// because headless Chrome's own browser process read 0.5% and 3.9% on the
+// same build minutes apart.
 const BUDGET = {
-  bridgeCpuPercent: Number(process.env.AUTOHAND_IDLE_BRIDGE_CPU ?? 1.0),
-  bridgeTimersPerMinute: Number(process.env.AUTOHAND_IDLE_TIMERS ?? 30),
-  bridgeRequestsPerMinute: Number(process.env.AUTOHAND_IDLE_REQUESTS ?? 40),
-  browserCpuPercent: Number(process.env.AUTOHAND_IDLE_BROWSER_CPU ?? 3.0),
+  bridgeCpuPercent: Number(process.env.AUTOHAND_IDLE_BRIDGE_CPU ?? 2.0),
+  bridgeTimersPerMinute: Number(process.env.AUTOHAND_IDLE_TIMERS ?? 70),
+  bridgeRequestsPerMinute: Number(process.env.AUTOHAND_IDLE_REQUESTS ?? 75),
+  pageStyleRecalcsPerMinute: Number(process.env.AUTOHAND_IDLE_STYLE_RECALCS ?? 45),
+  pageTaskPercent: Number(process.env.AUTOHAND_IDLE_PAGE_TASK ?? 4.0),
+  pageCpuPercent: Number(process.env.AUTOHAND_IDLE_PAGE_CPU ?? 7.5),
   heapGrowthMB: Number(process.env.AUTOHAND_IDLE_HEAP_GROWTH_MB ?? 8),
 };
 
@@ -233,6 +248,8 @@ try {
     browser: withBrowser ? {
       cpuPercent: Math.round((c1.cpu - c0.cpu) / wall * 1000) / 10, processes: c1.processes, rssStartMB: mb(c0.rss), rssEndMB: mb(c1.rss),
       byProcess: perProcess(c0, c1, wall),
+      // The busiest renderer is the page; the others are Chrome's own.
+      pageCpuPercent: Math.max(0, ...perProcess(c0, c1, wall).filter((row) => row.name.startsWith('renderer ')).map((row) => row.cpu)),
       page: {
         layoutsPerMinute: Math.round((m1.LayoutCount - m0.LayoutCount) / (wall / 60) * 10) / 10,
         styleRecalcsPerMinute: Math.round((m1.RecalcStyleCount - m0.RecalcStyleCount) / (wall / 60) * 10) / 10,
@@ -276,11 +293,13 @@ try {
     if (report.bridge.cpuPercent > BUDGET.bridgeCpuPercent) failures.push(`bridge CPU ${report.bridge.cpuPercent}% > ${BUDGET.bridgeCpuPercent}%`);
     if (report.bridge.timersPerMinute > BUDGET.bridgeTimersPerMinute) failures.push(`bridge timers ${report.bridge.timersPerMinute}/min > ${BUDGET.bridgeTimersPerMinute}/min`);
     if (withBrowser && report.bridge.requestsPerMinute > BUDGET.bridgeRequestsPerMinute) failures.push(`app requests ${report.bridge.requestsPerMinute}/min > ${BUDGET.bridgeRequestsPerMinute}/min`);
-    if (withBrowser && report.browser.cpuPercent > BUDGET.browserCpuPercent) failures.push(`browser CPU ${report.browser.cpuPercent}% > ${BUDGET.browserCpuPercent}%`);
+    if (withBrowser && report.browser.page.styleRecalcsPerMinute > BUDGET.pageStyleRecalcsPerMinute) failures.push(`page style recalcs ${report.browser.page.styleRecalcsPerMinute}/min > ${BUDGET.pageStyleRecalcsPerMinute}/min`);
+    if (withBrowser && report.browser.page.taskPercent > BUDGET.pageTaskPercent) failures.push(`page main-thread time ${report.browser.page.taskPercent}% > ${BUDGET.pageTaskPercent}%`);
+    if (withBrowser && report.browser.pageCpuPercent > BUDGET.pageCpuPercent) failures.push(`page process CPU ${report.browser.pageCpuPercent}% > ${BUDGET.pageCpuPercent}%`);
     if (withBrowser && report.browser.page.jsHeapGrowthMB > BUDGET.heapGrowthMB) failures.push(`page heap grew ${report.browser.page.jsHeapGrowthMB} MB > ${BUDGET.heapGrowthMB} MB`);
     if (report.bridge.heapEndMB - report.bridge.heapStartMB > BUDGET.heapGrowthMB) failures.push(`bridge heap grew ${Math.round((report.bridge.heapEndMB - report.bridge.heapStartMB) * 10) / 10} MB > ${BUDGET.heapGrowthMB} MB`);
     if (failures.length) { console.error(`Idle budget exceeded:\n  ${failures.join('\n  ')}`); process.exitCode = 1; }
-    else console.log(`Idle budget held: bridge ${report.bridge.cpuPercent}% CPU, ${report.bridge.timersPerMinute} timers/min, ${report.bridge.requestsPerMinute} requests/min${withBrowser ? `, browser ${report.browser.cpuPercent}% CPU` : ''}.`);
+    else console.log(`Idle budget held: bridge ${report.bridge.cpuPercent}% CPU, ${report.bridge.timersPerMinute} timers/min, ${report.bridge.requestsPerMinute} requests/min${withBrowser ? `, page ${report.browser.page.styleRecalcsPerMinute} style recalcs/min and ${report.browser.page.taskPercent}% main-thread time, page process ${report.browser.pageCpuPercent}% CPU (browser tree ${report.browser.cpuPercent}%)` : ''}.`);
   }
 } finally {
   await browser?.close();
