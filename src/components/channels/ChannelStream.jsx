@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bot, ChevronRight, Reply, SmilePlus, Zap } from "lucide-react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -300,11 +300,19 @@ export function ChannelStream({
   const [openThreads, setOpenThreads] = useState({});
   const endRef = useRef(null);
   const lastCount = useRef(0);
+  const lastChannel = useRef(null);
 
-  useEffect(() => {
+  // Opening a channel lands on its newest message before the first paint
+  // (ADR-0328). The stream is reused from channel to channel, so "first" is
+  // per channel, not per mount: a second channel used to glide to its end
+  // across its whole history, or not move at all when the counts matched.
+  useLayoutEffect(() => {
     if (threadView) return undefined;
-    if (ordered.length === lastCount.current) return undefined;
-    const first = lastCount.current === 0;
+    const channelId = channel?.id || "";
+    const opened = lastChannel.current !== channelId;
+    if (!opened && ordered.length === lastCount.current) return undefined;
+    const first = opened || lastCount.current === 0;
+    lastChannel.current = channelId;
     lastCount.current = ordered.length;
     // Opening #general in the installed app left it on 5 July: a smooth
     // scroll on first paint aimed at where the end was before long replies
@@ -315,7 +323,7 @@ export function ChannelStream({
     const frame = window.requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: "end", behavior: "auto" }));
     const timer = window.setTimeout(() => endRef.current?.scrollIntoView({ block: "end", behavior: "auto" }), 250);
     return () => { window.cancelAnimationFrame(frame); window.clearTimeout(timer); };
-  }, [ordered.length, threadView]);
+  }, [channel?.id, ordered.length, threadView]);
 
   if (!ordered.length) {
     return <p className="px-1 py-6 text-sm text-muted-foreground">{emptyLabel}</p>;
