@@ -144,7 +144,8 @@ another (`src/lib/handoffs.js`). The modules here are named chat continuity.
   landed on `…?member=…&message=…` and stayed at turn 14); the parameter is
   now `turn`. The unit check had passed, because it tested the route in
   isolation.
-- **A chat opens with a glide to its latest message**, and a row passes
+- **A chat opened with a glide to its latest message** (before ADR-0328,
+  which landed on main while this lane was open and removed it), and a row passes
   through the window on the way. The first version of the browser check read
   "turn 4 is on screen" mid-glide and passed for the wrong reason, with a
   screenshot showing turns 1 to 3. The check now waits for the scroller to
@@ -170,8 +171,9 @@ Run on 4 Dec 2026 in this worktree, Rust 1.97.1, macOS 27.2.
 - `bun run check:chat-continuity`: passed. Payload cases shared with the
   phone, the route, landing for another computer, a removed member and a
   missing group, the message in view, and the shell client.
-- `bun run check:chat-continuity:browser`: passed. The built app in headless
-  Chrome on a bridge with a temporary state directory, two members with 14
+- `bun run check:chat-continuity:browser`: passed, and again after merging
+  main with ADR-0328. The app served from source by a development bridge, in
+  headless Chrome, on a bridge with a temporary state directory, two members with 14
   turns each and a group chat. It advertises the latest turn, then an earlier
   one after scrolling (by request id, with drawn ids that differ), the group
   chat as a group, and nothing on Settings; `/continue` lands on the chat and
