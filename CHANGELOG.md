@@ -12,6 +12,9 @@ list to the section for that version.
 
 ### Added
 
+- Schedule a member's job from your iPhone: in a member's profile, Scheduled jobs lists what it does on its own. You can add one ("Every weekday at 8, summarise overnight issues"), change it, pause it, run it now or delete it. The answer arrives in that member's chat on the phone too, marked "Scheduled · <job>" (ADR-0326)
+- Quick picks in the automation schedule: Weekdays at 8:00, Every day at 9:00, Mondays at 9:00, Every 2 hours. A one-day schedule now reads "Every Monday at 09:30" (ADR-0326)
+
 - **Start Squad as a web server with `squad server`.** `squad server`, `squad server-status` and `squad server-stop` are new names for `squad serve`, `serve-status` and `serve-stop`: the bridge and web app on http://127.0.0.1:19821, without the desktop window. The guide has a section on it.
 - **A leader can set a member's permissions itself.** A member with Manage the team (Chief of Staff by default) can now set another member to Ask me first, Play it safe or Act on its own, and turn its Manage the team and connectors on or off, through the new `squad_set_member_permissions` tool, the same three switches as the Permissions menu. Before, only the menu could. A member never hands out more than it has itself without asking you first.
 - **Group chats hold up to 30 members**, up from 20.
@@ -20,6 +23,8 @@ list to the section for that version.
 - **Publish to the Marketplace from your iPhone.** Squad for iPhone can publish a member to the Marketplace through this computer: it shows exactly what will be public, blocks anything that looks like a secret, and lists what you've published with its status, so you can unpublish from the phone too.
 
 ### Fixed
+
+- A scheduled job your Mac slept through now runs once when it wakes, and its answer says "ran 1 hr 10 min late". Before, a daily job asleep from Friday evening to Monday morning skipped Monday too. Times it missed while asleep are listed once in its history, never run one after another. A member removed from the Squad no longer has jobs that keep coming due: they pause (ADR-0326)
 
 - **The Mac installers are notarized themselves, not only the app inside.** The Apple silicon and Intel DMGs were signed but never sent to Apple, so Gatekeeper called a downloaded DMG "Unnotarized Developer ID". Each release now notarizes and staples the DMG and checks it before publishing.
 - **The release check for a member shaped in chat no longer fails at random.** It sometimes saved the test engine on a stale copy of the member, which the bridge ignores without an error, so the reply came from the default engine and the check looked for text that engine never wrote. No change to the app itself; the reason is in ADR-0318.
