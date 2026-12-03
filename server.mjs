@@ -56,6 +56,7 @@ import { ProjectObserver } from "./server/project-observer.mjs";
 import { createProjectObserverReview } from "./server/project-observer-review.mjs";
 import { cleanWorkResult, withWorkProgress } from "./server/work-progress.mjs";
 import { bridgeEvents, emitBridgeEvent } from "./server/events.mjs";
+import { ChangeNotingMap, noteChange, requestChanges } from "./server/changes.mjs";
 import { handlePluginRoute, loadRoutePlugins } from "./server/routes/index.mjs";
 import { proxyJson, proxyStream, remoteRequestAuth, resolveRemote } from "./server/routes/remote.route.mjs";
 import { isRemoteTransport } from "./server/remote/auth.mjs";
@@ -553,7 +554,8 @@ const automaticUpdates = createAutomaticUpdates({
 // invoke the installer, stop work, or close the application.
 const automaticUpdateTimer = setInterval(() => void automaticUpdates.check(), 5 * 60_000);
 automaticUpdateTimer.unref();
-const runs = new Map();
+// Adding or removing a run tells open windows to refresh (ADR-0322).
+const runs = new ChangeNotingMap("runs");
 const memberAvailability = new MemberAvailability(squadStateDir);
 const activeChats = new Map();
 const conversationChanges = createConversationChanges({ isBusy: memberId => isMemberWorking(memberId) });
@@ -10068,6 +10070,9 @@ server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith("/api/")) {
+    // A request that may have changed state tells open windows to refresh
+    // instead of them polling for it (ADR-0322).
+    if (requestChanges(req.method, url.pathname)) res.once("finish", () => { if (res.statusCode < 400) noteChange(`${req.method} ${url.pathname}`); });
     // Another machine's bridge presenting a token this one minted: the
     // same-origin check does not apply (there is no browser Origin), only
     // the member-serving routes are reachable, and the token's label goes

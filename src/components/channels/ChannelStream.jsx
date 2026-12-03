@@ -111,12 +111,29 @@ function timestampOf(message) {
   return Number.isFinite(value) ? value : 0;
 }
 
+// `toLocale*String(locale, options)` builds a new Intl formatter on every call;
+// three per message on every render made date formatting most of an open
+// group chat's cost at rest (ADR-0322). Same output, one formatter each.
+const formatters = new Map();
+function formatter(locale, options) {
+  const key = `${locale ?? ""}|${JSON.stringify(options)}`;
+  let format = formatters.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, options);
+    if (formatters.size < 64) formatters.set(key, format);
+  }
+  return format;
+}
+const DAY_OPTIONS = { weekday: "long", month: "long", day: "numeric" };
+const FULL_OPTIONS = { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit" };
+const CLOCK_OPTIONS = { hour: "numeric", minute: "2-digit" };
+
 function dayKey(ms, locale) {
   if (!ms) return "";
   const day = new Date(ms).toDateString();
   if (day === new Date().toDateString()) return "Today";
   if (day === new Date(Date.now() - 86_400_000).toDateString()) return "Yesterday";
-  return new Date(ms).toLocaleDateString(locale, { weekday: "long", month: "long", day: "numeric" });
+  return formatter(locale, DAY_OPTIONS).format(ms);
 }
 
 /** The full date and time, for the tooltip on a message's clock time. */
@@ -124,7 +141,7 @@ function fullTime(message) {
   const ms = timestampOf(message);
   if (!ms) return undefined;
   try {
-    return new Date(ms).toLocaleString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit" });
+    return formatter(undefined, FULL_OPTIONS).format(ms);
   } catch {
     return undefined;
   }
@@ -132,7 +149,7 @@ function fullTime(message) {
 
 function timeLabel(message, locale) {
   const ms = timestampOf(message);
-  if (ms) return new Date(ms).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  if (ms) return formatter(locale, CLOCK_OPTIONS).format(ms);
   return message?.time || "";
 }
 

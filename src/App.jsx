@@ -374,6 +374,7 @@ import { beginBreak, endBreak, isOnBreak, memberAvailability } from "@/lib/membe
 import { briefingContext, buildBriefing, hasNews } from "@/lib/member-briefing";
 import { applyProposal, normalizeMemoryEntries, proposalSummary, reviewMember } from "@/lib/chief-of-staff";
 import { bridgeStatusLine, presencePollInterval } from "@/lib/bridge-status";
+import { bridgeBusy, keepIfSame, setPulseBusy, setPulseLive, startPacedPoll, wakePolls } from "@/lib/bridge-pace";
 import { takeTable } from "@/lib/markdown-table";
 import { MEMBER_DESIGNER_ID, editDraftRole } from "@/lib/member-draft";
 import { parseLocalJson, writeLocalJson, compactChannelMessagesCache, isStorageQuotaError } from "@/lib/local-cache";
@@ -5493,13 +5494,15 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     void loadNotifications();
-    const interval = window.setInterval(() => {
-      if (cancelled) return;
-      void loadNotifications(newestNotificationAt(notificationsRef.current));
-    }, NOTIFICATION_POLL_MS);
+    // A notification is posted on a bridge event, which wakes this poll; at
+    // rest it otherwise waits longer than 10 s (ADR-0322).
+    const stop = startPacedPoll(() => {
+      if (cancelled) return undefined;
+      return loadNotifications(newestNotificationAt(notificationsRef.current));
+    }, NOTIFICATION_POLL_MS, { immediate: false });
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      stop();
     };
   }, [loadNotifications]);
 
@@ -6455,7 +6458,13 @@ function App() {
       source.addEventListener("relay.status", () => void refreshRelayStatus());
       source.addEventListener("relay.presence", () => void refreshRelayStatus());
     }
-    return () => source.close();
+    // The pace of every mirror poll (ADR-0322): while this stream is open the
+    // polls rest between changes, and `state.changed` wakes them all. A
+    // (re)opened stream may have missed a change, so it wakes them too.
+    source.addEventListener("open", () => { setPulseLive(true); wakePolls("stream-open"); });
+    source.addEventListener("error", () => setPulseLive(false));
+    source.addEventListener("state.changed", () => wakePolls("changed"));
+    return () => { setPulseLive(false); source.close(); };
   }, [relayConfig.enabled, reloadChannelsFromBridge, refreshRelayStatus,vaultRequests.reload, loadNotificationSettings]);
 
   const relayWorkspaces = useMemo(
@@ -6504,7 +6513,7 @@ function App() {
           })
         );
       }
-      setPresenceMap(presence);
+      setPresenceMap(keepIfSame(presence));
       setBridgeReachable(true);
       // A reply this page is not streaming, for a member the bridge says is
       // not running anything, has ended without its final update.
@@ -6520,6 +6529,22 @@ function App() {
     const timer = window.setInterval(loadPresence, presencePollInterval(bridgeReachable));
     return () => window.clearInterval(timer);
   }, [loadPresence, bridgeReachable]);
+  // Whether anything is in flight decides the pace of the mirror polls
+  // (ADR-0322). Presence keeps its own 10 s poll, so a member that starts
+  // working without any request (a timed goal step) still hurries them.
+  const pulseInputsRef = useRef({});
+  pulseInputsRef.current = { presence: presenceMap, runs, extra: channelPurposeRunning };
+  useEffect(() => {
+    setPulseBusy(() => bridgeBusy({
+      ...pulseInputsRef.current,
+      streams: [...chatMembersRef.current.values()].filter((count) => count > 0).length + channelStreamsRef.current.size,
+    }));
+    return () => setPulseBusy(null);
+  }, []);
+  const pulseBusyNow = bridgeBusy({ presence: presenceMap, runs, extra: channelPurposeRunning });
+  useEffect(() => {
+    if (pulseBusyNow) wakePolls("busy");
+  }, [pulseBusyNow]);
   // The bridge was away and is back (ADR-0123): re-read the runtime so the
   // recovery keyed on serverStartedAt runs, and note how long it was gone.
   const bridgeAwaySinceRef = useRef(0);
@@ -6552,7 +6577,7 @@ function App() {
     try {
       const data = await api("/api/goals");
       const goals = Array.isArray(data) ? data : data?.goals || [];
-      setMemberGoals(goals);
+      setMemberGoals(keepIfSame(goals));
       setMemberGoalsError("");
       setMessagesByAgent((current) => reconcileGoalMessages(current, goals, membersRef.current, localeResolution.locale));
       return goals;
@@ -6568,8 +6593,8 @@ function App() {
   const refreshMemberQueues = useCallback(async () => {
     const data = await api("/api/queues");
     const queues = data?.queues || {};
-    setMemberQueues(queues);
-    setMemberContext(data?.context || {});
+    setMemberQueues(keepIfSame(queues));
+    setMemberContext(keepIfSame(data?.context || {}));
     setMessagesByAgent((current) => reconcileQueueMessages(current, queues, membersRef.current, localeResolution.locale));
     return queues;
   }, [localeResolution.locale]);
@@ -6605,9 +6630,9 @@ function App() {
       ]);
       pending = false;
     }
-    void pollMemberWork();
-    const timer = window.setInterval(pollMemberWork, 2500);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    // Every 2.5 s while anything is in flight; at rest, on change (ADR-0322).
+    const stop = startPacedPoll(pollMemberWork, 2500);
+    return () => { cancelled = true; stop(); };
   }, [refreshMemberGoals, refreshMemberQueues, localeResolution.locale]);
 
   async function controlMemberGoal(action, goal) {
@@ -6679,7 +6704,7 @@ function App() {
       try {
         const data = await api("/api/runs");
         if (!cancelled) {
-          setRuns(data);
+          setRuns(keepIfSame(data));
           setRunsError("");
           applyReceiptsFromRuns(data);
           // Channel replies whose stream this page lost (reload, restart)
@@ -6693,11 +6718,11 @@ function App() {
         }
       }
     }
-    loadRuns();
-    const timer = window.setInterval(loadRuns, 1800);
+    // Every 1.8 s while anything is in flight; at rest, on change (ADR-0322).
+    const stop = startPacedPoll(loadRuns, 1800);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
     };
   }, []);
 
@@ -9166,12 +9191,13 @@ function App() {
         busy = false;
       }
     }
-    void poll();
-    const timer = window.setInterval(poll, WORKFLOW_POLL_MS);
+    // A step waiting for this window is saved by the bridge, which wakes this
+    // poll at once; at rest it otherwise waits longer (ADR-0322).
+    const stop = startPacedPoll(poll, WORKFLOW_POLL_MS);
     window.addEventListener("focus", poll);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
       window.removeEventListener("focus", poll);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9183,7 +9209,7 @@ function App() {
   const dispatchedRoutineRunsRef = useRef(new Set());
   const loadMemberWork = useCallback(async () => {
     const work = await api("/api/work");
-    setWorkTasks(Array.isArray(work.tasks) ? work.tasks : []);
+    setWorkTasks(keepIfSame(Array.isArray(work.tasks) ? work.tasks : []));
     setDeletedTaskIds(current => {
       const next = new Set([...current, ...(work.deletedTaskIds || [])]);
       return next.size === current.size ? current : next;
@@ -9192,10 +9218,10 @@ function App() {
   useEffect(() => {
     let busy = false;
     const refresh = async () => { if (busy) return; busy = true; try { await loadMemberWork(); } catch { /* Retain the last confirmed work plan while disconnected. */ } finally { busy = false; } };
-    void refresh();
-    const timer = window.setInterval(refresh, 5000);
+    // Every 5 s while anything is in flight; at rest, on change (ADR-0322).
+    const stop = startPacedPoll(refresh, 5000);
     window.addEventListener("focus", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+    return () => { stop(); window.removeEventListener("focus", refresh); };
   }, [loadMemberWork]);
   const loadRoutines = useCallback(async () => {
     let [list, proposals] = await Promise.all([api("/api/routines"), api("/api/routines/proposals?status=proposed"), loadMemberWork().catch(() => null)]);
@@ -9269,12 +9295,13 @@ function App() {
         busy = false;
       }
     }
-    void poll();
-    const timer = window.setInterval(poll, ROUTINE_POLL_MS);
+    // A run queued for this window is saved by the bridge, which wakes this
+    // poll at once; at rest it otherwise waits longer (ADR-0322).
+    const stop = startPacedPoll(poll, ROUTINE_POLL_MS);
     window.addEventListener("focus", poll);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
       window.removeEventListener("focus", poll);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

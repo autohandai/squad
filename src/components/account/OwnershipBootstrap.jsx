@@ -116,11 +116,19 @@ export function OwnershipBootstrap({ children }) {
       events.onmessage = event => { try { ++sequence; apply(JSON.parse(event.data)); } catch { if (mounted.current) leave(); } };
       events.onerror = () => { if (mounted.current) leave(); else void load(); };
     }
-    const timer = setInterval(() => void load(), 1000);
+    // The broker pushes every context change on the stream above, so while it
+    // is open the poll is only a safety net (ADR-0322: it was 60 requests a
+    // minute for as long as Squad was open). Until it opens, or if it drops,
+    // the context is read every second as before.
+    let timer;
+    const poll = () => {
+      timer = setTimeout(() => { void load(); poll(); }, events?.readyState === 1 ? 30_000 : 1000);
+    };
+    poll();
     const focus = () => { void load(); };
     window.addEventListener('focus', focus); window.addEventListener('pageshow', focus);
     window.addEventListener('squad:ownership-invalidated', leave);
-    return () => { disposed = true; ++sequence; events?.close(); clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('pageshow', focus); window.removeEventListener('squad:ownership-invalidated', leave); };
+    return () => { disposed = true; ++sequence; events?.close(); clearTimeout(timer); window.removeEventListener('focus', focus); window.removeEventListener('pageshow', focus); window.removeEventListener('squad:ownership-invalidated', leave); };
   }, []);
   useEffect(() => {
     let cancelled = false;

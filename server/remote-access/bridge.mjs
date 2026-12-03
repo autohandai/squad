@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { readPersistentJson, writePersistentJson } from "../persistent-json.mjs";
+import { noteChange } from "../changes.mjs";
 import { notificationFor } from "../notify/policy.mjs";
 import { BOT_COMMANDS, TelegramError, createTelegramApi, telegramApiUrl } from "./telegram-api.mjs";
 import { describeStep, escapeHtml, markdownToTelegramHtml, plainText, renderStatus, splitMarkdown } from "./format.mjs";
@@ -92,6 +93,8 @@ export function createRemoteAccessBridge({
   function save() {
     const snapshot = structuredClone({ ...state, turns: state.turns.slice(-TURN_HISTORY_LIMIT) });
     writing = writing.catch(() => {}).then(() => writePersistentJson(statePath, snapshot));
+    // A turn from a chat app wakes open windows (ADR-0322).
+    void writing.then(() => noteChange("remote-access"), () => {});
     return writing;
   }
 

@@ -2,9 +2,9 @@ import { createServer, request as httpRequest } from 'node:http';
 import { fork } from 'node:child_process';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { mkdir, open } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { constants, statSync, watch } from 'node:fs';
 import { z } from 'zod';
 import { ownerSchema } from '@autohand/squad-portable';
 import { createIdentityService, actorKey, ownerKey } from './identity.mjs';
@@ -53,6 +53,9 @@ async function readUpload(req) {
 export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host = '127.0.0.1', port = 19821, dev = false, hmrPort, identity, workerEntry = join(rootDir, 'server.mjs'), startupTimeoutMs = 45_000, terminationGraceMs = 10_000,ownedCloudBaseUrl,ownedCloudFetch, teamOutageGraceMs = 120_000, outageRetryMs = 15_000 }) {
   if(hmrPort!==undefined)z.number().int().min(1).max(65535).parse(hmrPort);
   serviceRoot = resolve(serviceRoot);
+  // Only an identity that reads this sign-in file can be watched; any other
+  // (a check fixture) is read on every tick as before.
+  const watchesConfig = Boolean(configPath) && (!identity || identity.configPath === configPath);
   identity ||= createIdentityService({ serviceRoot, configPath, rootDir });
   // An identity without a team Squads gate (check fixtures) leaves team Squads as they were.
   const teamSquads = identity.teamSquads || { fixed: true, enabled: () => true, due: () => false, refresh: async () => true };
@@ -358,10 +361,42 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
       await block(failure.message || 'The signed-in owner could not be verified.', undefined, outage(failure));
     }
   }
+  // Sign-in changes (ADR-0322). The tick used to read, parse and hash the
+  // sign-in file four times a second for as long as Squad ran, which was most
+  // of an idle broker's work. A watch on the file's folder now reacts at once,
+  // and the tick only rereads when the file's stat changes, when the saved
+  // credential reaches its expiry, or every 30 seconds as a safety net.
+  let credentialStamp = '', credentialRecheckAt = 0, credentialWatch = null, credentialSettle = null;
+  // The tick also paces the team recheck (15 s) and an outage retry, so it is
+  // never slower than the retry a caller asks for.
+  const CREDENTIAL_TICK_MS = watchesConfig ? Math.max(250, Math.min(2000, OUTAGE_RETRY_MS)) : 250, CREDENTIAL_REREAD_MS = 30_000, CREDENTIAL_SETTLE_MS = 150;
+  const configStamp = () => { try { const stat = statSync(configPath); return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`; } catch (failure) { return failure.code || 'unreadable'; } };
+  function credentialDue() {
+    if (!watchesConfig) return true;
+    const stamp = configStamp();
+    if (stamp !== credentialStamp || Date.now() >= credentialRecheckAt) { credentialStamp = stamp; return true; }
+    return Boolean(verified && verified.expiresAt <= Date.now());
+  }
+  function watchCredential() {
+    if (!watchesConfig || credentialWatch) return;
+    // A writer that is not atomic fires several events; read once it settles.
+    try {
+      credentialWatch = watch(dirname(configPath), { persistent: false }, (_event, name) => {
+        if (name && name !== basename(configPath)) return;
+        clearTimeout(credentialSettle);
+        credentialSettle = setTimeout(() => { if (!closing && server.listening && releaseWriter) { credentialStamp = ''; if (credentialDue()) checkCredential(); } }, CREDENTIAL_SETTLE_MS);
+        credentialSettle.unref?.();
+      });
+      credentialWatch.on('error', () => { credentialWatch?.close(); credentialWatch = null; });
+    } catch { credentialWatch = null; /* The folder may not exist yet; the tick still notices. */ }
+  }
   function checkCredential() {
     let current;
+    credentialRecheckAt = Date.now() + CREDENTIAL_REREAD_MS;
     try { current = identity.credential(); }
     catch (failure) { if (observedFingerprint !== 'invalid') { observedFingerprint = 'invalid'; void schedule(() => block(failure.message)); } return; }
+    // readCredential answers null once the token expires: reread at that moment.
+    if (Number.isFinite(current?.expiresAt)) credentialRecheckAt = Math.min(credentialRecheckAt, current.expiresAt);
     const fingerprint = current?.fingerprint || '';
     if (fingerprint !== observedFingerprint || (verified && verified.expiresAt <= Date.now())) {
       observedFingerprint = fingerprint;
@@ -509,7 +544,9 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
   }
 
   const server = createServer(async (req, res) => {
-    checkCredential();
+    // A changed sign-in file always changes its stat, so a request is still
+    // admitted only under the current credential without rereading it each time.
+    if (credentialDue()) checkCredential();
     try {
       let url;
       try { url = new URL(req.url || '/', serviceOrigin()); }
@@ -695,7 +732,7 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
       if (!local && !isApi) throw fail('Open Squad on this computer.', 403, 'local_required');
       acceptedGeneration = generation;
       const target = await ensureWorker();
-      checkCredential();
+      if (credentialDue()) checkCredential();
       await proxy(req, res, target, acceptedGeneration, body);
       if (login || logout) checkCredential();
     } catch (failure) {
@@ -705,7 +742,8 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
   });
   const timer = setInterval(() => {
     if (closing || !server.listening || !releaseWriter) return;
-    checkCredential();
+    watchCredential();
+    if (credentialDue()) checkCredential();
     if (phase === 'ready' && access?.owner.kind === 'team' && Date.now() - teamCheckedAt > 15_000) {
       teamCheckedAt = Date.now(); const captured = generation;
       void recheckTeam().then(async fresh => {
@@ -729,7 +767,7 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
       outageRetryAt = Date.now() + OUTAGE_RETRY_MS;
       void schedule(() => activate(identity.credential()));
     }
-  }, 250); timer.unref();
+  }, CREDENTIAL_TICK_MS); timer.unref();
   async function listen() {
     await mkdir(serviceRoot, { recursive: true, mode: 0o700 });
     await ownedDirectory(serviceRoot, []);
@@ -744,7 +782,7 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
   }
   function drainForClose() {
     if(!closingDrain) {
-      closing = true; clearInterval(timer); phase = 'closed'; revoke();
+      closing = true; clearInterval(timer); clearTimeout(credentialSettle); credentialWatch?.close(); credentialWatch = null; phase = 'closed'; revoke();
       closingDrain=(async()=>{
         if(!releaseWriter)return;
         await transition; await publishReceipt(); await quiesce('Squad service stopped.'); await resumeNative();
