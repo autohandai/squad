@@ -271,6 +271,7 @@
     "check:apple-signing": "node scripts/check-apple-signing.mjs",
     "check:system-reset": "node scripts/check-system-reset-archive.mjs && node scripts/check-system-reset.mjs",
     "check:system-reset:supervisor": "node scripts/check-system-reset-supervisor.mjs",
+    "check:rich-replies": "node scripts/check-rich-replies.mjs",
     "check:artifacts": "node scripts/check-artifacts.mjs",
     "check:artifacts:browser": "playwright test --config playwright.updates.config.mjs artifacts.spec.mjs",
     "check:harness-usage": "node scripts/check-harness-usage.mjs",

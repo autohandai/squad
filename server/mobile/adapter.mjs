@@ -49,7 +49,7 @@ function phoneProfile(id, profile, context, avatar = '') {
   };
 }
 /** The phone uses the same roster, transcripts and durable queue as MCP/CLI. */
-export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null }) {
+export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), artifacts, assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null }) {
   const bridge = createBridgeClient(origin), tools = createTools(bridge);
   // The marketplace (contract 0.5, ADR-0256): reads through this computer,
   // an Add the Squad window carries out.
@@ -315,11 +315,22 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const messages = transcript.messages || [];
         const byTurn = await cardsFor(id, recipient.name || id, messages);
         const turns = [];
+        // Prefer links in the newest replies. Older messages may precede them in this page.
+        const previewLinks = new Map();
+        if (artifacts) for (const row of messages.toReversed()) {
+          if (row.role !== 'agent' || !row.body || row.body.includes('```products')) continue;
+          const link = row.body.match(/\]\(\/squad-members\/[^/\s]+\/library\?artifact=(artifact_[a-f0-9-]{36})\)/);
+          if (link) previewLinks.set(row.requestId, link[1]);
+          if (previewLinks.size >= 4) break;
+        }
         for (const message of messages) {
           if (message.role !== 'user') continue;
           const reply = messages.find(row => row.requestId === message.requestId && row.role === 'agent');
           const attached = byTurn.get(message.requestId);
-          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', status: reply?.status || 'queued', error: '', ...(withJobs ? { at: message.startedAt || '' } : {}), ...(attached?.length ? { cards: attached } : {}) });
+          const linkedArtifact = previewLinks.get(message.requestId);
+          const productPreview = linkedArtifact
+            ? await artifacts.previewProducts(linkedArtifact, { memberId: id }).catch(() => null) : null;
+          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', ...(productPreview ? { productPreview } : {}), status: reply?.status || 'queued', error: '', ...(withJobs ? { at: message.startedAt || '' } : {}), ...(attached?.length ? { cards: attached } : {}) });
         }
         if (!withJobs) return { turns };
         const routines = (await bridge.get(`/api/routines?memberId=${encodeURIComponent(id)}`).catch(() => null))?.routines || [];
