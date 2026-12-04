@@ -22,6 +22,15 @@ const comparison = productPreview('| Store | Product | Pack | Price | Unit price
 assert.equal(comparison.items[0].name, 'Milk');
 assert.equal(comparison.items[0].image, undefined);
 assert.equal(productPreview('A report without prices.'), null);
+const packs = [
+  '## Oats', '| Store | Product | Pack | Price | Source |', '|---|---|---|---|---|',
+  '| A | Bulk oats | 2 kg | $5 | [link](https://example.com/bulk) |',
+  '| B | Rolled oats | 1 kg | $3 | [link](https://example.com/rolled) |',
+  '', '**Cheapest like-for-like (1 kg):** Rolled oats - $3 at B', '',
+  '| Item | Store | Product | Price | Source |', '|---|---|---|---|---|',
+  '| Oats | A | Bulk oats | $5 | [link](https://example.com/bulk) |'
+].join('\n');
+assert.deepEqual(productPreview(packs).items.map(item => item.name), ['Rolled oats']);
 const bridge = await startBridge({ development: false });
 let browser;
 try {
