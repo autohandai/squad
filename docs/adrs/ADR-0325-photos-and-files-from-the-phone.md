@@ -165,3 +165,17 @@ the member's engine receiving the file) with the bytes compared by SHA-256.
   `x-file-name`; it now takes extra headers. The first real-bridge run of
   the group part failed with "Choose at least two different members": a
   group chat needs two, so the check adds a second member.
+
+### Integration with wrist replies and scheduled jobs
+
+The Watch and iPhone share a device ID. Adding attachment IDs to the existing
+message command would also let a Watch forward a previously uploaded phone
+file. Wrist replies keep their text-only contract. The mobile Watch check
+covers the parameter boundary alongside its existing command allowlist.
+
+The first integrated attachment check timed out twice while the fixture member
+was still running. A traced run completed the first reply after 14.474 seconds,
+past the original ten-second deadline. The check now waits up to 45 seconds
+for that observable result. For group chat it counts distinct engine calls
+that received the PDF. Counting occurrences of the prompt could mistake one
+invocation that quoted it twice for two members receiving the file.

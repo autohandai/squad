@@ -23,6 +23,9 @@ export const WATCH_UNAVAILABLE = 'This action is unavailable from Apple Watch. U
 /** Throws unless a packet sealed with the Watch key may run this command. */
 export function assertWatchAllows(command, parameters = {}) {
   if (!WATCH_COMMANDS.includes(command)) throw Error(WATCH_UNAVAILABLE);
+  // Wrist replies are text only. The phone and watch share a device ID,
+  // so ownership of a previously uploaded file cannot distinguish them.
+  if (command === 'message' && 'attachments' in parameters) throw Error(WATCH_UNAVAILABLE);
   if (command === 'card.act' && !(typeof parameters.cardID === 'string' && parameters.cardID.startsWith('permission:') && WATCH_CARD_ACTIONS.includes(parameters.action))) throw Error(WATCH_UNAVAILABLE);
   // Incremental refresh is the phone's: the Watch always gets whole replies,
   // so it can never disturb what the computer remembers the phone holds.

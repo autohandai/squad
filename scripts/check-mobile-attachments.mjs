@@ -180,7 +180,7 @@ try {
   assert.deepEqual((await request('message', { memberID: member.id, text, attachments: [photo.id, report.id] }, { id: messageID })).data, sent.data, 'a retried message is the same message');
   assert.equal((await request('message', { memberID: member.id, text: 'x', attachments: ['zzzzzzzzzzzzzzzz'] })).ok, false, 'an id this phone did not upload is refused');
   let turn;
-  await until(async () => { turn = (await request('conversation', { memberID: member.id })).data.turns.find(row => row.prompt.includes(text) && row.status === 'complete'); return Boolean(turn); }, 'the member answers the message with attachments');
+  await until(async () => { turn = (await request('conversation', { memberID: member.id })).data.turns.find(row => row.prompt.includes(text) && row.status === 'complete'); return Boolean(turn); }, 'the member answers the message with attachments', 45000);
   assert.deepEqual(turn.attachments.map(file => [file.name, file.kind, file.size]), [[photo.name, 'image', image.length], ['report.pdf', 'file', pdf.length]], 'the conversation names what was attached');
   assert.equal(JSON.stringify(turn).includes('/attachments/'), false, 'no path on the computer reaches the phone');
   const args = (await readFile(`${counter}.args`, 'utf8')).trim().split('\n').map(line => JSON.parse(line)).find(list => list.join(' ').includes(text));
@@ -206,9 +206,13 @@ try {
   assert.equal(group.success, true, group.error);
   const posted = await request('group.message', { groupID: group.data.id, text: 'For the group', attachments: [report.id] });
   assert.equal(posted.ok, true, posted.error);
-  await until(async () => (await readFile(`${counter}.args`, 'utf8')).split('For the group').length > 2, 'both group members ran with the post');
-  const groupArgs = (await readFile(`${counter}.args`, 'utf8')).trim().split('\n').map(line => JSON.parse(line).join(' ')).find(line => line.includes('For the group'));
-  assert.match(groupArgs, /report\.pdf/, 'the group member is told about the PDF');
+  const deliveries = posted.data.deliveries.filter(delivery => ['queued', 'running'].includes(delivery.status));
+  assert.deepEqual(deliveries.map(row => row.memberID).sort(), [member.id, noah.id].sort());
+  await until(async () => {
+    const invocations = (await readFile(`${counter}.args`, 'utf8')).trim().split('\n').map(line => JSON.parse(line).join(' '));
+    const replies = invocations.filter(prompt => prompt.includes('For the group'));
+    return replies.length === 2 && replies.every(prompt => prompt.includes('report.pdf'));
+  }, 'both group engine invocations receive the PDF', 45000);
   const groupMessages = (await request('group.conversation', { groupID: group.data.id })).data.messages;
   assert.deepEqual(groupMessages[0].attachments?.map(file => file.name), ['report.pdf'], 'the group shows the attachment on the post');
   console.log('check-mobile-attachments: ok');
