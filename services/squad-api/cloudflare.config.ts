@@ -22,7 +22,7 @@ export default defineConfig({
       // only when its ID is set, so the service deploys before the
       // marketplace launches; unbound, every marketplace route answers 404
       // and the desktop says the marketplace isn't open yet (ADR-0262).
-      ...(env.SQUAD_MARKETPLACE_DATABASE_ID ? { MARKETPLACE: bindings.d1({ name: "squad-marketplace", id: env.SQUAD_MARKETPLACE_DATABASE_ID }) } : {}),
+      ...(env.SQUAD_DATABASE_ID ? { MARKETPLACE: bindings.d1({ name: "squad-db", id: env.SQUAD_DATABASE_ID }) } : {}),
       MEMORY: bindings.r2({ name: "squad-memory" }),
       RELEASES: bindings.r2({ name: "squad-releases" }),
       IDENTITY_ORIGIN: bindings.text("https://api.autohand.ai"),
@@ -30,7 +30,7 @@ export default defineConfig({
       RELEASE_PUBLISHER_TOKEN: bindings.secret(),
       // Held only by the website's admin functions (ADR-0246). Required only
       // with the marketplace database; admin routes refuse without it.
-      ...(env.SQUAD_MARKETPLACE_DATABASE_ID ? { MARKETPLACE_ADMIN_TOKEN: bindings.secret() } : {}),
+      ...(env.SQUAD_DATABASE_ID ? { MARKETPLACE_ADMIN_TOKEN: bindings.secret() } : {}),
       // Browser origins whose pages may send reports and listing events
       // straight to the API (ADR-0246, ADR-0253), comma separated.
       MARKETPLACE_SITE_ORIGINS: bindings.text("https://autohand.ai,https://www.autohand.ai"),

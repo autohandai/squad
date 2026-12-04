@@ -3,7 +3,7 @@
 // ADR-0253): marketplace-seeds/agents.json (the first 200), agents-more/*.json
 // (added per category on 2026-11-17), teams.json (team templates built from
 // those agents) and featured.json (the initial featured order), to rows in
-// the squad-marketplace database.
+// the squad-db database.
 //
 // Every seed becomes an ordinary agent template through the same
 // validateAgentTemplate the Worker runs on publish, so a seed cannot carry

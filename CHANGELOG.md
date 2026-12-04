@@ -10,6 +10,8 @@ list to the section for that version.
 
 ## [Unreleased]
 
+- Squad marketplace listings and desktop download counters share the dedicated Squad database.
+
 ### Added
 
 - **Pick up a chat on your iPhone, or on your Mac (Handoff).** With a member's chat or a group chat open in Squad on the Mac, Squad appears in your iPhone's app switcher; tap it and Squad for iPhone opens the same chat at the message you were reading. The other way round, Squad's icon appears at the end of the Dock and opens the chat you had on the phone. It needs both devices on the same iCloud account with Handoff on, and the phone paired with this Mac. Only which chat and which message travel between them, never what was said. If the chat belongs to another computer or the member is gone, Squad says so in one line. Not yet checked between two real devices (ADR-0327).
