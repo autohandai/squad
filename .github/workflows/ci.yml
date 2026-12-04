@@ -155,6 +155,9 @@ jobs:
       - name: Check owned backup settings and restore in a browser
         run: bun run check:owned-backups:browser
 
+      - name: Check that a full window cache never blocks Squad in a browser
+        run: bun run check:storage-full:browser
+
       - name: Check account destinations and Settings navigation
         run: |
           bun run check:shell-settings:browser

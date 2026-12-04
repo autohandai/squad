@@ -25,6 +25,8 @@ assert.doesNotThrow(() => assertWatchAllows('card.act', { cardID: 'permission:q1
 assert.throws(() => assertWatchAllows('card.act', { cardID: 'permission:q1', action: 'allow_session' }), 'nothing that outlives the question');
 assert.throws(() => assertWatchAllows('card.act', { cardID: 'team:r:1', action: 'create' }), 'a team is not created from a wrist');
 assert.throws(() => assertWatchAllows('card.act', { cardID: 'schedule:p', action: 'confirm' }));
+assert.doesNotThrow(() => assertWatchAllows('message', { memberID: 'eva', text: 'Thanks' }));
+assert.throws(() => assertWatchAllows('message', { memberID: 'eva', text: 'Thanks', attachments: ['phone-file'] }), /unavailable from Apple Watch/);
 assert.throws(() => assertWatchAllows('snapshot', { since: '' }), 'incremental refresh stays the phone’s');
 for (const command of ['device.disconnect', 'push.register', 'delegate', 'group.message', 'member.update', 'member.runtime.set', 'marketplace.add', 'marketplace.publish', 'feedback.send', 'avatar', 'pair.claim'])
   assert.throws(() => assertWatchAllows(command, {}), new RegExp(WATCH_UNAVAILABLE.slice(0, 30)), `${command} needs the phone`);

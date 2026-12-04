@@ -15,6 +15,8 @@ import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, 
 import { createPhoneMarketplace } from './marketplace.mjs';
 import { memberActivity } from '../member-activity.mjs';
 import { jobTurns, latestJobResults, phoneJob, scheduleFromPhone } from './jobs.mjs';
+import { FILES_PER_MESSAGE, LIMITS as ATTACHMENT_LIMITS, createUploadStore } from './uploads.mjs';
+import { ATTACHMENT_ID, attachmentOnlyPrompt } from '../../src/lib/attachments.js';
 
 const AVATAR_BYTES = 512 * 1024;
 const PICTURE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
@@ -27,6 +29,12 @@ export function phoneAvatar(avatar) {
 }
 const groupID = z.object({ groupID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/) });
 const messageStatus = status => status === 'loading' || status === 'queued' || status === 'running' ? 'loading' : status === 'error' || status === 'failed' ? 'error' : 'complete';
+/** What the phone shows of a stored attachment: never a path on this computer. */
+const phoneAttachment = file => ({ id: String(file.id), name: String(file.name || 'file').slice(0, 180), mime: String(file.mime || ''), kind: file.kind === 'image' ? 'image' : 'file', size: Number(file.size) || 0 });
+const phoneAttachments = list => (Array.isArray(list) ? list : []).filter(file => ATTACHMENT_ID.test(file?.id || '')).slice(0, 20).map(phoneAttachment);
+/** `message` and `group.message` take text, attachments or both (Squad ADR-0325). */
+const withAttachments = schema => schema.extend({ text: z.string().trim().max(20000).default(''), attachments: z.array(z.string().regex(ATTACHMENT_ID)).max(FILES_PER_MESSAGE).optional() }).strict()
+  .refine(input => input.text.length > 0 || input.attachments?.length, { message: 'Write a message or attach a file.' });
 const clip = (text, limit) => { const value = String(text || '').replace(/\s+/g, ' ').trim(); return value.length > limit ? `${value.slice(0, limit - 1)}…` : value; };
 
 // The zone a job runs in when the phone sends none: this computer's.
@@ -49,8 +57,17 @@ function phoneProfile(id, profile, context, avatar = '') {
   };
 }
 /** The phone uses the same roster, transcripts and durable queue as MCP/CLI. */
-export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null }) {
+export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null, directory = '' }) {
   const bridge = createBridgeClient(origin), tools = createTools(bridge);
+  // Photos and files from the phone, kept in the desktop's attachment store
+  // (Squad ADR-0325): the same file a member gets from the desktop's composer.
+  const uploads = directory ? createUploadStore({ directory, store: (bytes, name, mime) => bridge.upload('/api/attachments', bytes, mime, { 'x-file-name': encodeURIComponent(name) }) }) : null;
+  /** The phone's own uploads named by a message, as the references a queue item or run carries. */
+  async function attached(deviceID, ids = []) {
+    if (!ids.length) return [];
+    if (!uploads) throw Error('This action is unavailable from a phone.');
+    return (await uploads.owned(deviceID, [...new Set(ids)])).map(file => ({ id: file.id, name: file.name, mime: file.mime, kind: file.kind, size: file.size }));
+  }
   // The marketplace (contract 0.5, ADR-0256): reads through this computer,
   // an Add the Squad window carries out.
   const marketplace = createPhoneMarketplace({ bridge, cards, emit, confirmOnComputer: () => preferences().confirmPhoneAdds !== false,
@@ -289,7 +306,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const jobResults = latestJobResults((await bridge.get('/api/routines').catch(() => null))?.routines || []);
         for (const [id, result] of jobResults) if (!lastTurns.get(id) || String(result.at) > String(lastTurns.get(id))) lastTurns.set(id, result.at);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', ...(cards ? ['questions', 'watch'] : [])],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', ...(cards ? ['questions', 'watch'] : []), ...(uploads ? ['attachments'] : [])],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
@@ -297,7 +314,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
               harness: typeof row.harness === 'string' ? row.harness : row.harness?.id || '',
               executionMode: remote ? 'remoteComputer' : 'workspace', computerName: remote?.label || computerName,
               workspace: remote?.workspace || row.lastWorkspace || '', ...(engines.get(row.id) ? { engine: engines.get(row.id) } : {}), ...(activity.forPhone(row.id, deviceID) ? { activity: activity.forPhone(row.id, deviceID) } : {}), ...(previews.get(row.id) ? { lastMessage: previews.get(row.id) } : {}), ...(avatars.has(row.id) ? { avatar: avatars.get(row.id) } : {}), ...(voices.get(row.id) ? { voice: voices.get(row.id) } : {}), ...(lastTurns.get(row.id) ? { lastMessageAt: lastTurns.get(row.id) } : {}), ...(jobResults.has(row.id) ? { latestJob: jobResults.get(row.id) } : {}) };
-          }), ...(channels ? { groups } : {}), ...(avatarStyle ? { appearance: { avatarStyle } } : {}) };
+          }), ...(channels ? { groups } : {}), ...(avatarStyle ? { appearance: { avatarStyle } } : {}), ...(uploads ? { attachmentLimits: ATTACHMENT_LIMITS } : {}) };
       }
       // A Live Activity's push token (contract 0.19, ADR-0329): kept by the
       // relay, so this computer can update the activity while Squad is closed.
@@ -319,7 +336,8 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           if (message.role !== 'user') continue;
           const reply = messages.find(row => row.requestId === message.requestId && row.role === 'agent');
           const attached = byTurn.get(message.requestId);
-          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', status: reply?.status || 'queued', error: '', ...(withJobs ? { at: message.startedAt || '' } : {}), ...(attached?.length ? { cards: attached } : {}) });
+          const files = phoneAttachments(message.attachments);
+          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', status: reply?.status || 'queued', error: '', ...(withJobs ? { at: message.startedAt || '' } : {}), ...(attached?.length ? { cards: attached } : {}), ...(files.length ? { attachments: files } : {}) });
         }
         if (!withJobs) return { turns };
         const routines = (await bridge.get(`/api/routines?memberId=${encodeURIComponent(id)}`).catch(() => null))?.routines || [];
@@ -328,14 +346,16 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         return { turns: [...turns, ...results].sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))) };
       }
       if (command === 'message') {
-        const { memberID: id, text } = memberID.extend({ text: z.string().trim().min(1).max(20000) }).strict().parse(parameters);
+        const { memberID: id, text: typed, attachments: ids } = withAttachments(memberID).parse(parameters);
         const recipient = await member(id);
         await requireLocalExecution(id);
         if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
+        const files = await attached(deviceID, ids);
+        const text = typed || attachmentOnlyPrompt(files);
         // The turn that answers this is this phone's: its lock screen follows
         // it (0.19). Said before the queue takes it, which can start the turn at once.
         activity.expect(id, deviceID);
-        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` }).catch(failure => { activity.unexpect(id, deviceID); throw failure; });
+        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}`, ...(files.length ? { attachments: files } : {}) }).catch(failure => { activity.unexpect(id, deviceID); throw failure; });
         return { messageID: item.id, status: item.status };
       }
       if (command === 'delegate' && assignTask) {
@@ -386,13 +406,16 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         if (!groupsOf(state).some(group => group.id === id)) throw Error('This group chat is no longer on the computer.');
         return { messages: groupMessages(state, id).slice(-60).map(message => ({ id: message.id, role: message.role === 'user' ? 'person' : 'member',
           ...(message.role === 'user' ? {} : { memberID: message.agentId || '' }), authorName: message.role === 'user' ? 'You' : message.authorName || message.agentId || 'Member',
-          body: String(message.body || '').slice(0, 20000), status: messageStatus(message.status), createdAt: message.createdAt || '' })) };
+          body: String(message.body || '').slice(0, 20000), status: messageStatus(message.status), createdAt: message.createdAt || '',
+          ...(phoneAttachments(message.attachments).length ? { attachments: phoneAttachments(message.attachments) } : {}) })) };
       }
       if (command === 'group.message') {
-        const { groupID: id, text } = groupID.extend({ text: z.string().trim().min(1).max(20000) }).strict().parse(parameters);
+        const { groupID: id, text: typed, attachments: ids } = withAttachments(groupID).parse(parameters);
         const state = await bridge.get('/api/channels');
         const group = groupsOf(state).find(item => item.id === id);
         if (!group) throw Error('This group chat is no longer on the computer.');
+        const files = await attached(deviceID, ids);
+        const text = typed || attachmentOnlyPrompt(files);
         const { members } = await tools.list_members();
         const roster = members.filter(row => group.memberIds.includes(row.id));
         // Who answers, by the desktop's rules (ADR-0108): mentions and @here
@@ -410,7 +433,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const messageID = `mobile-${randomUUID()}`, threadId = `thread-${randomUUID()}`, at = new Date().toISOString();
         await bridge.put('/api/channels/sync', {
           threads: [{ id: threadId, channelId: id, parentMessageId: messageID, title: text.slice(0, 160), creatorId: 'person', memberIds: recipients, createdAt: at, updatedAt: at }],
-          messages: { [id]: [{ id: messageID, role: 'user', body: text, authorName: 'You', threadId, targetMemberIds: recipients, status: 'complete', createdAt: at, updatedAt: at }] },
+          messages: { [id]: [{ id: messageID, role: 'user', body: text, authorName: 'You', threadId, targetMemberIds: recipients, status: 'complete', createdAt: at, updatedAt: at, ...(files.length ? { attachments: files } : {}) }] },
         });
         const deliveries = await Promise.all(recipients.map(async memberId => {
           if (remoteIds.has(memberId)) return { memberID: memberId, status: 'skipped', reason: 'Runs on another computer.' };
@@ -418,7 +441,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           const workspace = (await bridge.get(`/api/control-plane/members/${encodeURIComponent(memberId)}`).catch(() => null))?.workspace || row?.lastWorkspace || '';
           if (!workspace) return { memberID: memberId, status: 'skipped', reason: 'Choose this member’s workspace in Squad on your computer first.' };
           try {
-            const run = await bridge.post('/api/runs', { agentId: memberId, prompt: text, workspace, title: text.slice(0, 120), channel: { channelId: id, channelName: group.name, threadId, parentMessageId: messageID, operatorReply: true } });
+            const run = await bridge.post('/api/runs', { agentId: memberId, prompt: text, workspace, title: text.slice(0, 120), ...(files.length ? { attachments: files.map(file => file.id) } : {}), channel: { channelId: id, channelName: group.name, threadId, parentMessageId: messageID, operatorReply: true } });
             return { memberID: memberId, status: run.status === 'running' ? 'running' : 'queued' };
           } catch (failure) { return { memberID: memberId, status: 'failed', reason: String(failure.message || failure) }; }
         }));
@@ -542,6 +565,11 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const { linked } = await bridge.post('/api/onboarding/link', { installId });
         return { linked: linked === true };
       }
+      // Photos and files, in 64 KiB sealed chunks (contract 0.17, ADR-0325). Not
+      // receipt-protected: each step is idempotent by the phone's upload id.
+      if (command === 'attachment.begin' && uploads) return uploads.begin(deviceID, parameters);
+      if (command === 'attachment.chunk' && uploads) return uploads.chunk(deviceID, parameters);
+      if (command === 'attachment.finish' && uploads) return uploads.finish(deviceID, parameters);
       // Scheduled jobs (contract 0.16, ADR-0326): the member's routines.
       if (command === 'jobs') {
         const { memberID: id } = memberID.strict().parse(parameters);

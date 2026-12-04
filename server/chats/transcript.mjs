@@ -88,6 +88,7 @@ export function transcriptFromRuns(runs, { memberId, memberName = "", since = ""
       id: `${requestId}-u`,
       role: "user",
       body: String(run.personPrompt || run.prompt || ""),
+      ...(Array.isArray(run.attachments) && run.attachments.length ? { attachments: run.attachments } : {}),
       status: "complete",
       startedAt: run.startedAt || "",
       requestId,

@@ -71,3 +71,25 @@ disk; with the previous `owned-storage.js` swapped back in, the same check
 fails on the "cache is full" screen. `check:local-cache`,
 `check:fresh-install`, `check:attention-badge`, `check:channel-goals`, the
 build and `check:render` pass.
+
+## Correction, 2026-12-01
+
+This change made `check-owned-backups-browser` impossible to pass: it still
+forced the quota error and waited for "local storage is full" and Retry. The
+check was not updated with it, and every completed CI run on main since failed
+there, hiding the steps after it. The check now asserts that Squad opens with
+the cache refused, and covers Retry with a channel list that can't be read;
+`check:storage-full:browser` joins CI.
+
+"The bridge holds the real copy" is not always true (read in the code, not
+reproduced): a conversation save that fails (`flushBrowserBackup` stops after
+its first failure, for a conflict with another window or a history over the
+route's 8 MiB body limit) leaves the window's cache as the only copy, and
+`browserDraftRecovery`, the draft kept after such a conflict, has no other copy
+at all. Both are in the history that gives way to memory, so they are lost when
+the window closes or reloads. Not fixed here.
+
+On 4 December the attachment integration branch ran both browser checks
+against the isolated broker. The backup check passed hydration, export,
+restore and recovery of a conflicting draft in a second window. The
+storage-full check passed with the message cache write refused.

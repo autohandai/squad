@@ -129,7 +129,7 @@ export async function createMobileController(ctx) {
   });
   const cards = await createCardStore({ directory });
   adapter = createMobileAdapter({ preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
-    rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush });
+    rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush, directory });
   // Pushes go through the relay; without it (Wi-Fi only) there are none.
   notifier = createPushNotifier({ service, cards, events: ctx.events || bridgeEvents,
     deliver: (deviceID, request) => {
