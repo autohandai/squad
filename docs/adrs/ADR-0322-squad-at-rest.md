@@ -272,3 +272,17 @@ Left undone, knowingly:
   build. Counting what wakes the process (timers, requests, style recalcs)
   gave the same answer every run: 45 to 51 timers and 48 to 52 requests a
   minute across six runs after, 252 to 262 and 255 to 265 across four before.
+
+### Linux CPU accounting in CI
+
+In the attachment integration PR, the first Linux idle job measured 1% bridge
+CPU and the second reported 2.1% over 96 seconds, with 47.4 timer callbacks
+and 49.3 requests per minute in the second run. The CPU budget is 2%.
+Linux `ps time` displays whole seconds per process. At that window length,
+one second of display rounding is about one percentage point. The original
+samples cannot distinguish rounding from actual CPU work.
+
+The Linux check now reads cumulative user and system ticks from each measured
+process in `/proc` and converts them using `getconf CLK_TCK`. It keeps the
+same process trees, idle window and thresholds. macOS supplies fractional
+seconds through `ps`. Runner speed can still affect the observed CPU usage.
