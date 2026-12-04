@@ -102,6 +102,34 @@ export function routineDraftFromAutomation(automation, { timeZone = browserTimeZ
   return routineDraft(null, { timeZone });
 }
 
+/**
+ * Natural starting points for a schedule (ADR-0326). Picking one fills the
+ * same draft the Repeat control edits, so it can still be adjusted.
+ */
+export const ROUTINE_PRESETS = [
+  { id: "weekday-mornings", label: "Weekdays at 8:00", patch: { kind: "weekdays", days: [1, 2, 3, 4, 5], time: "08:00" } },
+  { id: "every-morning", label: "Every day at 9:00", patch: { kind: "weekdays", days: [0, 1, 2, 3, 4, 5, 6], time: "09:00" } },
+  { id: "monday-weekly", label: "Mondays at 9:00", patch: { kind: "weekdays", days: [1], time: "09:00" } },
+  { id: "every-2-hours", label: "Every 2 hours", patch: { kind: "interval", everyMinutes: 120 } },
+];
+
+/** The draft with a preset applied; an interval starts at the next whole hour today. */
+export function applyRoutinePreset(draft, presetId, { now = new Date() } = {}) {
+  const preset = ROUTINE_PRESETS.find((item) => item.id === presetId);
+  if (!preset) return draft;
+  if (preset.patch.kind !== "interval") return { ...draft, ...preset.patch };
+  const today = todayIn(draft.timeZone, now);
+  const hour = Math.min(Number(today.time.slice(0, 2)) + 1, 23);
+  return { ...draft, ...preset.patch, startDate: today.date, startTime: `${String(hour).padStart(2, "0")}:00` };
+}
+
+/** Which preset a draft matches, or "". */
+export function matchingRoutinePreset(draft) {
+  const days = Array.isArray(draft?.days) ? [...draft.days].sort((a, b) => a - b).join(",") : "";
+  const found = ROUTINE_PRESETS.find(({ patch }) => patch.kind === draft?.kind && (patch.kind === "interval" ? Number(draft.everyMinutes) === patch.everyMinutes : patch.time === draft.time && patch.days.join(",") === days));
+  return found?.id || "";
+}
+
 /** The schedule the bridge stores, from a draft; null for manual. */
 export function scheduleFromDraft(draft) {
   if (!draft || draft.kind === "manual") return null;

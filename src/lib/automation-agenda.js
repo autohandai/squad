@@ -51,6 +51,7 @@ export function reconcileAutomationReplies(conversations, routines = [], { now =
     const additions = (routine.runs || []).filter(run => run.status === 'completed' && run.reply?.trim() && !ids.has(`automation-result-${run.id}`) && (Date.parse(run.finishedAt || '') || 0) >= since).map(run => ({
       id: `automation-result-${run.id}`, role: 'agent', status: 'complete', body: run.reply,
       source: 'automation', routineId: routine.id, routineTitle: routine.title, runtimeId: run.memberRunId,
+      ...(run.lateMinutes > 0 ? { lateMinutes: run.lateMinutes } : {}),
       startedAt: run.startedAt, completedAt: run.finishedAt, createdAt: run.finishedAt,
       time: new Date(run.finishedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
       workspace: routine.workspace,
@@ -60,4 +61,15 @@ export function reconcileAutomationReplies(conversations, routines = [], { now =
     next[routine.memberId] = [...messages, ...additions];
   }
   return next;
+}
+
+/** The line above a scheduled reply in the chat (ADR-0326):
+ * "Scheduled · Overnight issues · ran 1 hr 10 min late". Empty for other messages. */
+export function automationReplyLabel(message) {
+  if (message?.source !== 'automation' || !message.routineTitle) return '';
+  const late = Math.round(Number(message.lateMinutes) || 0);
+  if (late <= 0) return `Scheduled · ${message.routineTitle}`;
+  const hours = Math.floor(late / 60), minutes = late % 60;
+  const amount = [hours ? `${hours} hr` : '', minutes || !hours ? `${minutes} min` : ''].filter(Boolean).join(' ');
+  return `Scheduled · ${message.routineTitle} · ran ${amount} late`;
 }

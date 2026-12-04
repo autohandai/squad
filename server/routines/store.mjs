@@ -12,7 +12,7 @@
 //               bridge-owned, never taken from a client)
 //   run       { id, routineId, trigger: schedule|manual|webhook, scheduledFor, queuedAt, startedAt,
 //               finishedAt, status, dispatch: bridge|app|"", memberRunId, reason, preview, note,
-//               payload }
+//               payload, lateMinutes }
 //   status    queued | running | completed | failed | stopped | skipped | missed | interrupted
 //   proposal  { id, type: "schedule", memberId, workspace, requestId, digest, title,
 //               instructions, schedule, status: proposed|confirmed|declined|failed, message,
@@ -79,6 +79,9 @@ export function normalizeRun(input, routineId = "") {
     // The JSON a webhook call delivered (ADR-0254), bounded, so an app
     // dispatch and the run history carry what the member was given.
     payload: text(source.payload, WEBHOOK_PAYLOAD_CHARS + 80),
+    // Minutes between the occurrence and the start when the Mac slept
+    // through it (ADR-0326); 0 when it ran on time.
+    lateMinutes: Number.isFinite(Number(source.lateMinutes)) && Number(source.lateMinutes) > 0 ? Math.min(Math.round(Number(source.lateMinutes)), 24 * 60) : 0,
   };
 }
 

@@ -5,6 +5,7 @@ import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs'
 import { commandSchema, packetSchema, sealPacket, openPacket, confirmationCode, validateEndpoint } from './protocol.mjs';
 import { SINCE, SYNCED, createSyncState } from './sync.mjs';
 import { pushKey, pushRegistration } from './push.mjs';
+import { assertWatchAllows, watchKey } from './watch.mjs';
 
 const deviceSchema = z.object({ deviceID: z.uuid(), deviceName: z.string().trim().min(1).max(100), deviceKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/) }).strict();
 const stable = value => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
@@ -12,7 +13,7 @@ const digest = value => createHash('sha256').update(JSON.stringify(stable(value)
 // A QR's `endpoint` (with `relayToken` for the relay) is its first route;
 // `routes` names the other direct routes the computer serves (ADR-0228).
 const routeListSchema = z.array(z.object({ kind: z.enum(['local', 'tunnel']), endpoint: z.string() }).strict()).max(2);
-const RECEIPTED = ['message', 'delegate', 'group.message', 'card.act', 'marketplace.add', 'marketplace.publish', 'marketplace.unpublish'];
+const RECEIPTED = ['message', 'delegate', 'group.message', 'card.act', 'question.answer', 'marketplace.add', 'marketplace.publish', 'marketplace.unpublish', 'job.save', 'job.delete', 'job.run'];
 // Commands that only read; they run alongside other phone requests (ADR-0320).
 const READS = new Set(['snapshot', 'conversation', 'group.conversation', 'inbox', 'tasks', 'announcements', 'avatar', 'member.profile', 'member.skills',
   'member.runtime', 'member.runtime.models', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.mine', 'marketplace.publish.context']);
@@ -56,30 +57,50 @@ export async function createMobileService({ directory, computerName, assertCurre
     const snapshot = Object.fromEntries([...lastSeen].filter(([key]) => state.devices[key]));
     serial(() => writePersistentJson(presenceFile, snapshot)).catch(() => {});
   }
+  /**
+   * Opens a paired device's packet with the phone's own key or, failing
+   * that, with its Watch key (contract 0.20, ADR-0330). Throws when neither
+   * opens it.
+   */
+  function openDevice(packet, device) {
+    const own = Buffer.from(device.key, 'base64');
+    try { return { key: own, watch: false, command: commandSchema.parse(openPacket(packet, own)) }; }
+    catch {
+      const key = watchKey(own);
+      return { key, watch: true, command: commandSchema.parse(openPacket(packet, key)) };
+    }
+  }
   /** The paired device behind a read-only command, or null for anything else. */
   function readable(input) {
     try {
       const packet = packetSchema.parse(input), device = packet.kind === 'device' && packet.computerID === state.computerID ? state.devices[packet.peerID] : null;
       if (!device) return null;
-      return READS.has(commandSchema.parse(openPacket(packet, Buffer.from(device.key, 'base64'))).command) ? { peerID: packet.peerID, key: device.key } : null;
+      return READS.has(openDevice(packet, device).command.command) ? { peerID: packet.peerID, key: device.key } : null;
     } catch { return null; }
   }
   async function handle(input, via) {
     const packet = packetSchema.parse(input);
     if (packet.computerID !== state.computerID) throw deny();
     const device = packet.kind === 'device' ? state.devices[packet.peerID] : null;
-    const key = packet.kind === 'pair'
+    let key = packet.kind === 'pair'
       ? freshOffer() && packet.peerID === offer.pairingID && Buffer.from(offer.secret, 'base64')
       : device && Buffer.from(device.key, 'base64');
     if (!key) throw deny();
-    let command;
-    try { command = commandSchema.parse(openPacket(packet, key)); } catch { throw deny(); }
-    if (device) notePresence(packet.peerID, via);
+    let command, watch = false;
+    try {
+      if (device) ({ key, watch, command } = openDevice(packet, device));
+      else command = commandSchema.parse(openPacket(packet, key));
+    } catch { throw deny(); }
+    // A Watch asking is not the phone on screen: it must not hold back the
+    // phone's notifications (ADR-0324's 12 s rule), so only the phone's own
+    // packets count as the phone being here.
+    if (device && !watch) notePresence(packet.peerID, via);
     const respond = body => sealPacket(body, key, { kind: packet.kind, computerID: packet.computerID, peerID: packet.peerID, requestID: packet.requestID });
     try {
       if (Math.abs(now() / 1000 - command.issuedAt) > 120) throw Error('Your phone’s clock is out of sync. Set its time automatically and retry.');
       await assertCurrent();
       let { parameters } = command;
+      if (watch) assertWatchAllows(command.command, parameters);
       if (packet.kind === 'pair') {
         if (command.command === 'pair.claim') {
           const next = deviceSchema.parse(parameters);
@@ -103,7 +124,8 @@ export async function createMobileService({ directory, computerName, assertCurre
         const delivery = await afterPushToken(packet.peerID).catch(() => ({ delivery: 'unavailable' }));
         return respond({ ok: true, data: { registered: Boolean(value.token), ...delivery } });
       }
-      if (!['snapshot', 'conversation', 'message', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link', 'activity.register'].includes(command.command)) throw Error('This action is unavailable from a phone.');
+      if (!['snapshot', 'conversation', 'message', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'question.answer', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link', 'activity.register', 'jobs', 'job.preview', 'job.save', 'job.delete', 'job.run'].includes(command.command)) throw Error('This action is unavailable from a phone.');
+      const meta = { deviceID: packet.peerID, requestID: packet.requestID, ...(watch ? { watch: true } : {}) };
       // A phone that knows this computer syncs (contract 0.15, ADR-0320) says
       // which reply it holds; the command itself never sees `since`.
       let since;
@@ -114,14 +136,15 @@ export async function createMobileService({ directory, computerName, assertCurre
       const answer = data => since === undefined ? data : sync.reply({ deviceID: packet.peerID, command: command.command, parameters, since, data });
       if (command.command === 'snapshot') {
         // Routes travel only inside this device's authenticated reply (ADR-0228).
-        const data = await execute(command.command, parameters, { deviceID: packet.peerID, requestID: packet.requestID });
+        const data = await execute(command.command, parameters, meta);
         const advertised = await routes(packet.peerID);
-        const capabilities = Array.isArray(data?.capabilities) ? { capabilities: [...data.capabilities, 'sync'] } : {};
+        // The Watch gets whole replies: `sync` is not offered to it.
+        const capabilities = Array.isArray(data?.capabilities) ? { capabilities: [...data.capabilities, ...(watch ? [] : ['sync'])] } : {};
         return respond({ ok: true, data: answer({ ...data, ...capabilities, ...(advertised?.length ? { routes: advertised } : {}) }) });
       }
       // Anything with an effect is receipt-protected (contract 0.4 adds a
       // group post and a card decision).
-      if (!RECEIPTED.includes(command.command)) return respond({ ok: true, data: answer(await execute(command.command, parameters, { deviceID: packet.peerID, requestID: packet.requestID })) });
+      if (!RECEIPTED.includes(command.command)) return respond({ ok: true, data: answer(await execute(command.command, parameters, meta)) });
       const receiptID = `${packet.peerID}:${packet.requestID}`, hash = digest({ command: command.command, parameters });
       const previous = state.receipts[receiptID];
       if (previous) {
@@ -133,7 +156,7 @@ export async function createMobileService({ directory, computerName, assertCurre
       const accepted = structuredClone(state);
       accepted.receipts[receiptID] = { hash, acceptedAt: new Date(now()).toISOString() };
       await save(accepted);
-      const data = await execute(command.command, parameters, { deviceID: packet.peerID, requestID: packet.requestID });
+      const data = await execute(command.command, parameters, meta);
       const completed = structuredClone(state), reply = { ok: true, data };
       completed.receipts[receiptID].reply = reply;
       await save(completed);
