@@ -19,7 +19,7 @@ This page is the contract.
 
 | Part | Where | Owns |
 | --- | --- | --- |
-| Marketplace API | `services/squad-api` (`src/marketplace.ts`), D1 `squad-marketplace` bound as `MARKETPLACE` | listings, versions, publishers, reports, rate limits, audit |
+| Marketplace API | `services/squad-api` (`src/marketplace.ts`), D1 `squad-db` bound as `MARKETPLACE` | listings, versions, publishers, reports, rate limits, audit |
 | Format and links | `src/lib/marketplace.js` (pure; browser, bridge and Worker share it) | template validation, canonical hash, deep links, Grok parsing |
 | Bridge | `server/routes/marketplace.route.mjs`, `server/marketplace/*.mjs` | browsing proxy with offline cache, verified fetch, import receipts, publishing with the signed-in account, Grok fetch |
 | App | `src/components/marketplace/*` | Marketplace dialog (Explore, From a link, Published), publish dialog, deep-link route |
@@ -290,8 +290,8 @@ Update (new version from the member as it is now) and Unpublish.
 ## Production rollout
 
 Squad API steps 1–7 were run on 24 Nov 2026 at the owner's request ("release
-the site marketplace"): database `squad-marketplace` (c5df5ea5-d7a7-4bda-8eb4-98d7277f80eb,
-repository variable `SQUAD_MARKETPLACE_DATABASE_ID`), both migrations, the admin
+the site marketplace"): database `squad-db` (c5df5ea5-d7a7-4bda-8eb4-98d7277f80eb,
+repository variable `SQUAD_DATABASE_ID`), both migrations, the admin
 secret, deploy a2c68db (version 2fe2e5c2), 19 seed batches. Checked:
 `/v1/marketplace/categories` total 350, teams 21, per-category counts as seeded;
 `/featured` 8; `?q=payroll` finds Margot, Phoebe, Isidore; a `/template` returns
@@ -303,15 +303,15 @@ The steps, for a fresh account:
 Squad API (`services/squad-api`, Cloudflare account that owns `autohand.ai`):
 
 1. Create the database: `node_modules/.bin/cf d1 create` with name
-   `squad-marketplace` (or the dashboard). Note its ID.
+   `squad-db` (or the dashboard). Note its ID.
 2. Apply the schema:
-   `SQUAD_MARKETPLACE_DATABASE_ID=<id> node_modules/.bin/cf d1 migrations apply <id> --dir marketplace-migrations`
+   `SQUAD_DATABASE_ID=<id> node_modules/.bin/cf d1 migrations apply <id> --dir marketplace-migrations`
 3. Secret, at least 32 random characters, set without echoing it:
    `MARKETPLACE_ADMIN_TOKEN` on the `squad-api` Worker. Keep the value for the
    website's Pages secret of the same name.
 4. Deploy with both IDs exported (`SQUAD_API_DATABASE_ID`,
-   `SQUAD_MARKETPLACE_DATABASE_ID`): `npm run typecheck && npm test && npm run build && npm run deploy`.
-   Add `SQUAD_MARKETPLACE_DATABASE_ID` to the CI deploy variables in
+   `SQUAD_DATABASE_ID`): `npm run typecheck && npm test && npm run build && npm run deploy`.
+   Add `SQUAD_DATABASE_ID` to the CI deploy variables in
    `.github/workflows/squad-api.yml` before enabling automatic deploys.
 5. Apply `marketplace-migrations/0002_teams_featured_stats.sql` the same way
    as step 2 if the database was created before ADR-0253.

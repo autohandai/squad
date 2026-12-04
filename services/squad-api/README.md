@@ -154,7 +154,7 @@ and tombstones. Changes are paged with the returned cursor and `hasMore`.
 
 ## Agent marketplace
 
-Public agent templates live in a second database, `squad-marketplace`, bound
+Public agent templates live in a second database, `squad-db`, bound
 as `MARKETPLACE` ([ADR-0246](../../docs/adrs/ADR-0246-agent-marketplace.md),
 [contract](../../docs/integration/marketplace.md)). Browsing, detail and
 template download need no account; publishing needs a Squad session (teams:
@@ -179,15 +179,15 @@ listed in `MAIL_RESERVED` so Squad never hands it out. Migration
 `0004_agent_mailboxes.sql` holds addresses and waiting mail.
 
 The marketplace binding and `MARKETPLACE_ADMIN_TOKEN` are only required when
-`SQUAD_MARKETPLACE_DATABASE_ID` is set; without it, every marketplace route
+`SQUAD_DATABASE_ID` is set; without it, every marketplace route
 answers 404.
 
 ## Deployment and release publication
 
 The target account must own `autohand.ai`. Create **new Squad-owned resources**:
-`squad-control-plane` and `squad-marketplace` (D1), `squad-memory` and
+`squad-control-plane` and `squad-db` (D1), `squad-memory` and
 `squad-releases` (private R2). Set `SQUAD_API_DATABASE_ID` and
-`SQUAD_MARKETPLACE_DATABASE_ID` to the databases' real IDs, apply
+`SQUAD_DATABASE_ID` to the databases' real IDs, apply
 `migrations/` and `marketplace-migrations/` to each, then deploy. Never point the binding at the general API database.
 
 Keep `global_fetch_strictly_public` enabled: identity and current team checks
