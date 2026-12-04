@@ -189,6 +189,7 @@ jobs:
           bun run check:task-assignments
           bun run check:conversation-history
           bun run check:conversation-history:browser
+          bun run check:rich-replies
           bun run check:chat-preload:browser
 
       - name: Check Quick Chat settings, layout and harness limits

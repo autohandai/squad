@@ -128,7 +128,7 @@ export async function createMobileController(ctx) {
     afterRevoke: id => { icloud?.revoke(id); activityPushRef?.forgetDevice(id); return relay?.revoke(id); },
   });
   const cards = await createCardStore({ directory });
-  adapter = createMobileAdapter({ preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
+  adapter = createMobileAdapter({ artifacts: ctx.artifacts, preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
     rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush });
   // Pushes go through the relay; without it (Wi-Fi only) there are none.
   notifier = createPushNotifier({ service, cards, events: ctx.events || bridgeEvents,

@@ -1,3 +1,4 @@
+import { productPreview } from './product-preview.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, open, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
@@ -110,5 +111,17 @@ export function createArtifactService({ stateDir, members, emit = () => {} }) {
     mutation = task.catch(() => {});
     return task;
   }
-  return { publish, list, get, content, memoryRecords, remove };
+  const productPreviews = new Map();
+  async function previewProducts(id, actor) {
+    const record = await get(id, actor);
+    if (record.kind !== 'markdown' || record.size > 96_000) return null;
+    const key = id + ':' + record.revision;
+    if (productPreviews.has(key)) return productPreviews.get(key);
+    const saved = await content(id, actor);
+    const preview = productPreview(saved.bytes.toString('utf8'));
+    if (productPreviews.size >= 64) productPreviews.delete(productPreviews.keys().next().value);
+    productPreviews.set(key, preview);
+    return preview;
+  }
+  return { previewProducts, publish, list, get, content, memoryRecords, remove };
 }
