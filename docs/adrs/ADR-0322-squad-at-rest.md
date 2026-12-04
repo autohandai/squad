@@ -286,3 +286,7 @@ The Linux check now reads cumulative user and system ticks from each measured
 process in `/proc` and converts them using `getconf CLK_TCK`. It keeps the
 same process trees, idle window and thresholds. macOS supplies fractional
 seconds through `ps`. Runner speed can still affect the observed CPU usage.
+
+The Linux run using ticks reported 0.6% bridge CPU, 55.8 timer callbacks
+and 49.6 requests per minute. The page process used 5.9% CPU. The existing
+budgets passed. [Idle budget run](https://github.com/autohandai/squad/actions/runs/47251057116/job/144766740880)

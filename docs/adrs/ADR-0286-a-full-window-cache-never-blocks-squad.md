@@ -88,3 +88,8 @@ route's 8 MiB body limit) leaves the window's cache as the only copy, and
 `browserDraftRecovery`, the draft kept after such a conflict, has no other copy
 at all. Both are in the history that gives way to memory, so they are lost when
 the window closes or reloads. Not fixed here.
+
+On 4 December the attachment integration branch ran both browser checks
+against the isolated broker. The backup check passed hydration, export,
+restore and recovery of a conflicting draft in a second window. The
+storage-full check passed with the message cache write refused.
