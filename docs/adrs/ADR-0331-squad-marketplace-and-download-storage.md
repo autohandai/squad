@@ -1,4 +1,4 @@
-# ADR-0330. Store Squad marketplace listings and release counters in squad-db
+# ADR-0331. Store Squad marketplace listings and release counters in squad-db
 
 Status: Accepted
 
