@@ -56,7 +56,7 @@ process.exit(1);
   await assertNoEngine('at the start');
   browser = await startBrowser();
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
-  await seedOwnedBrowserFixture(bridge, browser, { members: [eva] });
+  await seedOwnedBrowserFixture(bridge, browser, { members: [eva], storage: { 'autohandSquad.v1.improvement': JSON.stringify({ observeAssignedProjects: false }) } });
   const state = await until(() => stateDir(bridge.directory), 'the bridge state folder', 30000);
 
   const at = minutes => new Date(Date.now() - minutes * 60_000).toISOString();

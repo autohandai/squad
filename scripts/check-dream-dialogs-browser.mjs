@@ -94,7 +94,7 @@ try {
   assert.ok((await bridge.api('/api/project-observer', 'PUT', { settings: { observeAssignedProjects: false } })).success, 'the project observer is off');
   browser = await startBrowser();
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
-  await seedOwnedBrowserFixture(bridge, browser, { members: [eva, noah] });
+  await seedOwnedBrowserFixture(bridge, browser, { members: [eva, noah], storage: { 'autohandSquad.v1.improvement': JSON.stringify({ observeAssignedProjects: false }) } });
   const state = await until(() => stateDir(bridge.directory), 'the bridge state folder', 30000);
   for (const id of [eva.id, noah.id]) await api(`/api/memory/dreams/${id}/settings`, 'PATCH', { settings: { mode: 'turn' } });
 
