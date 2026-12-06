@@ -101,6 +101,5 @@ a time; all eighteen made it fail, after two gaps the first round found
   value is in watching it. That was the trade the owner accepted.
 - No dialog has run against a real engine: no model calls were allowed. The
   cost figures above are estimates from dream calls.
-- The page and settings have not been seen in a browser; that waits for the
-  hermetic helper, like Dreaming's browser check.
+- The first browser fixture stopped before its first chat because it supplied no workspace. For 0.1.27, the check uses a temporary workspace, a stand-in Claude login and the packaged web UI. Running `node scripts/check-dream-dialogs-browser.mjs` showed a three-message exchange, an accepted link and withdrawal on the member’s page. The engine was a fixture throughout.
 - The grant log is kept in the dialog file, at most 500 entries.

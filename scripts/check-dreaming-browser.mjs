@@ -22,8 +22,7 @@ let browser;
 // auth, and logs and fails anything else. The member has no project or
 // workspace (the observer takes a workspace as a project), and the project
 // observer, on by default and due 30 s after start, is turned off before any
-// member exists. Not covered: the bridge may still detect real engines
-// installed on the computer; the shared hermetic helper is to replace this.
+// member exists. The fixture guard limits child execution and network access.
 const fake = join(bridge.directory, 'fake-claude'), callsFile = join(bridge.directory, 'fake-calls.log');
 const engineCalls = async () => (await readFile(callsFile, 'utf8').catch(() => '')).split('\n').filter(Boolean);
 async function assertNoEngine(when) {

@@ -340,7 +340,7 @@ replies were canned and its paste was a simulated paste event.
 - A member stopped after three failures stays stopped while nothing
   changes, even if the provider recovers on its own; the page says to send
   a message or change the engine.
-- `dist/` is not rebuilt in this change; it is rebuilt when the lane merges.
+- The integration for 0.1.27 rebuilt `dist/`. The Dreaming browser checks use that bundle through the local bridge.
 - Sharing on by default means something the person told one member, in
   confidence, can be looked up by every other local member, on engines and
   providers the person did not pick for that conversation. The page says so
