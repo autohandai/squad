@@ -251,3 +251,5 @@ hand". A draft reads back as sentences (When, Runs as, Runs in, Each run)
 with one Edit details that turns the same rows into controls; "Or set it up
 yourself" opens those rows empty. The member's engine still drafts and Save
 still creates.
+
+In 0.1.27 validation, the agenda check failed twice while it slept and read status after the interrupted turn. These operations also consume the 1.5-second fixture idle period. The check now compares the recorded finish of the identified person’s turn with the second agenda start. The same 1.5-second minimum holds regardless of the time spent reading status. All 61 checks passed locally.

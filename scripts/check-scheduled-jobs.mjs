@@ -144,8 +144,11 @@ try {
   assert.equal(result.job.title, 'Overnight issues');
   const old = await request('conversation', { memberID: member.id });
   assert.equal(old.data.turns.some((turn) => turn.job || !turn.prompt), false, 'a phone that does not ask for jobs sees the chat it always saw');
-  const after = await request('snapshot');
-  const row = after.data.members.find((item) => item.id === member.id);
+  const row = await until(async () => {
+    const after = await request('snapshot');
+    const memberRow = after.data.members.find(item => item.id === member.id);
+    return memberRow?.latestJob?.runID === ran.id && memberRow;
+  }, 'the paired phone sees the completed job on refresh', 10_000);
   assert.equal(row.latestJob.runID, ran.id);
   assert.equal(row.lastMessageAt, ran.finishedAt, 'the chat moves up in Recent chats');
   pass('the reply is in the member\'s chat on the phone, and the snapshot names the newest result');

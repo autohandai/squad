@@ -214,3 +214,5 @@ needs to hear "a job finished" without depending on the bridge's event bus.
 - The catch-up bug only shows when a schedule has an occurrence inside the
   gap. Weekdays-only jobs hid it across a normal weekend, because Friday's
   run already advanced `nextAt` to Monday. A daily job showed it at once.
+
+During 0.1.27 CI the paired phone’s conversation already contained the completed job, while its first subsequent snapshot omitted the latest job field. The snapshot can omit routine data when a read is temporarily unavailable. The phone refresh check now requires the exact run and completion time within a bounded refresh window.
