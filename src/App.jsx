@@ -42,6 +42,7 @@ import { KeepWorkingSwitch } from "@/components/members/KeepWorkingSwitch";
 import { AgendaLine } from "@/components/chat/AgendaLine";
 import { RoutineRunList, RoutineRunRow } from "@/components/members/RoutineRunRow";
 import { TeamMemorySection } from "@/components/members/TeamMemorySection";
+import { MemberDreaming } from "@/components/members/MemberDreaming";
 import { RoutineProposalCard } from "@/components/members/RoutineProposalCard";
 import { browserTimeZone, formatInZone, routineDraft, routineDraftFromAutomation, routinePayloadFromAutomation, scheduleActionInstruction, scheduleFromDraft, scheduleKindLabel, taskActionInstruction } from "@/lib/routines";
 import { AppInformation } from "@/components/app-info/AppInformation";
@@ -2052,6 +2053,8 @@ const MEMBER_SECTIONS = [
   { id: "task", label: "Tasks", icon: CalendarCheck2 },
   { id: "library", label: "Library", icon: BookOpen },
   { id: "memory", label: "Memory", icon: BrainCog },
+  // What the member did when it tidied its own memory between chats (ADR-0293).
+  { id: "dreaming", label: "Dreaming", icon: Moon },
   { id: "history", label: "History", icon: History },
   { id: "model", label: "Model", icon: Brain },
   { id: "harness", label: "Harness", icon: Cpu },
@@ -8031,7 +8034,7 @@ function App() {
     if (launch.queue) {
       const item = await api(`/api/queues/${encodeURIComponent(agentId)}/items`, {
         method: "POST",
-        body: JSON.stringify({ requestId, squadMembers: agents.map(member => channelActionMember(member)), agentId, mode: "prompt", text: prompt, attachments, workspace: selectedWorkspace, policy: launch.policy, model: launch.model, effort: launch.effort || "", access: launch.access || "", profile, agent: channelActionMember(agent, selectedWorkspace), conversationContext: conversationContextMessages(messagesByAgent[agentId]) }),
+        body: JSON.stringify({ requestId, squadMembers: agents.map(member => channelActionMember(member)), agentId, mode: "prompt", text: prompt, personTyped: typeof launch.personTyped === "string" ? launch.personTyped : "", personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [], attachments, workspace: selectedWorkspace, policy: launch.policy, model: launch.model, effort: launch.effort || "", access: launch.access || "", profile, agent: channelActionMember(agent, selectedWorkspace), conversationContext: conversationContextMessages(messagesByAgent[agentId]) }),
       });
       void refreshMemberQueues().catch(() => {});
       return { queued: true, item };
@@ -8085,6 +8088,10 @@ function App() {
       // What the person typed, for the transcript another window reads
       // (ADR-0163); `prompt` above carries the briefing as well.
       personPrompt: prompt,
+      personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [],
+      // The composer's own text, only when the person pressed send: recipes, Ask
+      // buttons and other prompts the app writes carry none (ADR-0293).
+      personTyped: typeof launch.personTyped === "string" ? launch.personTyped : "",
       workspace: selectedWorkspace,
       policy: launch.policy,
       model: launch.model,
@@ -14702,6 +14709,11 @@ function Conversation({
   const chatSendingRef = useRef({});
   const activeChatControllerRef = useRef({});
   const promptRef = useRef(null);
+  // What the person pasted into the draft, per member: Dreaming quotes only
+  // typed words, so each message says which parts were pasted (ADR-0293).
+  const pastedRef = useRef({});
+  const notePaste = (text) => { const list = pastedRef.current[agent.id] || []; pastedRef.current = { ...pastedRef.current, [agent.id]: [...list, text].slice(-20) }; };
+  const takePasted = (agentId, prompt) => { const list = (pastedRef.current[agentId] || []).filter((text) => prompt.includes(text)); pastedRef.current = { ...pastedRef.current, [agentId]: [] }; return list; };
   const attachmentDraft = useAttachments(`member:${agent.id}`, api);
   const messagesEndRef = useRef(null);
   const [mentionState, setMentionState] = useState(null);
@@ -15209,10 +15221,10 @@ function Conversation({
 
   // A follow-up while the member is busy lands in its durable queue on the
   // bridge; the dispatcher sends it once the member is free (ADR-0111).
-  function queuePrompt(nextPrompt, attachments = []) {
+  function queuePrompt(nextPrompt, attachments = [], personTyped = "") {
     const queuedPrompt = String(nextPrompt || "").trim();
     if (!queuedPrompt) return;
-    void Promise.resolve(onChat(agent.id, { prompt: queuedPrompt, attachments, workspace, policy, model, effort, access, queue: true })).catch((error) => {
+    void Promise.resolve(onChat(agent.id, { prompt: queuedPrompt, personTyped, personPasted: takePasted(agent.id, personTyped), attachments, workspace, policy, model, effort, access, queue: true })).catch((error) => {
       postLocalNote(`Could not queue the follow-up: ${error.message}`);
       attachmentDraft.restore(attachments);
       setPromptByAgent((current) => ({ ...current, [agent.id]: current[agent.id] || queuedPrompt }));
@@ -15293,6 +15305,8 @@ function Conversation({
           requestId: sourceLaunch.requestId,
           retryOf: sourceLaunch.retryOf,
           attachments: sourceLaunch.attachments || [],
+          personPasted: sourceLaunch.personPasted || takePasted(targetAgentId, submittedPrompt),
+          personTyped: sourceLaunch.personTyped || "",
           collaboration: sourceLaunch.collaboration,
           interruptQueue: sourceLaunch.interruptQueue === true,
           signal: controller.signal,
@@ -15590,7 +15604,8 @@ function Conversation({
     event.preventDefault();
     if (attachmentDraft.blocked) return;
     const attachments = attachmentDraft.ready;
-    const submittedPrompt = livePrompt() || (attachments.length ? attachmentOnlyPrompt(attachments) : "");
+    const typedPrompt = livePrompt();
+    const submittedPrompt = typedPrompt || (attachments.length ? attachmentOnlyPrompt(attachments) : "");
     if (!submittedPrompt) return;
     const slash = slashCommandFrom(submittedPrompt);
     const isControlCommand = slash && (slash.name === "break" || (slash.name === "goal" && ["", "status", "pause", "resume", "cancel"].includes(slash.args.toLowerCase())));
@@ -15610,10 +15625,10 @@ function Conversation({
     }
     attachmentDraft.clear();
     if (chatSendingRef.current[agent.id] || isQueueRunning(queue)) {
-      queuePrompt(expandedPrompt, attachments);
+      queuePrompt(expandedPrompt, attachments, typedPrompt);
       return;
     }
-    sendPromptNow({ prompt: expandedPrompt, attachments, workspace, policy, model, effort, access }, { agentId: agent.id, restorePromptOnError: true });
+    sendPromptNow({ prompt: expandedPrompt, personTyped: typedPrompt, attachments, workspace, policy, model, effort, access }, { agentId: agent.id, restorePromptOnError: true });
   }
 
   // Goal 08: preview the context pack before launching a run. Calls the server
@@ -15832,7 +15847,7 @@ function Conversation({
             <AttachmentList files={attachmentDraft.entries} onRemove={attachmentDraft.remove} onRetry={attachmentDraft.retry} className="px-3 pt-2" />
             {mentionOpen ? <MentionPicker items={mentionItems} loading={mentionLoading} error={mentionError} selectedIndex={mentionIndex} onSelect={selectMentionItem} /> : null}
             <div className="relative">
-              <PromptTextarea ref={promptRef} value={prompt} onDraft={updatePrompt} onKeyDown={handlePromptKeyDown} placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-label={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-describedby="quick-chat-composer-hint" className="peer max-h-32 min-h-[2.75rem] resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-[15px] leading-6 shadow-none focus-visible:ring-0" />
+              <PromptTextarea ref={promptRef} value={prompt} onDraft={updatePrompt} onPasteText={notePaste} onKeyDown={handlePromptKeyDown} placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-label={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-describedby="quick-chat-composer-hint" className="peer max-h-32 min-h-[2.75rem] resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-[15px] leading-6 shadow-none focus-visible:ring-0" />
               <p id="quick-chat-composer-hint" className="pointer-events-none hidden px-3.5 pb-1 text-[11px] text-muted-foreground peer-placeholder-shown:peer-focus:block">
                 {chatSending && !isGoalRunning(currentGoal) ? "Enter queues" : "Enter sends"} · Shift Enter for a new line
               </p>
@@ -16128,6 +16143,7 @@ function Conversation({
                   ref={promptRef}
                   value={prompt}
                   onDraft={updatePrompt}
+                  onPasteText={notePaste}
                   onKeyDown={handlePromptKeyDown}
                   placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })}
                   className="peer max-h-64 min-h-[3.25rem] resize-none border-0 bg-transparent px-3.5 py-3 text-base leading-6 shadow-none focus-visible:ring-0 md:text-[15px]"
@@ -23313,6 +23329,17 @@ function SquadMemberSectionPage({
 
   if (section === "library") {
     return <MemberLibrary agent={agent} api={api} navigate={navigate} />;
+  }
+
+  if (section === "dreaming") {
+    return (
+      <div className="min-h-screen bg-background">
+        <PageTitle title={sectionLabel} />
+        <div className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 lg:px-8">
+          <MemberDreaming agent={agent} api={api} formatTime={(at) => formatRelativeTime(at, locale)} />
+        </div>
+      </div>
+    );
   }
 
   if (section === "memory") {

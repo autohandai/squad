@@ -15,6 +15,7 @@ import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, 
 import { createPhoneMarketplace } from './marketplace.mjs';
 import { memberActivity } from '../member-activity.mjs';
 import { jobTurns, latestJobResults, phoneJob, scheduleFromPhone } from './jobs.mjs';
+import { withPhoneWords } from '../memory/owner-turn.mjs';
 
 const AVATAR_BYTES = 512 * 1024;
 const PICTURE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
@@ -49,7 +50,8 @@ function phoneProfile(id, profile, context, avatar = '') {
   };
 }
 /** The phone uses the same roster, transcripts and durable queue as MCP/CLI. */
-export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), artifacts, assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null }) {
+export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), artifacts, assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null, enqueue = null, log = message => console.warn(message) }) {
+  let directFailed = false;
   const bridge = createBridgeClient(origin), tools = createTools(bridge);
   // The marketplace (contract 0.5, ADR-0256): reads through this computer,
   // an Add the Squad window carries out.
@@ -289,7 +291,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const jobResults = latestJobResults((await bridge.get('/api/routines').catch(() => null))?.routines || []);
         for (const [id, result] of jobResults) if (!lastTurns.get(id) || String(result.at) > String(lastTurns.get(id))) lastTurns.set(id, result.at);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', ...(cards ? ['questions', 'watch'] : [])],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'dream-words', 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', ...(cards ? ['questions', 'watch'] : [])],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
@@ -339,14 +341,29 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         return { turns: [...turns, ...results].sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))) };
       }
       if (command === 'message') {
-        const { memberID: id, text } = memberID.extend({ text: z.string().trim().min(1).max(20000) }).strict().parse(parameters);
+        // `typed` (contract 0.18, capability dream-words): the phone typed this
+        // message itself, and `pasted` is what it pasted. Shared or forwarded
+        // text comes without it and teaches no dream (ADR-0293).
+        const { memberID: id, text, typed } = memberID.extend({ text: z.string().trim().min(1).max(20000), typed: z.object({ pasted: z.array(z.string().max(20000)).max(20) }).strict().optional() }).strict().parse(parameters);
         const recipient = await member(id);
         await requireLocalExecution(id);
         if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
         // The turn that answers this is this phone's: its lock screen follows
         // it (0.19). Said before the queue takes it, which can start the turn at once.
         activity.expect(id, deviceID);
-        const item = await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` }).catch(failure => { activity.unexpect(id, deviceID); throw failure; });
+        const body = { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` };
+        // A typed message is queued in process; if that fails for any reason it
+        // still goes, over HTTP and untyped (teaching nothing), and the bridge
+        // says so once. A half-done direct enqueue is safe: the same receipt
+        // id makes the store return the item it already holds.
+        let item = null;
+        if (typed && enqueue) {
+          try { item = await enqueue(id, withPhoneWords(body, text, typed.pasted)); }
+          catch (error) {
+            if (!directFailed) { directFailed = true; log(`Phone messages are being queued without their typed words: ${String(error?.message || error).slice(0, 200)}`); }
+          }
+        }
+        item ||= await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, body).catch(failure => { activity.unexpect(id, deviceID); throw failure; });
         return { messageID: item.id, status: item.status };
       }
       if (command === 'delegate' && assignTask) {

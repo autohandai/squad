@@ -31,6 +31,15 @@ export function taskQueue() {
 }
 
 // Called by both direct chat routes after normal availability/remote checks.
+/** One follow-up into a member's queue, then the dispatcher: the route's own path, and the phone host's for typed words (ADR-0293). */
+export async function enqueueFollowUp(memberId, payload, emit = () => {}) {
+  if (!store || !dispatcher) throw Object.assign(new Error('Queues are not ready.'), { status: 503 });
+  const item = await store.enqueue({ ...payload, workTaskId: undefined, agentId: memberId });
+  emit("queue.enqueued", { memberId, itemId: item.id, text: item.text.slice(0, 140) });
+  dispatcher.schedule();
+  return item;
+}
+
 export async function admitChat(payload) {
   if (!dispatcher) throw Object.assign(new Error('Queues are not ready.'), { status: 503 });
   return dispatcher.admit(payload);
@@ -174,10 +183,9 @@ export async function handle(req, res, url, ctx) {
     if (!action && req.method === "GET") { ctx.json(res, 200, { success: true, data: await memberQueue(memberId) }); return true; }
     if (req.method !== "POST") return false;
     if (action === "items") {
-      const body = await ctx.readBody(req);
-      const item = await store.enqueue({ ...body, workTaskId: undefined, agentId: memberId });
-      ctx.emit?.("queue.enqueued", { memberId, itemId: item.id, text: item.text.slice(0, 140) });
-      dispatcher.schedule();
+      // Marked here only when the owner sent it from the app; a body cannot mark itself.
+      const read = await ctx.readBody(req);
+      const item = await enqueueFollowUp(memberId, ctx.ownerTurnPayload ? ctx.ownerTurnPayload(req, read) : read, ctx.emit);
       ctx.json(res, 201, { success: true, data: item });
       return true;
     }

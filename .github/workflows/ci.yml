@@ -387,6 +387,13 @@ jobs:
         if: runner.os == 'Linux'
         run: node scripts/check-memory-browser.mjs
 
+      - name: Check Dreaming rules, schedule and record
+        run: bun run check:dreaming
+
+      - name: Check the Dreaming page in Chromium
+        if: runner.os == 'Linux'
+        run: bun run check:dreaming:browser
+
   desktop:
     name: Desktop shell check
     runs-on: ubuntu-24.04

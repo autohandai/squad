@@ -4,6 +4,7 @@ import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs'
 import { cleanMemoryText, looksSecret } from '../team/store.mjs';
 import { collectMemories, digest, teamMemoryRecord } from './collect.mjs';
 import { createMemoryVectorClient } from './vector-client.mjs';
+import { normalizeDreamSettings } from '../../src/lib/dreaming.js';
 
 export const MEMORY_KINDS = Object.freeze(['memory', 'lesson', 'decision', 'preference', 'discovery', 'artifact']);
 export const MEMORY_RELATIONS = Object.freeze(['references', 'supports', 'contradicts']);
@@ -13,16 +14,30 @@ const error = (message, status = 400) => Object.assign(new Error(message), { sta
 const label = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 80);
 const folderName = path => path.split(/[\\/]/).filter(Boolean).at(-1) || 'Shared Markdown';
 
+/** A shared dream line: another local member, and only in a turn the owner started (owner-turn.mjs). */
+const readsDream = (record, actor) => actor?.ownerTurn === true && (record.dreamReaders || []).includes(actor.memberId);
 export function canReadMemory(record, actor) {
+  // What others may read of a note is a record of its own, for them only.
+  if (record.sharedCopy) return readsDream(record, actor);
   if (!actor) return true; // The local person's library, never agent arguments.
-  return record.scope === 'team' || (record.scope === 'member' && record.ownerId === actor.memberId) || (record.sharedWith || []).includes(actor.memberId) || (record.scope === 'project' && actor.workspace && record.workspace === resolve(actor.workspace));
+  return record.scope === 'team' || (record.scope === 'member' && record.ownerId === actor.memberId) || (record.sharedWith || []).includes(actor.memberId) || readsDream(record, actor) || (record.scope === 'project' && actor.workspace && record.workspace === resolve(actor.workspace));
 }
 function canChange(record, actor) {
   return !actor || (record.authorId && record.authorId === actor.memberId) || (record.scope === 'member' && record.ownerId === actor.memberId);
 }
 
+/**
+ * A dream line as another member reads it (ADR-0293): the line and who
+ * dreamt it, without the titles, tags and groups its owner may have added.
+ */
+function sharedView(record, actor) {
+  const { dreamReaders = [], dreamerName = '', sharedCopy, ...own } = record;
+  if (!actor || actor.memberId === record.ownerId || !dreamReaders.includes(actor.memberId) || (record.sharedWith || []).includes(actor.memberId)) return own;
+  return { id: record.id, kind: 'memory', scope: record.scope, text: record.text, title: record.sourceTitle, sourceTitle: record.sourceTitle, tags: [], sharedWith: [], ownerId: record.ownerId, authorId: record.ownerId, authorName: dreamerName, workspace: '', sourceType: record.sourceType, sourceKey: record.sourceKey, sourceRef: '', sourceLabel: `Shared from ${dreamerName || 'another member'}’s dreams`, createdAt: record.createdAt, updatedAt: record.updatedAt };
+}
+
 /** One collection, one authorization boundary for the app and managed MCP. */
-export function createMemoryService({ stateDir, rootDir, agentsDir, members, teamStore, emit = () => {}, vectorClient, artifacts = async () => [] } = {}) {
+export function createMemoryService({ stateDir, rootDir, agentsDir, members, teamStore, emit = () => {}, vectorClient, artifacts = async () => [], notes = async () => [], sharesDreams = async () => false, localMember = async () => true } = {}) {
   const file = join(stateDir, 'memory', 'library.json');
   const vectors = vectorClient || createMemoryVectorClient({ rootDir, stateDir });
   let mutation = Promise.resolve(), collection;
@@ -56,7 +71,22 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
         collected.records.push(...await artifacts());
         collected.sources.push({ id: 'artifacts', label: 'Member artifacts', enabled: true });
       }
+      // Notes a member keeps when it dreams (ADR-0293), private to that member.
+      if (saved.settings.members) collected.records.push(...await notes());
       const records = collected.records.map(item => ({ ...item, ...(saved.metadata[item.id] || {}), sourceTitle: item.title, title: saved.metadata[item.id]?.title || item.title, sharedWith: saved.metadata[item.id]?.sharedWith || [], tags: [...new Set([...(item.tags || []), ...(saved.metadata[item.id]?.tags || [])])] }));
+      // Who may read dream lines is worked out on every read, so a switch
+      // turned off withdraws them at once. Anything unreadable shares nothing.
+      const yes = async check => { try { return (await check()) === true; } catch { return false; } };
+      const names = new Map(collected.members.map(person => [person.id, person.name || '']));
+      const readers = [];
+      for (const id of names.keys()) if (await yes(() => localMember(id))) readers.push(id);
+      const sharing = new Map();
+      for (const item of records) {
+        delete item.dreamReaders;
+        if (!(item.dream || item.sharedCopy) || item.scope !== 'member' || !names.has(item.ownerId)) continue;
+        if (!sharing.has(item.ownerId)) sharing.set(item.ownerId, await yes(() => sharesDreams(item.ownerId)));
+        if (sharing.get(item.ownerId)) { item.dreamReaders = readers.filter(id => id !== item.ownerId); item.dreamerName = names.get(item.ownerId); }
+      }
       // Source fields and visibility cannot be replaced by curation metadata.
       return { ...collected, records, groups: saved.groups, settings: saved.settings, links: saved.links };
       })();
@@ -70,13 +100,13 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
     // have an explicit per-document budget so every collected ID is indexed.
     const budget = Math.min(32000, Math.floor((15 * 1024 * 1024) / Math.max(1, records.length)));
     let truncatedDocuments = 0;
-    const documents = records.map(item => { const text = Buffer.from(`${item.title}\n${item.text}`, 'utf8'); if (text.length > budget) truncatedDocuments++; return { id: item.id, text: text.subarray(0, budget).toString('utf8') }; });
+    const documents = records.map(item => { const text = Buffer.from(`${item.dreamReaders ? item.sourceTitle : item.title}\n${item.text}`, 'utf8'); if (text.length > budget) truncatedDocuments++; return { id: item.id, text: text.subarray(0, budget).toString('utf8') }; });
     try { return { available: true, ...await vectors.request({ op: 'sync', documents }), truncatedDocuments }; }
     catch (failure) { return { available: false, engine: 'turbovec', error: failure.message }; }
   }
   async function list({ actor, query = '', owner = '', scope = '', kind = '', group = '', tag = '', limit = 500, offset = 0, similarity = false } = {}) {
     const data = await collect();
-    const allVisible = data.records.filter(record => canReadMemory(record, actor));
+    const allVisible = data.records.filter(record => canReadMemory(record, actor)).map(record => sharedView(record, actor));
     let records = allVisible.filter(record => (!owner || record.ownerId === owner) && (!scope || record.scope === scope) && (!kind || record.kind === kind) && (!group || (group === '__ungrouped' ? !record.groupId : record.groupId === group)) && (!tag || record.tags.includes(tag)));
     const engine = await index(data.records);
     const needle = String(query).trim().slice(0, 2000);
@@ -138,7 +168,7 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
       if (candidate && canReadMemory(candidate, actor)) record = candidate;
     }
     if (!record) throw error('That memory is not available to you.', 404);
-    return record;
+    return sharedView(record, actor);
   }
   async function updateSettings(input) {
     return mutate(saved => {
@@ -156,6 +186,9 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
           return { id: `folder:${digest(resolve(path))}`, label: label(folder.label) || folderName(path), path: resolve(path) };
         });
       }
+      // Dreaming's squad-wide default (ADR-0293); a member may keep its own.
+      if ('dreaming' in input) next.dreaming = normalizeDreamSettings(input.dreaming);
+      if ('shareDreams' in input) next.shareDreams = input.shareDreams === true;
       saved.settings = next;
       return next;
     });
@@ -191,7 +224,7 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
       return { ...record, ...meta };
     });
   }
-  async function remember(input, actor) {
+  async function remember(input, actor, { dream = false } = {}) {
     const scope = input.scope === 'me' ? 'member' : input.scope || 'team';
     const people = await members();
     const memberId = actor?.memberId || String(input.memberId || '');
@@ -199,16 +232,16 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
     const workspace = actor ? actor.workspace : String(input.workspace || '');
     if (scope === 'project' && !workspace) throw error('A project memory needs the current project folder.');
     const owner = people.find(item => item.id === actor?.memberId);
-    const entry = await teamStore.remember({ text: cleanMemoryText(input.text), scope, memberId, workspace, authorId: actor?.memberId || '', authorName: owner?.name || 'You', source: actor ? 'member' : 'person' });
+    const entry = await teamStore.remember({ text: cleanMemoryText(input.text), scope, memberId, workspace, authorId: actor?.memberId || '', authorName: owner?.name || 'You', source: actor ? 'member' : 'person', dream });
     collection = undefined;
     if (input.kind || input.groupId || input.tags) await curate(entry.id, { ...(input.kind ? { kind: input.kind } : {}), ...(input.groupId ? { groupId: input.groupId } : {}), ...(input.tags ? { tags: input.tags } : {}) }, actor);
     emit('team.memory.changed', { id: entry.id });
     return entry;
   }
-  async function update(id, text, actor, { expectedText } = {}) {
+  async function update(id, text, actor, { expectedText, editedBy } = {}) {
     const record = await get(id, actor);
     if (record.sourceType !== 'team') throw error('This memory is collected from a source. Edit its original file or member profile, then refresh.');
-    const entry = await teamStore.updateMemory(id, text, { ...(actor ? { actorId: actor.memberId } : { person: true }), ...(expectedText !== undefined ? { expectedText } : {}) });
+    const entry = await teamStore.updateMemory(id, text, { ...(actor ? { actorId: actor.memberId } : { person: true }), ...(expectedText !== undefined ? { expectedText } : {}), ...(editedBy ? { editedBy } : {}) });
     collection = undefined;
     emit('team.memory.changed', { id }); return entry;
   }
@@ -243,8 +276,44 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
       return link;
     });
   }
+  // ── Dream dialogs (ADR-0304) ──────────────────────────────────────────
+  // What a member may bring: its dream lines others may read now, and the
+  // links between two of them (relation only; evidence is free text).
+  async function shareableParts(memberId, readerId = '') {
+    const data = await collect();
+    const lines = data.records.filter(record => record.ownerId === memberId && record.sourceType === 'team' && record.scope === 'member' && !record.sharedCopy
+      && (record.dreamReaders || []).length && (!readerId || record.dreamReaders.includes(readerId))).map(record => ({ id: record.id, text: record.text }));
+    const ids = new Set(lines.map(line => line.id));
+    const links = data.links.filter(link => ids.has(link.from) && ids.has(link.to)).map(({ from, to, relation }) => ({ from, to, relation }));
+    return { lines, links };
+  }
+  // A single-use, in-process permission for one dialog call to read another
+  // member's chosen lines. It cannot come from a tool, a request or a file:
+  // only the object this returns works, once, and sharing is checked again.
+  const grants = new Map();
+  let audit = () => {};
+  const refuse = (dialogId, reason, status = 403) => { audit({ dialogId, outcome: 'refused', reason }); return error(reason, status); };
+  async function issueDialogGrant({ readerId, ownerId, ids, dialogId }) {
+    const open = new Set((await shareableParts(ownerId, readerId)).lines.map(line => line.id));
+    if (!readerId || readerId === ownerId || !ids.length || ids.some(id => !open.has(id))) throw refuse(dialogId, 'These lines are not shared with that member.');
+    const grant = Object.freeze({ dialogId });
+    grants.set(grant, { readerId, ownerId, ids: [...ids], dialogId, expiresAt: Date.now() + 5 * 60_000, used: false });
+    audit({ dialogId, outcome: 'issued', readerId, ownerId, ids: [...ids] });
+    return grant;
+  }
+  async function useDialogGrant(grant) {
+    const held = grants.get(grant);
+    if (!held) throw refuse(grant?.dialogId || '', 'That is not a grant this Squad issued.');
+    if (held.used || Date.now() > held.expiresAt) throw refuse(held.dialogId, 'This grant was already used or has expired.');
+    held.used = true;
+    const lines = (await shareableParts(held.ownerId, held.readerId)).lines;
+    const chosen = held.ids.map(id => lines.find(line => line.id === id));
+    if (chosen.some(line => !line)) throw refuse(held.dialogId, 'These lines are not shared with that member any more.');
+    audit({ dialogId: held.dialogId, outcome: 'used', readerId: held.readerId, ownerId: held.ownerId, ids: held.ids });
+    return chosen;
+  }
   async function removeLink(id) { return mutate(saved => { saved.links = saved.links.filter(item => item.id !== id); return { id }; }); }
-  return { list, get, remember, update, forget, curate, group, removeGroup, updateSettings, share, relate, removeLink,
+  return { shareableParts, issueDialogGrant, useDialogGrant, onDialogGrant: fn => { audit = typeof fn === 'function' ? fn : () => {}; }, list, get, remember, update, forget, curate, group, removeGroup, updateSettings, share, relate, removeLink,
     invalidate: () => { collection = undefined; },
     settings: async () => (await state()).settings,
     reindex: async () => { const data = await collect(); return index(data.records); },

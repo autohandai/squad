@@ -121,6 +121,7 @@ export const BUILT_IN_TOOL_POLICY_GROUPS = [
       ["squad_search_memory", "allow"],
       ["squad_memory_graph", "allow"],
       ["squad_read_memory", "allow"],
+      ["squad_dream_log", "allow"],
       ["squad_share_memory", "allow"],
       ["squad_relate_memories", "allow"],
       ["squad_organize_memory", "allow"],

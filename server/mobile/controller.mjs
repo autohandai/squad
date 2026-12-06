@@ -6,6 +6,7 @@ import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs'
 import { createMobileService } from './service.mjs';
 import { createMobileHTTP } from './http.mjs';
 import { createMobileAdapter } from './adapter.mjs';
+import { enqueueFollowUp } from '../routes/queues.route.mjs';
 import { createMobileRelay } from './relay.mjs';
 import { createMobileICloud, resolveICloudHelper } from './icloud.mjs';
 import { pairingURL, validateEndpoint } from './protocol.mjs';
@@ -129,7 +130,10 @@ export async function createMobileController(ctx) {
   });
   const cards = await createCardStore({ directory });
   adapter = createMobileAdapter({ artifacts: ctx.artifacts, preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
-    rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush });
+    rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush,
+    // A message the phone typed is queued in process, so no request can stand in for it (ADR-0293).
+    enqueue: (memberId, payload) => enqueueFollowUp(memberId, payload, emitBridgeEvent),
+    log: message => ctx.logEvent ? ctx.logEvent(ctx.SEVERITY?.WARN ?? 13, message, { 'event.name': 'mobile.typed_words.fallback' }) : console.warn(message) });
   // Pushes go through the relay; without it (Wi-Fi only) there are none.
   notifier = createPushNotifier({ service, cards, events: ctx.events || bridgeEvents,
     deliver: (deviceID, request) => {

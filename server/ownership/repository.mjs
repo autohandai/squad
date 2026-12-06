@@ -5,6 +5,7 @@ import { basename, extname, isAbsolute, join, relative, resolve } from 'node:pat
 import { checkStructure, fileSchema, MAX_FILE_BYTES, validateManifest } from '@autohand/squad-portable';
 import { ownedDirectory } from './datasets.mjs';
 import { collectMemories, teamMemoryRecord } from '../memory/collect.mjs';
+import { portableDreams } from '../memory/dreams.mjs';
 import { artifactMemoryRecord } from '../artifacts/service.mjs';
 
 const memberId = /^[a-z0-9][a-z0-9_-]{0,79}$/;
@@ -212,8 +213,10 @@ export class OwnedAgentRepository {
       const skills = list(profile.skills).map(skill => typeof skill === 'string' ? { id: skill } : object(skill));
       const retained=object(restoredSource.agents?.[id]);
       await addRetained(id,this.context.appRoot,join(home,'portable-files'),retained.files,files);
+      // Notes a member keeps when it dreams live only in its dream record (ADR-0293).
+      const dreams = portableDreams(await this.readState(`memory/dreams/${id}.json`, null), library.settings);
       agents.push({ id, profile, memories, conversations, routines: list(routines.routines).filter(routine => routine.memberId === id).map(withoutWebhookSecret), skills, files,
-        extensions: { ...object(retained.extensions), 'ai.autohand.squad': { ...object(retained.extensions?.['ai.autohand.squad']), artifactRecords, attachmentRecords, managedWorkspaces: managedWorkspaceRecords, memorySources, memoryLibrary:personalLibrary },
+        extensions: { ...object(retained.extensions), 'ai.autohand.squad': { ...object(retained.extensions?.['ai.autohand.squad']), artifactRecords, attachmentRecords, managedWorkspaces: managedWorkspaceRecords, memorySources, memoryLibrary:personalLibrary, ...(dreams ? { dreams } : {}) },
           ...(retained.sourceId ? {'ai.autohand.squad.restoredSource':memberProvenance(retained,restoredSource.sourceOwner)}:{}) } });
       omissions.push({ path: `members/${id}/runtime`, reason: 'Provider credentials, engine sessions, MCP capabilities and runtime configuration are excluded.' });
     }

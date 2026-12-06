@@ -10,6 +10,7 @@
 
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { stampWords } from "../memory/owner-turn.mjs";
 import { readPersistentJson, writePersistentJson } from "../persistent-json.mjs";
 import { noteChange } from "../changes.mjs";
 
@@ -38,7 +39,7 @@ export function privateLaunch(payload) {
 }
 
 export function publicItem(record) {
-  const { launch, ...item } = record;
+  const { launch, typed: _typed, pasted: _pasted, ...item } = record;
   return structuredClone(item);
 }
 
@@ -161,6 +162,8 @@ export class QueueStore {
       attachments: attachmentReferences(payload.attachments), status: "queued",
       createdAt: at, updatedAt: at, startedAt: null, finishedAt: null, reply: "", error: "", progress: null,
       launch: privateLaunch(payload),
+      // What the owner typed, for dreams (ADR-0293): from the payload's own mark, never from its fields.
+      ...stampWords(payload),
       // A retry can wait (ADR-0274): it is not run, and does not hold the
       // member, until this time.
       ...(Number.isFinite(Date.parse(payload.notBefore)) ? { notBefore: new Date(payload.notBefore).toISOString() } : {}),
@@ -178,6 +181,8 @@ export class QueueStore {
     const text = String(patch.text ?? patch.prompt ?? "").trim().slice(0, MAX_TEXT);
     if (!text) throw fail("follow-up text is required");
     Object.assign(item, { text, updatedAt: this.at() });
+    // Whoever edited it, these are not the words that were stamped.
+    delete item.typed; delete item.pasted;
     await this.save();
     return publicItem(item);
   }
