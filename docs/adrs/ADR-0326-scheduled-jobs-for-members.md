@@ -216,3 +216,5 @@ needs to hear "a job finished" without depending on the bridge's event bus.
   run already advanced `nextAt` to Monday. A daily job showed it at once.
 
 During 0.1.27 CI the paired phone’s conversation already contained the completed job, while its first subsequent snapshot omitted the latest job field. The snapshot can omit routine data when a read is temporarily unavailable. The phone refresh check now requires the exact run and completion time within a bounded refresh window.
+
+The wake check also wrote its simulated missed time before stopping the bridge, leaving the fixture open to a concurrent store write. It now makes that edit after shutdown and before restart, in the owner’s dataset. All 14 scheduled-job checks passed with that sequence.

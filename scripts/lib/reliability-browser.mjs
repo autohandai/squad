@@ -87,7 +87,7 @@ export async function startBridge({ signedIn = true, prepare, cwd = process.cwd(
       if((await api('/api/ownership/context')).data.state==='ready')await until(async () => (await api('/api/runtime')).success, 'isolated bridge start', 60000);
     };
     await start();
-    return { directory, origin, api, headers, get dataRoot(){return ownership.paths.dataRoot;},get appRoot(){return ownership.paths.appRoot;},get workspaceRoot(){return ownership.paths.workspaceRoot;}, get logs() { return logs; }, restart: async () => { await stop(child); await start(); }, close: cleanup };
+    return { directory, origin, api, headers, get dataRoot(){return ownership.paths.dataRoot;},get appRoot(){return ownership.paths.appRoot;},get workspaceRoot(){return ownership.paths.workspaceRoot;}, get logs() { return logs; }, restart: async whileStopped => { await stop(child); if (whileStopped) await whileStopped(); await start(); }, close: cleanup };
   } catch (error) {
     await cleanup();
     throw new Error(`${error.message}\n${logs}`, { cause: error });

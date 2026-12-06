@@ -11,7 +11,7 @@
 
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { startMobileFixture } from './lib/mobile-fixture.mjs';
@@ -175,24 +175,14 @@ try {
   slept.setSeconds(0, 0);
   const edited = await request('job.save', { memberID: member.id, jobID: job.id, schedule: { repeat: 'daily', time: wall(slept), timeZone: zone } });
   assert.equal(edited.ok, true, JSON.stringify(edited));
-  const files = [];
-  async function walk(directory) {
-    for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.name === 'routines.json') files.push(path);
-    }
-  }
-  await walk(bridge.directory);
-  assert.equal(files.length, 1, `one routines.json in the isolated state dir: ${files.join(', ')}`);
-  // The running bridge has nothing to write for this job until tomorrow, so
-  // the file can be set before the restart stops it.
-  const saved = JSON.parse(await readFile(files[0], 'utf8'));
-  const stored = saved.routines.find((item) => item.id === job.id);
-  assert.ok(Date.parse(stored.nextAt) > Date.now(), 'saving the new time moved nextAt to tomorrow');
-  stored.nextAt = slept.toISOString();
-  await writeFile(files[0], JSON.stringify(saved));
-  await bridge.restart();
+  await bridge.restart(async () => {
+    const file = join(bridge.dataRoot, 'routines.json');
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    const stored = saved.routines.find(item => item.id === job.id);
+    assert.ok(Date.parse(stored.nextAt) > Date.now(), 'saving the new time moved nextAt to tomorrow');
+    stored.nextAt = slept.toISOString();
+    await writeFile(file, JSON.stringify(saved));
+  });
   const local = await until(async () => (await bridge.api('/api/mobile/status')).data?.routes?.find((route) => route.kind === 'local')?.endpoint || false, 'the phone listener after restart', 30_000);
   endpoint = `http://127.0.0.1:${new URL(local).port}/v1/mobile`;
   const late = await until(async () => {

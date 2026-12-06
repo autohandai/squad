@@ -363,3 +363,5 @@ replies were canned and its paste was a simulated paste event.
   be the app.
 - `squad_share_memory` is separate: a line shared that way stays shared.
 - A backup from before this change has no notes to restore.
+
+During 0.1.27 CI the 30-member idle fixture measured 2.1% bridge CPU against a 2% limit. The Dreaming timer was reading settings and checkpoints for members even when the run history held no typed messages. It now selects candidates from that same history before reading the roster. The library also skips reader discovery when there are no dream records to share. The timer period, backlog after restart and idle budget stay the same.

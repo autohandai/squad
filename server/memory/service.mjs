@@ -79,7 +79,9 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
       const yes = async check => { try { return (await check()) === true; } catch { return false; } };
       const names = new Map(collected.members.map(person => [person.id, person.name || '']));
       const readers = [];
-      for (const id of names.keys()) if (await yes(() => localMember(id))) readers.push(id);
+      if (records.some(item => (item.dream || item.sharedCopy) && item.scope === 'member')) {
+        for (const id of names.keys()) if (await yes(() => localMember(id))) readers.push(id);
+      }
       const sharing = new Map();
       for (const item of records) {
         delete item.dreamReaders;

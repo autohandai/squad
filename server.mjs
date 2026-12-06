@@ -37,7 +37,7 @@ import { createSquadManagement } from './server/team/member-management.mjs';
 import { createMemoryService } from "./server/memory/service.mjs";
 import { createDreams, createDreamScheduler } from "./server/memory/dreams.mjs";
 import { createDreamDialogs } from "./server/memory/dream-dialogs.mjs";
-import { OWNER_TURN, markOwnerTurn, typedByOwner } from "./server/memory/owner-turn.mjs";
+import { OWNER_TURN, markOwnerTurn, typedByOwner, typedInRun } from "./server/memory/owner-turn.mjs";
 import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
 import { createSquadCloud } from "./server/squad-cloud/service.mjs";
@@ -738,7 +738,13 @@ let dialogSweep = null;
 const sweepDreamDialogs = () => { clearTimeout(dialogSweep); dialogSweep = setTimeout(() => void dreamDialogs.sweep().catch(() => {}), 500); dialogSweep.unref?.(); };
 for (const event of ["team.memory.changed", "memory.changed", "member.dreamed", "dream.sharing.changed"]) bridgeEvents.on(event, sweepDreamDialogs);
 const dreamScheduler = createDreamScheduler({
-  members: async () => Object.entries((await readChannelsState())?.agentChannelAccess || {}).filter(([id, access]) => !isUtilityAgent(id) && access?.agent && !access.removed).map(([id]) => id),
+  members: async () => {
+    // waiting() can only find work in retained runs with the owner's words.
+    const candidates = new Set();
+    for (const run of runs.values()) if (typedInRun(run)) candidates.add(run.agentId);
+    if (!candidates.size) return [];
+    return (await dreamMembers()).filter(member => candidates.has(member.id)).map(member => member.id);
+  },
   settingsFor: (memberId) => dreams.settings(memberId),
   pendingFor: (memberId) => dreams.pendingFor(memberId),
   nearlyFull: () => dreams.nearlyFull(),
