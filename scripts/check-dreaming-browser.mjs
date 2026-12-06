@@ -10,12 +10,13 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
+import { startDreamBridge } from './lib/dream-browser-fixture.mjs';
+import { startBrowser, until } from './lib/reliability-browser.mjs';
 import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 
 const shots = join(process.cwd(), '.codex-artifacts/dreaming');
 await mkdir(shots, { recursive: true });
-const bridge = await startBridge();
+const bridge = await startDreamBridge();
 let browser;
 // This member's engine is a fake that answers only --version, --help and
 // auth, and logs and fails anything else. The member has no project or

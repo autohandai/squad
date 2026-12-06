@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 import { initialAgents } from '../src/data.js';
+import { typedText } from '../src/lib/dreaming.js';
 import { productPreview } from '../server/artifacts/product-preview.mjs';
 import { startBridge, startBrowser } from './lib/reliability-browser.mjs';
 import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
@@ -62,5 +63,15 @@ try {
   assert.ok((await input.inputValue()).includes(milk.name));
   assert.equal(await page.locator('[data-message-role=user]').count(), 0);
   if (process.env.RICH_SCREENSHOT) await page.screenshot({ path: resolve(process.env.RICH_SCREENSHOT) });
+  // Capture the ordinary Send request without starting an engine. Neither
+  // preview action speaks for the person in Dreaming's memory record.
+  await page.route('**/api/chat/stream', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"fixture complete"}' }));
+  await input.press('End');
+  await input.press('Shift+Enter');
+  await input.pressSequentially('I prefer apples.');
+  const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/chat/stream');
+  await input.press('Enter');
+  const payload = (await sent).postDataJSON();
+  assert.equal(typedText(payload.personTyped, payload.personPasted).trim(), 'I prefer apples.');
   console.log('Comparison, image enlargement, collapsed recap, Fluid control and two unsent composer drafts passed.');
 } finally { await browser?.close(); await bridge.close(); }

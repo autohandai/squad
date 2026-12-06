@@ -9,3 +9,5 @@ Fluid UI, HTML and SVG use the document templates from Autohand Code Mobile. A p
 The old copyable transcript remains the record. Earlier apps see text or code. Archived comparisons without image URLs show their saved product fields only. Direct remote photos contact the image host and can fail or change. Shopping selections last while their row is mounted. Preview HTML and SVG are self-contained single fences; companion stylesheet or script fences are not assembled.
 
 The rendered regression uses a saved grocery example on the real chat route, opens its image, selects the product, operates a Fluid control and verifies both suggestions remain unsent. The live-image variant also decoded the milk photograph supplied by the retailer. The screenshot is from headless desktop Chrome.
+
+When rich replies and Dreaming came together, Send could treat a shopping list or a suggested follow-up as the person's own words. The composer now reports those insertions alongside pasted text so Dreaming can exclude them. The rich-reply check captures the Send payload after both insertions and a typed sentence.

@@ -10,6 +10,8 @@ list to the section for that version.
 
 ## [Unreleased]
 
+## [0.1.27] - 2026-12-07
+
 ### Added
 
 - **Members dream between chats.** After 15 quiet minutes (you can change the time, choose after every reply, or turn it off), or when memory is nearly full, a member reads what you typed since last time and tidies its own memory in a separate session: it adds what you said, takes out what you said is out of date, puts dates that have passed into the past tense, and moves detail into notes by topic. It only ever quotes words you typed in a direct chat in the app on this computer, never pasted text, its replies or other members, and Squad's checks refuse anything else. Messages from Telegram don't teach it, and messages from your iPhone will once Squad for iPhone is updated to say which words you typed. Each member's new Dreaming page shows what every run added (green) and took out (red); set the default for everyone in Settings › Memory. Each dream uses the member's own engine and counts towards its usage; one we measured on Claude Haiku cost about a tenth of a cent.
@@ -876,7 +878,8 @@ Local review candidate; GitHub publication is pending user confirmation.
 - Installable desktop release pipeline with signed and notarised builds when
   credentials are present.
 
-[Unreleased]: https://github.com/autohandai/squad/compare/v0.1.26...HEAD
+[Unreleased]: https://github.com/autohandai/squad/compare/v0.1.27...HEAD
+[0.1.27]: https://github.com/autohandai/squad/compare/v0.1.26...v0.1.27
 [0.1.26]: https://github.com/autohandai/squad/compare/v0.1.25...v0.1.26
 [0.1.25]: https://github.com/autohandai/squad/compare/v0.1.24...v0.1.25
 [0.1.24]: https://github.com/autohandai/squad/compare/v0.1.23...v0.1.24

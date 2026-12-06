@@ -14,22 +14,20 @@
 //      brought and who read it; the owner accepts the suggested link there.
 //   4. Turning sharing off withdraws the dialog: its text leaves the disk.
 //
-// NOT YET RUN. Waits for lane/hermetic-checks (ADR-0302): adopt its helper
-// in place of startBridge and the observer switch below before running, and
-// shorten the product's 60 s wait before a dialog through its check switch
-// (ignored outside a marked check); the 60 s wait below assumes it.
 import assert from 'node:assert/strict';
-import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
+import { startDreamBridge } from './lib/dream-browser-fixture.mjs';
+import { startBrowser, until } from './lib/reliability-browser.mjs';
 import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 
 const shots = join(process.cwd(), '.codex-artifacts/dream-dialogs');
 await mkdir(shots, { recursive: true });
-const bridge = await startBridge();
+const bridge = await startDreamBridge();
 let browser;
-const fake = join(bridge.directory, 'fake-claude'), log = join(bridge.directory, 'fake-calls.jsonl');
+const workspace = join(await realpath(bridge.directory), 'project');
+const fake = join(bridge.directory, 'claude'), log = join(bridge.directory, 'fake-calls.jsonl');
 const calls = async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));
 
 // The fake engine. Old enough (1.0.0) to take the CLI path, so its arguments are what Squad passes.
@@ -76,6 +74,7 @@ const say = text => {
 })().catch(error => { log({ kind: 'error', error: String(error && error.message || error) }); process.exit(1); });
 `);
 await chmod(fake, 0o700);
+await writeFile(join(bridge.directory, '.claude.json'), '{}');
 
 async function stateDir(root) {
   for (const entry of await readdir(root, { withFileTypes: true, recursive: true })) if (entry.isFile() && entry.name === 'channels.json') return entry.parentPath || entry.path;
@@ -85,12 +84,12 @@ const api = async (path, method, body) => { const result = await bridge.api(path
 // A message typed in the app: the browser sends its origin. A script does not.
 async function chat(memberId, prompt, { fromApp = true } = {}) {
   const headers = { ...(await bridge.headers()), ...(fromApp ? { origin: bridge.origin } : {}) };
-  const response = await fetch(`${bridge.origin}/api/chat`, { method: 'POST', headers, body: JSON.stringify({ agentId: memberId, prompt, personPrompt: prompt, personTyped: prompt, requestId: `chat-${Date.now()}` }) });
+  const response = await fetch(`${bridge.origin}/api/chat`, { method: 'POST', headers, body: JSON.stringify({ agentId: memberId, workspace, agent: { id: memberId, harness: { id: 'claude', executablePath: fake, model: 'haiku' } }, prompt, personPrompt: prompt, personTyped: prompt, requestId: `chat-${Date.now()}` }) });
   const result = await response.json(); assert.ok(result.success, result.error); return result.data;
 }
 
 try {
-  const member = (id, name) => ({ id, name, role: 'Research', status: 'online', workspace: '', projects: [], harness: { id: 'claude', executablePath: fake, model: 'haiku' }, permissions: {}, createdAt: '2026-01-01T00:00:00Z' });
+  const member = (id, name) => ({ id, name, role: 'Research', status: 'online', workspace, projects: [], harness: { id: 'claude', executablePath: fake, model: 'haiku' }, permissions: {}, createdAt: '2026-01-01T00:00:00Z' });
   const eva = member('dd-eva', 'Eva'), noah = member('dd-noah', 'Noah');
   assert.ok((await bridge.api('/api/project-observer', 'PUT', { settings: { observeAssignedProjects: false } })).success, 'the project observer is off');
   browser = await startBrowser();

@@ -73,6 +73,8 @@ message instead. **Send now** on a queued message, or ⌘↩ / Ctrl+Enter in the
 composer, interrupts the current reply and sends at once; the member keeps its
 context and carries on with your new instruction.
 
+A reply can show a product comparison, research photos or an interactive preview. Select products to draft a shopping list, or choose **Use in reply** on a suggested follow-up. You can edit the draft before sending.
+
 The composer understands the same prefixes on every engine:
 
 | Prefix | Meaning |
@@ -134,6 +136,7 @@ tasks are not continued in the background on their own.
 
 - **Memory.** Members keep shared, personal and project memories, which you
   can review in Memory.
+- **Dreaming.** Open a member’s **Dreaming** page to review what it added, removed or moved to notes. **Settings › Memory** sets the squad default and lets you enable dream dialogs. These controls are available on desktop and in the web server.
 - **Skills.** Install skills per member and call them with `$skill`.
 - **Routines.** Describe work that repeats and the member proposes a routine
   with a schedule; you approve it. A routine with a workspace runs on the

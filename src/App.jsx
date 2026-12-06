@@ -14712,7 +14712,7 @@ function Conversation({
   // What the person pasted into the draft, per member: Dreaming quotes only
   // typed words, so each message says which parts were pasted (ADR-0293).
   const pastedRef = useRef({});
-  const notePaste = (text) => { const list = pastedRef.current[agent.id] || []; pastedRef.current = { ...pastedRef.current, [agent.id]: [...list, text].slice(-20) }; };
+  const notePaste = useCallback((text) => { const list = pastedRef.current[agent.id] || []; pastedRef.current = { ...pastedRef.current, [agent.id]: [...list, text].slice(-20) }; }, [agent.id]);
   const takePasted = (agentId, prompt) => { const list = (pastedRef.current[agentId] || []).filter((text) => prompt.includes(text)); pastedRef.current = { ...pastedRef.current, [agentId]: [] }; return list; };
   const attachmentDraft = useAttachments(`member:${agent.id}`, api);
   const messagesEndRef = useRef(null);
@@ -15065,8 +15065,9 @@ function Conversation({
   ]);
 
   const appendReplyDraft = useCallback(value => {
+    notePaste(value);
     setPromptByAgent(current => ({ ...current, [agent.id]: [current[agent.id], value].filter(Boolean).join("\n\n") }));
-  }, [agent.id, setPromptByAgent]);
+  }, [agent.id, notePaste, setPromptByAgent]);
 
   function updatePrompt(value, caret = value.length) {
     setPromptByAgent((current) => (current[agent.id] === value ? current : { ...current, [agent.id]: value }));
