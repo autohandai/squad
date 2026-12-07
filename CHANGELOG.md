@@ -10,6 +10,10 @@ list to the section for that version.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Mac, **Install and restart** can finish while you are signed in. Previously it could close the window and leave the old version in Applications because Squad’s background service was still running.
+
 ## [0.1.27] - 2026-12-07
 
 ### Added
