@@ -358,15 +358,15 @@ export function createMobileAdapter({ readHistory, preferences = () => ({ confir
         // it (0.19). Said before the queue takes it, which can start the turn at once.
         activity.expect(id, deviceID);
         const body = { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` };
-        // A typed message is queued in process; if that fails for any reason it
+        // Paired DMs are admitted in process. If that path fails the message
         // still goes, over HTTP and untyped (teaching nothing), and the bridge
         // says so once. A half-done direct enqueue is safe: the same receipt
         // id makes the store return the item it already holds.
         let item = null;
-        if (typed && enqueue) {
-          try { item = await enqueue(id, withPhoneWords(body, text, typed.pasted)); }
+        if (enqueue) {
+          try { item = await enqueue(id, typed ? withPhoneWords(body, text, typed.pasted) : body); }
           catch (error) {
-            if (!directFailed) { directFailed = true; log(`Phone messages are being queued without their typed words: ${String(error?.message || error).slice(0, 200)}`); }
+            if (!directFailed) { directFailed = true; log(`Phone delivery fell back to the HTTP queue: ${String(error?.message || error).slice(0, 200)}`); }
           }
         }
         item ||= await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, body).catch(failure => { activity.unexpect(id, deviceID); throw failure; });

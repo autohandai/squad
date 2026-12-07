@@ -3745,9 +3745,15 @@ function newestMemoryText(memory, limit) {
   return `${note}${lineStart >= 0 && lineStart < 200 ? tail.slice(lineStart + 1) : tail}`;
 }
 
+function memberReplyVoice(agent) {
+  const persona = String(agent.profileFiles?.find(file => file.section === "persona")?.content || "").trim();
+  return persona ? `Use this member’s saved personality for the tone and wording of your reply.
+Personality:
+${persona.slice(0, 5000)}` : "";
+}
+
 function runtimeMemberInstructions(agentRuntime) {
   const agent = agentRuntime.agent || {};
-  const persona = agent.profileFiles?.find(file => file.section === "persona")?.content || "";
   // Durable memory travels inline too (ADR-0115): a member in plan mode or on
   // an engine that never opens MEMORY.md still knows what it saved.
   const memory = agent.profileFiles?.find(file => file.section === "memory")?.content || "";
@@ -3760,7 +3766,7 @@ function runtimeMemberInstructions(agentRuntime) {
     `Role: ${agent.role || "Software engineering agent"}`,
     agent.description ? `Responsibilities: ${agent.description}` : "",
     agent.instructions ? `Operating instructions: ${String(agent.instructions).slice(0, 4000)}` : "",
-    persona ? `Personality:\n${String(persona).slice(0, 5000)}` : "",
+    memberReplyVoice(agent),
     memory.trim() ? `Durable memory (MEMORY.md):\n${newestMemoryText(memory, 4000)}` : "",
     ...brainCardFieldDefinitions.map(field => `${field.label}: ${String(brain[field.id] || "").slice(0, 1500)}`),
     `Selected workspace: ${agentRuntime.workspace}`,
@@ -7687,7 +7693,12 @@ async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
       access,
       effort,
       efforts: Array.isArray(readiness.efforts) ? readiness.efforts : [],
-      ...(codexInstructions ? { appendSystemPrompt: stableProfile, turnContext, resendInstructions: codexInstructions.changed } : { appendSystemPrompt: profile }),
+      ...(codexInstructions ? {
+        appendSystemPrompt: stableProfile,
+        turnContext: resume && !codexInstructions.changed && !isUtilityAgent(agentRuntime.agentId)
+          ? [memberReplyVoice(agentRuntime.agent), turnContext].filter(Boolean).join("\n\n") : turnContext,
+        resendInstructions: codexInstructions.changed,
+      } : { appendSystemPrompt: profile }),
       addDirs,
       resumeId: resume,
       launchArgs: Array.isArray(readiness.launchArgs) ? readiness.launchArgs : [],

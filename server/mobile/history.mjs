@@ -35,7 +35,7 @@ export function phoneHistory({ member, saved = [], incoming = [], queue, deviceI
     if (item.clientRequestId?.startsWith(prefix)) acknowledgedRequests.push(item.clientRequestId.slice(prefix.length));
     if (item.status !== 'queued' || (member.conversationStartedAt && item.createdAt < member.conversationStartedAt)) continue;
     const id = `queue-${item.id}`;
-    if (!turns.has(id)) turns.set(id, { id, prompt: item.text || '', reply: queue.paused ? queue.pauseReason || 'Queue paused' : '', status: 'queued', error: '', at: item.createdAt || '' });
+    if (!turns.has(id)) turns.set(id, { id, prompt: item.text || '', reply: item.pauseReason ?? (queue.paused ? queue.pauseReason || 'Queue paused' : ''), status: 'queued', error: '', at: item.createdAt || '' });
   }
   return { messages, turns: [...turns.values()].slice(-60), acknowledgedRequests };
 }

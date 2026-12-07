@@ -86,15 +86,15 @@ export class QueueDispatcher {
       await this.store.ready;
       const waiting = new Set([...this.store.items.values()].filter((item) => item.status === "queued").map((item) => item.memberId));
       for (const memberId of waiting) {
-        if (this.workers.has(memberId) || this.directTurns.has(memberId) || this.admissions.has(memberId) || this.store.memberState(memberId).paused) continue;
-        const item = this.store.nextQueued(memberId);
+        if (this.workers.has(memberId) || this.directTurns.has(memberId) || this.admissions.has(memberId)) continue;
+        const item = this.store.nextRunnable(memberId);
         if (!item) continue;
         if ((await this.availability?.get(memberId, item.launch?.agent || {}))?.onBreak) continue;
         if (await this.isMemberBusy(memberId)) continue;
         if (this.directTurns.has(memberId) || this.admissions.has(memberId)) continue;
         if (item.status !== "queued") continue;
         if (!await this.canRun(item)) { await this.store.cancel(item.id); continue; }
-        if (item.status === "queued") this.run(item);
+        if (!this.directTurns.has(memberId) && !this.admissions.has(memberId) && this.store.nextRunnable(memberId) === item) this.run(item);
       }
       if (this.timer) clearTimeout(this.timer);
       this.timer = null;

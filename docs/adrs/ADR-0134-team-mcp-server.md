@@ -171,3 +171,8 @@ observations are not treated as proof of this integrated revision.
 
 Protocol references: [MCP tool results](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-06-18/schema.mdx),
 [ACP v1 session setup](https://github.com/agentclientprotocol/agent-client-protocol/blob/main/docs/protocol/v1/draft/session-setup.mdx).
+
+
+## The member’s voice on resumed Codex turns
+
+The full stable profile reaches a new or changed session. An unchanged resumed Codex session previously received only task context and depended on conversation history for its personality. A two-turn phone fixture found the saved personality in the first engine invocation and absent in the second. Repeat the bounded personality text in the current turn whenever the full profile is omitted. This uses additional input tokens on resumed conversations and avoids repeating unrelated profile files. The paired-host test checks both turns and a second member with different authored instructions. This verifies the input handed to the engine. Generated wording remains the model’s choice.

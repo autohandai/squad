@@ -134,8 +134,8 @@ export async function createMobileController(ctx) {
     return { ...state, queue: queues[id] };
   }), artifacts: ctx.artifacts, preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
     rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush,
-    // A message the phone typed is queued in process, so no request can stand in for it (ADR-0293).
-    enqueue: (memberId, payload) => enqueueFollowUp(memberId, payload, emitBridgeEvent),
+    // Only the verified phone handler grants fresh admission. Its typed-word mark also stays in process.
+    enqueue: (memberId, payload) => enqueueFollowUp(memberId, payload, emitBridgeEvent, { phoneMessage: true }),
     log: message => ctx.logEvent ? ctx.logEvent(ctx.SEVERITY?.WARN ?? 13, message, { 'event.name': 'mobile.typed_words.fallback' }) : console.warn(message) });
   // Pushes go through the relay; without it (Wi-Fi only) there are none.
   notifier = createPushNotifier({ service, cards, events: ctx.events || bridgeEvents,

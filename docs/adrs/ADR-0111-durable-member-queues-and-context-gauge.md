@@ -129,3 +129,8 @@ composer says so. Unknown usage or window shows nothing.
   pointer handler for a list that is rarely longer than three.
 - Presence still does not count an external-harness chat as Working (noted
   above). Changing that is a presence decision, not a queue one.
+
+
+## Fresh phone messages during recovery
+
+ADR-0333 narrows the restart hold to distinguish a newly submitted phone DM from the work present when the bridge restarted. The receipt for a recovered item cannot give it a new admission. An explicit pause keeps its reason through subsequent restarts.

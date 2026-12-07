@@ -58,6 +58,9 @@ export class QueueStore {
     this.now = now;
     this.items = new Map();
     this.members = new Map();
+    // Only a new request from the paired phone can enter a restart-held queue.
+    // Reloading or replaying a receipt never grants that request another turn.
+    this.freshPhoneMessages = new WeakSet();
     this.context = new Map();
     this.writing = Promise.resolve();
     this.ready = this.load();
@@ -87,7 +90,7 @@ export class QueueStore {
     // does not pause the member after a restart.
     for (const memberId of new Set([...interrupted, ...[...this.items.values()].filter((item) => item.status === "queued" && !item.automaticRetry).map((item) => item.memberId)])) {
       const member = this.members.get(memberId) || { paused: false, pauseReason: "", updatedAt: "" };
-      if (!member.paused || member.pauseReason !== RESTART_PAUSE_REASON) {
+      if (!member.paused) {
         this.members.set(memberId, { paused: true, pauseReason: RESTART_PAUSE_REASON, updatedAt: this.at() }); changed = true;
       }
     }
@@ -123,7 +126,10 @@ export class QueueStore {
     const queues = {};
     for (const id of ids) {
       const state = this.memberState(id);
-      queues[id] = { memberId: id, paused: state.paused, pauseReason: state.pauseReason, updatedAt: state.updatedAt, items: this.itemsFor(id).map(publicItem) };
+      queues[id] = { memberId: id, paused: state.paused, pauseReason: state.pauseReason, updatedAt: state.updatedAt, items: this.itemsFor(id).map(item => ({
+        ...publicItem(item),
+        ...(item.status === "queued" ? { pauseReason: this.pauseReasonFor(item) } : {}),
+      })) };
     }
     return queues;
   }
@@ -135,7 +141,7 @@ export class QueueStore {
     return item;
   }
 
-  async enqueue(payload) {
+  async enqueue(payload, { phoneMessage = false } = {}) {
     await this.ready;
     const memberId = idOf(payload.agentId || payload.agent?.id || payload.memberId);
     const text = String(payload.text ?? payload.prompt ?? "").trim().slice(0, MAX_TEXT);
@@ -171,6 +177,7 @@ export class QueueStore {
     };
     this.items.set(item.id, item);
     try { await this.save(); } catch (error) { this.items.delete(item.id); throw error; }
+    if (phoneMessage) this.freshPhoneMessages.add(item);
     return publicItem(item);
   }
 
@@ -234,6 +241,17 @@ export class QueueStore {
     for (const item of this.itemsFor(memberId)) if (item.status === "queued") { Object.assign(item, { status: "cancelled", finishedAt: this.at(), updatedAt: this.at() }); cleared.push(item.id); }
     if (cleared.length) await this.save();
     return cleared;
+  }
+
+  pauseReasonFor(item) {
+    const state = this.memberState(item.memberId);
+    if (!state.paused || (state.pauseReason === RESTART_PAUSE_REASON && this.freshPhoneMessages.has(item))) return "";
+    return state.pauseReason || "Paused by you.";
+  }
+
+  nextRunnable(memberId, now = Date.now()) {
+    return this.itemsFor(memberId).find(item => item.status === "queued" &&
+      !(Date.parse(item.notBefore) > now) && !this.pauseReasonFor(item)) || null;
   }
 
   nextQueued(memberId, now = Date.now()) {
