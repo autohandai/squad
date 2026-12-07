@@ -8969,6 +8969,15 @@ async function ownedBrokerRequest(path,init={}) {
 
 function routeContext() {
   return {
+    readPhoneHistory: ownedData && (async memberId => {
+      const [state, channels] = await Promise.all([
+        ownedData.repository.readState("browser-state.json", {}),
+        ownedData.repository.channels(),
+      ]);
+      assertOwnerRead();
+      return { saved: state.messagesByAgent?.[memberId] || [],
+        conversationStartedAt: channels.agentChannelAccess?.[memberId]?.agent?.conversationStartedAt || "" };
+    }),
     announcements,
     rootDir,
     squadStateDir,

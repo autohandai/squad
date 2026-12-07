@@ -12,6 +12,8 @@ list to the section for that version.
 
 ### Fixed
 
+- Opening a member chat on iPhone now includes the notes and replies saved on the computer, alongside current queue activity. Repeated sends keep their own receipts.
+
 - On Mac, **Install and restart** can finish while you are signed in. Previously it could close the window and leave the old version in Applications because Squad’s background service was still running.
 
 ## [0.1.27] - 2026-12-07
