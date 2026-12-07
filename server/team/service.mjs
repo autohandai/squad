@@ -226,6 +226,12 @@ const TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "squad_dream_log",
+    description: "Read your Dreaming record: when you last tidied your memory between chats, what each run added, removed, moved into notes or had rejected by Squad's checks, and your note topics. Read-only; notes themselves are found with squad_search_memory. To change a memory, the person tells you and you use squad_remember, squad_update_memory or squad_forget.",
+    inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 20 } }, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "squad_share_memory",
     description: "Share a memory you own or authored with a named teammate, or revoke that explicit share. Does not send a message or change the original scope. Use squad_message when they should act on it.",
     inputSchema: { type: "object", properties: { id: { type: "string", maxLength: 256 }, teammate_id: { type: "string", maxLength: 256 }, revoke: { type: "boolean" } }, required: ["id", "teammate_id"], additionalProperties: false },
@@ -438,6 +444,9 @@ export function teamInstructions({ memory = [], memberId = "", depth = 0 } = {})
     "- squad_search_memory finds older collected memories across saved profiles and your CLI memory using local text similarity. squad_read_memory inspects a source; squad_memory_graph shows saved links. Private and project access is enforced by Squad, never by tool arguments. Similarity is a suggestion, not evidence. Share, relate and organize what you own with squad_share_memory, squad_relate_memories and squad_organize_memory.",
     "- squad_assign_task assigns work to another saved member and queues it behind their current work. Use stable request_id values, report the returned state accurately, and do not assign acknowledgements back to your sender.",
     "- squad_work_plan reads your commitments and ids; squad_task adds, updates or completes your own tasks, with the same receipts as the Tasks view.",
+    "- Write for the person reading this chat. Lead with the answer, show the actual findings inline and keep the Library link for the full file. Omit routine CLI Recap, memory and repository bookkeeping. A direct question can be the whole reply. When missing a capability, explain what it unlocks and ask whether to set up a specific MCP server or build a reusable tool in the workspace. Use existing permission and question tools for real decisions.",
+    '- For product research, include a fenced products block containing JSON like {"title":"Store comparison","items":[{"name":"Product name","store":"Branch","size":"Pack size","price":"Price including currency","unitPrice":"Price per unit","image":"Verified HTTPS product image URL","url":"Product source URL"}]}. Use up to 40 rows. Keep dates, loyalty conditions and stock caveats visible. Omit unknown fields. Use ![descriptive caption](https://...) for a research image you actually found.',
+    "- When interaction helps, use a fenced fluid-ui block with a self-contained HTML fragment. Native controls can filter a comparison or check a list locally. Fluid.followUp(text) offers an editable reply. A selection in the preview never places an order, installs a tool or grants permission. Use html for a page preview or svg for a diagram. Keep the conclusion in ordinary text so older clients can read it.",
     "- After creating a deliverable file (a report, HTML page, document, image or dataset), use squad_publish_artifact with its real path and title. Make HTML self-contained, with inline CSS/scripts and embedded images, so its preview works without external assets. This saves it in your Library, links it in the conversation and makes its description discoverable in memory. Finish writing the file before publishing; never call it saved before the tool succeeds.",
     "- When the person says remember, keep in mind, note that, or from now on, call squad_remember in that turn (scope team unless it is only about you). Do not only say you will remember: a memory exists only once squad_remember has saved it.",
     "- When the person gives you a new name or role ('your name is Robert', 'I'll call you Robert', 'be our QA lead'), call squad_set_profile with the change, then confirm. Squad tells your teammates.",
@@ -459,7 +468,7 @@ export function teamInstructions({ memory = [], memberId = "", depth = 0 } = {})
   return sections.join("\n\n");
 }
 
-export function createTeamService({ replyEmail = null, emailPolicyFor = null, reportFeedback = null, recipes = null, stateDir, rootDir, bridgeUrl, nodePath = process.execPath, members, isBusy, deliver, runAction, assignTask, getProfile, getWorkPlan, getModels, setFallbacks, setAvatar, memoryLibrary, artifacts, ownedData, manageMembers, channels = {}, chats = null, askPerson = null, emit = () => {} }) {
+export function createTeamService({ replyEmail = null, emailPolicyFor = null, reportFeedback = null, recipes = null, stateDir, rootDir, bridgeUrl, nodePath = process.execPath, members, isBusy, deliver, runAction, assignTask, getProfile, getWorkPlan, getModels, setFallbacks, setAvatar, memoryLibrary, dreams = () => null, artifacts, ownedData, manageMembers, channels = {}, chats = null, askPerson = null, emit = () => {} }) {
   const store = createTeamStore({ stateDir });
   const sessions = new Map();
   const byToken = new Map();
@@ -483,7 +492,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
    * credential/config for its warm session (ADR-0030). Ephemeral work uses
    * its own scope so another thread cannot retarget the active credential.
    */
-  async function openWork({ memberId, runId = "", workspace = "", depth = 0, channel = null, maxWaitSeconds = TEAM_TRANSPORT_WAIT_SECONDS, automationDraft = false, scope = "", ancestorIds = [], prepareOnly = false }) {
+  async function openWork({ memberId, runId = "", workspace = "", depth = 0, channel = null, maxWaitSeconds = TEAM_TRANSPORT_WAIT_SECONDS, automationDraft = false, scope = "", ancestorIds = [], prepareOnly = false, ownerTurn = false }) {
     if (typeof memberId !== "string" || !memberId.trim()) throw new TeamError("A member identity is required.");
     const owner = memberId.trim();
     const key = JSON.stringify([owner, String(scope)]);
@@ -494,6 +503,9 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
       byToken.set(session.token, session);
     }
     if (!prepareOnly) {
+      // One credential serves the member's turns: an owner turn opened over an
+      // unfinished turn of another start must not open that one up (ADR-0293).
+      session.ownerTurn = ownerTurn === true && !(session.active && session.runId !== String(runId || "") && session.ownerTurn !== true);
       session.runId = String(runId || "");
       session.active = true;
       session.workspace = String(workspace || "");
@@ -734,7 +746,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         case "squad_recall": {
           const library = memoryLibrary?.();
           if (library) {
-            const result = await library.list({ actor: { memberId: session.memberId, workspace: session.workspace }, query: args.query, limit: 60 });
+            const result = await library.list({ actor: { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true }, query: args.query, limit: 60 });
             const memories = memoryToolRecords(result.records);
             return text({ memories, total: result.total, hasMore: memories.length < result.total, note: "Use squad_search_memory to narrow results and squad_read_memory for complete text.", warnings: result.warnings.slice(0, 8), search: result.index.available ? "turbovec-local-text" : "keyword-only" });
           }
@@ -744,7 +756,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         }
         case "squad_forget": {
           const library = memoryLibrary?.();
-          const entry = library ? await library.forget(String(args.id || ""), { memberId: session.memberId, workspace: session.workspace }) : await store.forget(String(args.id || ""), { actorId: session.memberId });
+          const entry = library ? await library.forget(String(args.id || ""), { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true }) : await store.forget(String(args.id || ""), { actorId: session.memberId });
           emit("team.memory.changed", { memberId: session.memberId, id: entry.id });
           return text({ removed: entry.id, text: entry.text });
         }
@@ -770,9 +782,15 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         }
         case "squad_update_memory": {
           const library = memoryLibrary?.();
-          const entry = library ? await library.update(args.id, args.text, { memberId: session.memberId, workspace: session.workspace }) : await store.updateMemory(args.id, args.text, { actorId: session.memberId });
+          const entry = library ? await library.update(args.id, args.text, { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true }) : await store.updateMemory(args.id, args.text, { actorId: session.memberId });
           emit("team.memory.changed", { memberId: session.memberId, id: entry.id });
           return text({ updated: entry.id, text: entry.text, scope: entry.scope });
+        }
+        case "squad_dream_log": {
+          const log = dreams?.();
+          if (!log) return failure("Dreaming is not available in this Squad.");
+          const record = await log.record(session.memberId);
+          return text({ settings: record.settings, checkpoint: record.checkpoint || null, notes: Object.keys(record.notes), runs: record.runs.slice(0, args.limit || 5) });
         }
         case "squad_search_memory":
         case "squad_memory_graph":
@@ -782,7 +800,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         case "squad_organize_memory": {
           const library = memoryLibrary?.();
           if (!library) return failure("The collected memory library is unavailable in this runtime.");
-          const actor = { memberId: session.memberId, workspace: session.workspace };
+          const actor = { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true };
           if (name === "squad_read_memory") return text(await library.get(args.id, actor));
           if (name === "squad_share_memory") return text(await library.share(args.id, args.teammate_id, actor, args.revoke === true));
           if (name === "squad_relate_memories") return text(await library.relate(args, actor));
@@ -909,6 +927,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
     finishWork: runId => {
       for (const [key, session] of sessions) if (session.runId === runId) {
         session.active = false;
+        session.ownerTurn = false;
         // A per-work scope goes with its turn; a thread scope ("thread:…")
         // outlives it so the thread's warm engine session keeps the same
         // managed server token (ADR-0161 §2.5).

@@ -10,6 +10,7 @@
 // and its queue not paused. Anything else keeps the item queued; nothing is
 // ever dropped or re-sent silently.
 
+import { queuedWords } from "../memory/owner-turn.mjs";
 import { BREAK_PAUSE_REASON, STOP_PAUSE_REASON, publicItem } from "./store.mjs";
 
 const POLL_MS = 1000;
@@ -144,7 +145,7 @@ export class QueueDispatcher {
         await this.store.transition(item, { status: "running", startedAt: this.at(), error: "" });
         if (controller.signal.aborted || item.status !== "running") return;
         this.emit("queue.started", { memberId, itemId: item.id, text: item.text.slice(0, 140) });
-        const result = this.cleanResult(await this.executeTurn({ ...item.launch, agentId: memberId, requestId: `queue-${item.id}`, mode: "prompt", prompt: item.text, attachments: item.attachments || [], resumeSession: true }, {
+        const result = this.cleanResult(await this.executeTurn({ ...item.launch, ...queuedWords(item), agentId: memberId, requestId: `queue-${item.id}`, mode: "prompt", prompt: item.text, attachments: item.attachments || [], resumeSession: true }, {
           signal: controller.signal,
           onEvent: (event, data) => {
             if (item.status !== "running") return;

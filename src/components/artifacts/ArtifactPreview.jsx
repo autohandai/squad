@@ -1,6 +1,7 @@
+import { Products } from "@/components/chat/RichReply";
 import { currentOwnership, ownershipUrl } from "@/lib/ownership-client";
 import { ownershipFetch } from "@/lib/ownership-client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { ArrowUpRight, Download, FileText, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -10,11 +11,28 @@ import { Spinner } from "@/components/ui/spinner";
 
 /** Chat links use the same saved artifact as the member's Library. */
 export function ArtifactCard({ id, title, href }) {
+  const anchor = useRef(null);
+  const [products, setProducts] = useState(null);
+  useEffect(() => {
+    setProducts(null);
+    const controller = new AbortController();
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      ownershipFetch(`/api/artifacts/${encodeURIComponent(id)}/products`, { signal: controller.signal })
+        .then(response => response.ok ? response.json() : null)
+        .then(value => { if (!controller.signal.aborted) setProducts(value?.data?.preview || null); })
+        .catch(() => {});
+    });
+    observer.observe(anchor.current);
+    return () => { controller.abort(); observer.disconnect(); };
+  }, [id]);
   function show() {
     if (window.location.pathname === '/quick-chat') window.location.assign(href);
     else openArtifact(id);
   }
-  return <span className="my-3 inline-flex w-full max-w-md align-top">
+  return <span ref={anchor} className="my-3 inline-flex w-full max-w-md flex-col align-top">
+    {products && <Products data={products} />}
     <button type="button" className="group flex w-full items-center gap-3 rounded-md border border-border/70 px-4 py-4 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={show} aria-label={`Open artifact: ${title}`}>
       <FileText className="size-6 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0"><span className="block truncate font-medium text-foreground">{title}</span><span className="mt-0.5 block text-xs text-muted-foreground">Artifact · Open preview</span></span>

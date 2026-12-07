@@ -11,9 +11,10 @@ export async function handle(req, res, url, ctx) {
     if (url.pathname === '/api/artifacts') {
       ctx.json(res, 200, { success: true, data: { artifacts: await ctx.artifacts.list({ owner: url.searchParams.get('owner') || '', query: url.searchParams.get('query') || '' }) } }); return true;
     }
-    const match = url.pathname.match(/^\/api\/artifacts\/(artifact_[a-f0-9-]{36})(?:\/(content|download))?$/);
+    const match = url.pathname.match(/^\/api\/artifacts\/(artifact_[a-f0-9-]{36})(?:\/(content|download|products))?$/);
     if (!match) throw Object.assign(new Error('Artifact not found.'), { status: 404 });
     const [, id, action] = match;
+    if (action === 'products') { ctx.json(res, 200, { success: true, data: { preview: await ctx.artifacts.previewProducts(id) } }); return true; }
     if (!action) { ctx.json(res, 200, { success: true, data: await ctx.artifacts.get(id) }); return true; }
     const { record, bytes } = await ctx.artifacts.content(id);
     // srcdoc does not inherit response headers. Keep its resource policy

@@ -86,3 +86,5 @@ limit. In run 43252848889, the account/Settings step with the added Grut cases
 took 2m3s, versus 55s previously. That additional coverage consumes the old
 margin before later checks run. Give Web checks 20 minutes while retaining all
 steps; do not weaken the acceptance checks to fit the earlier time budget.
+
+For PR #105, [the Web checks job](https://github.com/autohandai/squad/actions/runs/47716153957/job/146292863680) reached its 20-minute limit during chat preload. Rich replies had passed and three check groups still followed. Allow 45 minutes for the serial suite. This keeps its required check name, tests and artifact dependencies intact, at the cost of a longer upper bound on a stalled job.

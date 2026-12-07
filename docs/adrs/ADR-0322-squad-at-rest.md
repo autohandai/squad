@@ -272,3 +272,5 @@ Left undone, knowingly:
   build. Counting what wakes the process (timers, requests, style recalcs)
   gave the same answer every run: 45 to 51 timers and 48 to 52 requests a
   minute across six runs after, 252 to 262 and 255 to 265 across four before.
+
+The [0.1.27 PR idle job](https://github.com/autohandai/squad/actions/runs/47714074236/job/146286254023) failed while parsing an empty snapshot after the idle window. Each process was truncating its JSON file before writing its next sample. The probe now writes a temporary file beside it and renames it. The reader still requires fresh samples and applies the same budgets.

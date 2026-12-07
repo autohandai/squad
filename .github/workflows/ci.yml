@@ -23,7 +23,7 @@ jobs:
   web:
     name: Web checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -155,6 +155,9 @@ jobs:
       - name: Check owned backup settings and restore in a browser
         run: bun run check:owned-backups:browser
 
+      - name: Check that a full window cache never blocks Squad in a browser
+        run: bun run check:storage-full:browser
+
       - name: Check account destinations and Settings navigation
         run: |
           bun run check:shell-settings:browser
@@ -189,6 +192,7 @@ jobs:
           bun run check:task-assignments
           bun run check:conversation-history
           bun run check:conversation-history:browser
+          bun run check:rich-replies
           bun run check:chat-preload:browser
 
       - name: Check Quick Chat settings, layout and harness limits
@@ -385,6 +389,13 @@ jobs:
       - name: Check memory graph and collection settings in Chromium
         if: runner.os == 'Linux'
         run: node scripts/check-memory-browser.mjs
+
+      - name: Check Dreaming rules, schedule and record
+        run: bun run check:dreaming
+
+      - name: Check the Dreaming page in Chromium
+        if: runner.os == 'Linux'
+        run: bun run check:dreaming:browser
 
   desktop:
     name: Desktop shell check

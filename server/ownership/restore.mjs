@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
+import { restoredDreams } from '../memory/dreams.mjs';
+import { normalizeDreamSettings } from '../../src/lib/dreaming.js';
 import { decodeFile, inventory, MAX_FILE_BYTES, validateBackup } from '@autohand/squad-portable';
 import { datasetPaths, ownedDirectory } from './datasets.mjs';
 import { ownerKey } from './identity.mjs';
@@ -166,7 +168,7 @@ export function planRestore(input, { owner, staged }) {
   }
   function savedMemory(record,memberId='') {
     const id=fresh('memory');
-    return {...pick(record,['text','createdAt','updatedAt','at','authorName','source']),id,scope:memberId?'member':'team',memberId,
+    return {...pick(record,['text','createdAt','updatedAt','at','authorName','source']),...(memberId&&record.dream===true?{dream:true}:{}),...(memberId&&record.editedBy?.via==='dream'?{editedBy:{memberId:mapped(memberIds,record.editedBy.memberId)||memberId,name:String(record.editedBy.name||'').slice(0,80),via:'dream',at:String(record.editedBy.at||'')}}:{}),id,scope:memberId?'member':'team',memberId,
       authorId:mapped(memberIds,record.authorId),workspace:''};
   }
   const memoryIds=new Map();
@@ -241,6 +243,8 @@ export function planRestore(input, { owner, staged }) {
     agents.push({source,id,profile,extension,artifactIds,profileMemoryIds,reconstructedMemories});
     access[id]={agent:profile,profile:'',mode:'ask',workspaceModes:{},removed:false,updatedAt:now};
     availability[id]={memberId:id,onBreak:true,breakStartedAt:now,endedAt:null};
+    const dreams=restoredDreams(extension.dreams,{keepsSquadDefault:typeof shared.library?.settings?.shareDreams==='boolean'});
+    if(dreams)json(join(staged.dataRoot,'memory','dreams',`${id}.json`),dreams);
     json(join(home,'profile.json'),profile,8*1024*1024,true);
     portable.agents[id]={sourceId:source.id,extensions:source.extensions,profile:source.profile,skills:source.skills,routines:source.routines,memories:source.memories,memorySources:list(extension.memorySources),unboundMemories:source.memories.filter(record=>record.scope==='project'||Boolean(record.workspace)||!['team','member','profile','cli','artifact'].includes(record.sourceType||'')),files:[]};
     for(const ref of source.files) if(!consumed.has(JSON.stringify([source.id,ref.id]))) {
@@ -349,7 +353,9 @@ export async function materializeRestore(plan, { serviceRoot, assertCurrent }) {
       if(from&&to&&!links.some(saved=>saved.from===from&&saved.to===to&&saved.relation===link.relation))links.push({...pick(link,['relation','label','evidence','createdAt']),id:fresh('link'),from,to,derived:false,authorId:mapped(plan.memberIds,link.authorId)});
     }
   }
-  const settings={...pick(library.settings,['team','members','profiles','cli']),folders:[],colors:Object.fromEntries(Object.entries(obj(library.settings?.colors)).filter(([id])=>plan.memberIds.has(id)).map(([id,color])=>[plan.memberIds.get(id),color]))};
+  // Sharing that was off must not come back on by default (ADR-0293).
+  const dreamDefaults={...(library.settings?.dreaming?{dreaming:normalizeDreamSettings(library.settings.dreaming)}:{}),...('shareDreams' in obj(library.settings)?{shareDreams:library.settings.shareDreams===true}:{})};
+  const settings={...dreamDefaults,...pick(library.settings,['team','members','profiles','cli']),folders:[],colors:Object.fromEntries(Object.entries(obj(library.settings?.colors)).filter(([id])=>plan.memberIds.has(id)).map(([id,color])=>[plan.memberIds.get(id),color]))};
   await write(join(staged.dataRoot,'team.json'),Buffer.from(`${JSON.stringify({version:1,memory:plan.team,deliveries:[]})}\n`));
   await write(join(staged.dataRoot,'memory','library.json'),Buffer.from(`${JSON.stringify({version:1,settings,groups:[...groups.values()],metadata,links})}\n`));
   for(const [path,item] of plan.writes)if(item.deferred) {

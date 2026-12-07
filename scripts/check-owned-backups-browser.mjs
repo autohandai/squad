@@ -34,25 +34,39 @@ try {
   const origin=await broker.listen();
   await until(()=>broker.context().state==='ready','owned browser fixture ready');
   browser=await startBrowser({disableBackForwardCache:true});
-  // Fail the actual cache write during first hydration. A quota failure must
-  // present Retry rather than reject the async success callback indefinitely.
+  // Two failures during first hydration. The channel list can't be read, which
+  // must present Retry rather than reject the async success callback
+  // indefinitely. The message cache has no room, which must not stop Squad at
+  // all: that cache is only a copy of what the bridge keeps (ADR-0286).
   await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`
     if(location.origin===${JSON.stringify(origin)}) {
       window.failOwnedCache=!sessionStorage.getItem('__fixtureCacheRecovered');
       const write=Storage.prototype.setItem;
       Storage.prototype.setItem=function(key,value) {
-        if(window.failOwnedCache && String(key).startsWith('autohandSquad.owner.v1.') && String(key).endsWith('.autohandSquad.v1.messages')) throw new DOMException('Local cache is full. Free some space and retry.','QuotaExceededError');
+        if(window.failOwnedCache && String(key).startsWith('autohandSquad.owner.v1.') && String(key).endsWith('.autohandSquad.v1.messages')) { sessionStorage.setItem('__fixtureCacheRefused','1'); throw new DOMException('Local cache is full. Free some space and retry.','QuotaExceededError'); }
         return write.call(this,key,value);
+      };
+      const send=window.fetch.bind(window);
+      window.fetch=(input,init)=>{
+        const path=new URL(typeof input==='string'?input:input.url||String(input),location.origin).pathname;
+        if(path==='/api/ownership/retry') sessionStorage.setItem('__fixtureRetried','1');
+        if(path==='/api/channels' && !sessionStorage.getItem('__fixtureChannelsRecovered')) return Promise.resolve(new Response(JSON.stringify({success:false,error:'Fixture: the saved channels could not be read.'}),{status:503,headers:{'content-type':'application/json'}}));
+        return send(input,init);
       };
     }
   `});
   await browser.navigate(`${origin}/settings/backups`);
-  await until(()=>browser.evaluate("document.body.innerText.includes('local storage is full') && [...document.querySelectorAll('button')].some(button=>button.innerText==='Retry')"),'cache failure exits Loading with an actionable Retry',8_000);
-  assert.deepEqual(browser.errors,[],'cache failure is handled without an unhandled rejection');
-  assert.equal(JSON.parse(await readFile(join(paths.dataRoot,'browser-state.json'),'utf8')).messagesByAgent.eva[0].body,'Preserve the current conversation.','failed hydration cannot alter canonical conversations');
+  // Squad also tries again by itself each second, so the button comes and goes:
+  // it is found and pressed in one step, as the failure ends.
+  await until(()=>browser.evaluate("(()=>{const retry=[...document.querySelectorAll('button')].find(button=>button.innerText==='Retry');if(!retry||!document.body?.innerText.includes('Fixture: the saved channels could not be read.'))return false;sessionStorage.setItem('__fixtureChannelsRecovered','1');retry.click();return true;})()"),'a failed load exits Loading with an actionable Retry',8_000);
+  await until(()=>browser.evaluate("Boolean(document.body?.innerText.includes('Free for a new task'))"),'Squad opens with the canonical roster although its message cache is full',30_000);
+  assert.equal(await browser.evaluate("sessionStorage.getItem('__fixtureRetried')"),'1','Retry asked the bridge again');
+  assert.equal(await browser.evaluate("sessionStorage.getItem('__fixtureCacheRefused')"),'1','the message cache really was refused');
+  assert.equal(await browser.evaluate("/local storage is full|cache is full/.test(document.body.innerText)"),false,'a full message cache is never shown as a full device');
+  assert.equal(await browser.evaluate("Object.keys(localStorage).some(key=>key.startsWith('autohandSquad.owner.v1.')&&key.endsWith('.autohandSquad.v1.messages'))"),false,'the refused history is not on disk');
+  assert.deepEqual(browser.errors,[],'both failures are handled without an unhandled rejection');
+  assert.equal(JSON.parse(await readFile(join(paths.dataRoot,'browser-state.json'),'utf8')).messagesByAgent.eva[0].body,'Preserve the current conversation.','neither failure can alter canonical conversations');
   await browser.evaluate("window.failOwnedCache=false; sessionStorage.setItem('__fixtureCacheRecovered','1')");
-  await browser.click('Retry');
-  await until(()=>browser.evaluate("document.body.innerText.includes('Free for a new task')"),'Retry restores the canonical roster',30_000);
   await browser.navigate(`${origin}/settings/backups`);
   await until(()=>browser.evaluate("document.body.innerText.includes('Members to include')"),'Backups settings render',30_000);
   assert.equal(await browser.evaluate("document.body.innerText.includes('Eva')"),true);

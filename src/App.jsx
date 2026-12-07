@@ -1,3 +1,4 @@
+import { ResearchImage, richFence } from "@/components/chat/RichReply";
 import { ownedLocalStorage } from "@/lib/owned-storage";
 import { ownershipFetch } from "@/lib/ownership-client";
 import { OwnershipEventSource,ownershipUrl } from "@/lib/ownership-client";
@@ -41,6 +42,7 @@ import { KeepWorkingSwitch } from "@/components/members/KeepWorkingSwitch";
 import { AgendaLine } from "@/components/chat/AgendaLine";
 import { RoutineRunList, RoutineRunRow } from "@/components/members/RoutineRunRow";
 import { TeamMemorySection } from "@/components/members/TeamMemorySection";
+import { MemberDreaming } from "@/components/members/MemberDreaming";
 import { RoutineProposalCard } from "@/components/members/RoutineProposalCard";
 import { browserTimeZone, formatInZone, routineDraft, routineDraftFromAutomation, routinePayloadFromAutomation, scheduleActionInstruction, scheduleFromDraft, scheduleKindLabel, taskActionInstruction } from "@/lib/routines";
 import { AppInformation } from "@/components/app-info/AppInformation";
@@ -2051,6 +2053,8 @@ const MEMBER_SECTIONS = [
   { id: "task", label: "Tasks", icon: CalendarCheck2 },
   { id: "library", label: "Library", icon: BookOpen },
   { id: "memory", label: "Memory", icon: BrainCog },
+  // What the member did when it tidied its own memory between chats (ADR-0293).
+  { id: "dreaming", label: "Dreaming", icon: Moon },
   { id: "history", label: "History", icon: History },
   { id: "model", label: "Model", icon: Brain },
   { id: "harness", label: "Harness", icon: Cpu },
@@ -8030,7 +8034,7 @@ function App() {
     if (launch.queue) {
       const item = await api(`/api/queues/${encodeURIComponent(agentId)}/items`, {
         method: "POST",
-        body: JSON.stringify({ requestId, squadMembers: agents.map(member => channelActionMember(member)), agentId, mode: "prompt", text: prompt, attachments, workspace: selectedWorkspace, policy: launch.policy, model: launch.model, effort: launch.effort || "", access: launch.access || "", profile, agent: channelActionMember(agent, selectedWorkspace), conversationContext: conversationContextMessages(messagesByAgent[agentId]) }),
+        body: JSON.stringify({ requestId, squadMembers: agents.map(member => channelActionMember(member)), agentId, mode: "prompt", text: prompt, personTyped: typeof launch.personTyped === "string" ? launch.personTyped : "", personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [], attachments, workspace: selectedWorkspace, policy: launch.policy, model: launch.model, effort: launch.effort || "", access: launch.access || "", profile, agent: channelActionMember(agent, selectedWorkspace), conversationContext: conversationContextMessages(messagesByAgent[agentId]) }),
       });
       void refreshMemberQueues().catch(() => {});
       return { queued: true, item };
@@ -8084,6 +8088,10 @@ function App() {
       // What the person typed, for the transcript another window reads
       // (ADR-0163); `prompt` above carries the briefing as well.
       personPrompt: prompt,
+      personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [],
+      // The composer's own text, only when the person pressed send: recipes, Ask
+      // buttons and other prompts the app writes carry none (ADR-0293).
+      personTyped: typeof launch.personTyped === "string" ? launch.personTyped : "",
       workspace: selectedWorkspace,
       policy: launch.policy,
       model: launch.model,
@@ -11246,7 +11254,7 @@ function ChannelThreadMessage({ message, agents = [], userName = ACCOUNT_PROFILE
           {loading ? <Spinner className="size-3" /> : null}
         </div>
         <div className={cn("mt-0.5 text-sm leading-6", error ? "text-destructive" : "text-foreground/90")}>
-          <MarkdownBlocks text={message?.body || ""} />
+          <MarkdownBlocks reply={message?.role !== "user"} text={message?.body || ""} />
           <AttachmentList files={message?.attachments || []} className="mt-2" />
         </div>
       </div>
@@ -11826,7 +11834,7 @@ function ChannelsPage({
                 <WorkflowTag workflow={found?.workflow || { name: message.workflowName || "" }} run={found?.run} stepId={message.stepId} showName={message.role !== "system"} copy={copy} className="mb-1" />
               ) : null}
               <div className={message.role === "user" ? "chat-user-bubble" : message.status !== "error" && (message.role === "agent" || message.agentId) ? "chat-agent-answer" : undefined}>
-                <MarkdownBlocks text={message.role === "user" ? message.body || "" : withoutRecoveryNotices(message.body || "")} />
+                <MarkdownBlocks reply={message.role !== "user"} streaming={message.status === "loading"} onDraft={value => setDraft(current => [current, value].filter(Boolean).join("\n\n"))} text={message.role === "user" ? message.body || "" : withoutRecoveryNotices(message.body || "")} />
               </div>
               {(message.attachments || []).map((attachment) => (
                 <MediaAttachment key={attachment.id} attachment={attachment} anchors={channelAnchors} onAnchor={addAnchorToDraft} copy={copy} />
@@ -12666,7 +12674,7 @@ function parseMarkdownBlocks(text) {
     const fence = trimmed.match(/^```([A-Za-z0-9_-]*)/);
 
     if (codeLines) {
-      if (fence) {
+      if (/^`{3}\s*$/.test(trimmed)) {
         blocks.push({ type: "code", language: codeLanguage, code: codeLines.join("\n") });
         codeLines = null;
         codeLanguage = "";
@@ -12690,6 +12698,9 @@ function parseMarkdownBlocks(text) {
       continue;
     }
 
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushParagraph(); flushList(); blocks.push({ type: "rule" }); continue;
+    }
     const heading = trimmed.match(/^(#{1,4})\s+(.+)$/);
     if (heading) {
       flushParagraph();
@@ -12726,7 +12737,7 @@ function parseMarkdownBlocks(text) {
     paragraph.push(line);
   }
 
-  if (codeLines) blocks.push({ type: "code", language: codeLanguage, code: codeLines.join("\n") });
+  if (codeLines) blocks.push({ type: "code", open: true, language: codeLanguage, code: codeLines.join("\n") });
   flushParagraph();
   flushList();
   return blocks;
@@ -12746,7 +12757,7 @@ function registerMentionNames(entries = []) {
 function InlineMarkdown({ text }) {
   const value = String(text || "");
   const parts = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\((?:https?:\/\/|\/)[^)]+\)|(?:^|(?<=\s|\())@[A-Za-z0-9][A-Za-z0-9._-]*)/g;
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]*\]\((?:https?:\/\/|\/)[^)]+\)|(?:^|(?<=\s|\())@[A-Za-z0-9][A-Za-z0-9._-]*)/g;
   let lastIndex = 0;
   let match;
 
@@ -12754,7 +12765,10 @@ function InlineMarkdown({ text }) {
     if (match.index > lastIndex) parts.push({ type: "text", value: value.slice(lastIndex, match.index) });
     const token = match[0];
     const link = token.match(/^\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)]+)\)$/);
-    if (token.startsWith("`")) {
+    if (token.startsWith("![")) {
+      const image = token.match(/^!\[([^\]]*)\]\((https:\/\/[^)]+)\)$/);
+      parts.push(image ? { type: "image", href: image[2], value: image[1] } : { type: "text", value: token });
+    } else if (token.startsWith("`")) {
       parts.push({ type: "code", value: token.slice(1, -1) });
     } else if (token.startsWith("**")) {
       parts.push({ type: "strong", value: token.slice(2, -2) });
@@ -12771,6 +12785,7 @@ function InlineMarkdown({ text }) {
   if (lastIndex < value.length) parts.push({ type: "text", value: value.slice(lastIndex) });
 
   return parts.map((part, index) => {
+    if (part.type === "image") return <ResearchImage key={part.href + index} src={part.href} alt={part.value} />;
     if (part.type === "code") {
       return (
         <code key={index} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.92em] text-foreground">
@@ -12808,13 +12823,33 @@ function InlineMarkdown({ text }) {
   });
 }
 
-function MarkdownBlocks({ text, muted = false }) {
-  const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
+function MarkdownBlocks({ text, muted = false, reply = false, streaming = false, onDraft }) {
+  const blocks = useMemo(() => {
+    const parsed = parseMarkdownBlocks(text);
+    if (!reply) return parsed;
+    const result = [];
+    for (let i = 0; i < parsed.length; i++) {
+      const block = parsed[i], list = parsed[i + 1];
+      if (/^(?:\*\*)?Recap(?:\*\*)?$/i.test(block.text || "") && list?.type === "list" &&
+          /^(?:\*\*)?Request\/result:/i.test(list.items[0]?.text || "")) {
+        result.push({ type: "recap", items: list.items, onlyContent: !result.some(part => part.type !== "rule") });
+        i++;
+      } else result.push(block);
+    }
+    return result;
+  }, [text, reply]);
   if (!blocks.length) return null;
 
   return (
     <div data-selectable className={cn("space-y-3 text-sm leading-6", muted ? "text-muted-foreground" : "text-foreground/88")}>
       {blocks.map((block, index) => {
+        if (block.type === "rule") return <hr key={index} className="border-border/60" />;
+        if (block.type === "recap") return (
+          <details key={index} open={block.onlyContent || undefined}>
+            <summary className="cursor-pointer text-sm text-muted-foreground">Run recap</summary>
+            <ul className="list-disc space-y-1 pl-5">{block.items.map((item, i) => <li key={i}><InlineMarkdown text={item.text} /></li>)}</ul>
+          </details>
+        );
         if (block.type === "heading") {
           const Heading = block.depth <= 2 ? "h3" : "h4";
           return (
@@ -12852,6 +12887,8 @@ function MarkdownBlocks({ text, muted = false }) {
           );
         }
         if (block.type === "code") {
+          const rich = reply && richFence(block, streaming, onDraft);
+          if (rich) return <React.Fragment key={index}>{rich}</React.Fragment>;
           // A copy control on every code block: commands and snippets are the
           // part of a reply people most often take elsewhere.
           return (
@@ -14596,7 +14633,7 @@ function Conversation({
   const [workspace, setWorkspace] = useState(defaultWorkspace);
   const [replyRoot, setReplyRoot] = useState(null);
   const replyThreads = useMemberThreadSummaries(api, agent.id);
-  const replySheet = <MemberReplyThread api={api} member={agent} root={replyRoot} onClose={() => setReplyRoot(null)} workspace={workspace} renderBody={text => <MarkdownBlocks text={text} />} />;
+  const replySheet = <MemberReplyThread api={api} member={agent} root={replyRoot} onClose={() => setReplyRoot(null)} workspace={workspace} renderBody={text => <MarkdownBlocks reply text={text} />} />;
   const [mode, setMode] = useState(defaultLaunch.mode);
   const [policy, setPolicy] = useState(defaultLaunch.policy);
   const [model, setModel] = useState(defaultLaunch.model || "");
@@ -14672,6 +14709,11 @@ function Conversation({
   const chatSendingRef = useRef({});
   const activeChatControllerRef = useRef({});
   const promptRef = useRef(null);
+  // What the person pasted into the draft, per member: Dreaming quotes only
+  // typed words, so each message says which parts were pasted (ADR-0293).
+  const pastedRef = useRef({});
+  const notePaste = useCallback((text) => { const list = pastedRef.current[agent.id] || []; pastedRef.current = { ...pastedRef.current, [agent.id]: [...list, text].slice(-20) }; }, [agent.id]);
+  const takePasted = (agentId, prompt) => { const list = (pastedRef.current[agentId] || []).filter((text) => prompt.includes(text)); pastedRef.current = { ...pastedRef.current, [agentId]: [] }; return list; };
   const attachmentDraft = useAttachments(`member:${agent.id}`, api);
   const messagesEndRef = useRef(null);
   const [mentionState, setMentionState] = useState(null);
@@ -15022,6 +15064,11 @@ function Conversation({
     latestVisibleMessage?.time,
   ]);
 
+  const appendReplyDraft = useCallback(value => {
+    notePaste(value);
+    setPromptByAgent(current => ({ ...current, [agent.id]: [current[agent.id], value].filter(Boolean).join("\n\n") }));
+  }, [agent.id, notePaste, setPromptByAgent]);
+
   function updatePrompt(value, caret = value.length) {
     setPromptByAgent((current) => (current[agent.id] === value ? current : { ...current, [agent.id]: value }));
     const nextMention = composerTrigger(value, caret);
@@ -15175,10 +15222,10 @@ function Conversation({
 
   // A follow-up while the member is busy lands in its durable queue on the
   // bridge; the dispatcher sends it once the member is free (ADR-0111).
-  function queuePrompt(nextPrompt, attachments = []) {
+  function queuePrompt(nextPrompt, attachments = [], personTyped = "") {
     const queuedPrompt = String(nextPrompt || "").trim();
     if (!queuedPrompt) return;
-    void Promise.resolve(onChat(agent.id, { prompt: queuedPrompt, attachments, workspace, policy, model, effort, access, queue: true })).catch((error) => {
+    void Promise.resolve(onChat(agent.id, { prompt: queuedPrompt, personTyped, personPasted: takePasted(agent.id, personTyped), attachments, workspace, policy, model, effort, access, queue: true })).catch((error) => {
       postLocalNote(`Could not queue the follow-up: ${error.message}`);
       attachmentDraft.restore(attachments);
       setPromptByAgent((current) => ({ ...current, [agent.id]: current[agent.id] || queuedPrompt }));
@@ -15259,6 +15306,8 @@ function Conversation({
           requestId: sourceLaunch.requestId,
           retryOf: sourceLaunch.retryOf,
           attachments: sourceLaunch.attachments || [],
+          personPasted: sourceLaunch.personPasted || takePasted(targetAgentId, submittedPrompt),
+          personTyped: sourceLaunch.personTyped || "",
           collaboration: sourceLaunch.collaboration,
           interruptQueue: sourceLaunch.interruptQueue === true,
           signal: controller.signal,
@@ -15556,7 +15605,8 @@ function Conversation({
     event.preventDefault();
     if (attachmentDraft.blocked) return;
     const attachments = attachmentDraft.ready;
-    const submittedPrompt = livePrompt() || (attachments.length ? attachmentOnlyPrompt(attachments) : "");
+    const typedPrompt = livePrompt();
+    const submittedPrompt = typedPrompt || (attachments.length ? attachmentOnlyPrompt(attachments) : "");
     if (!submittedPrompt) return;
     const slash = slashCommandFrom(submittedPrompt);
     const isControlCommand = slash && (slash.name === "break" || (slash.name === "goal" && ["", "status", "pause", "resume", "cancel"].includes(slash.args.toLowerCase())));
@@ -15576,10 +15626,10 @@ function Conversation({
     }
     attachmentDraft.clear();
     if (chatSendingRef.current[agent.id] || isQueueRunning(queue)) {
-      queuePrompt(expandedPrompt, attachments);
+      queuePrompt(expandedPrompt, attachments, typedPrompt);
       return;
     }
-    sendPromptNow({ prompt: expandedPrompt, attachments, workspace, policy, model, effort, access }, { agentId: agent.id, restorePromptOnError: true });
+    sendPromptNow({ prompt: expandedPrompt, personTyped: typedPrompt, attachments, workspace, policy, model, effort, access }, { agentId: agent.id, restorePromptOnError: true });
   }
 
   // Goal 08: preview the context pack before launching a run. Calls the server
@@ -15778,7 +15828,7 @@ function Conversation({
         <ScrollArea className="quick-chat-history min-h-0 min-w-0 flex-1">
           <div className="flex flex-col gap-4 px-3 py-3">
             {hasConversationMessages ? localizedMessages.map((message) => (
-              <SquadMessage key={message.id} compact agent={agent} message={message} thread={replyThreads.find(thread => thread.parentMessageId === message.id)} onReply={message => setReplyRoot({ ...message, creationId: crypto.randomUUID() })} computerEvidence={computerEvidenceByMessage.get(message.id)} copy={copy} chatSettings={chatSettings} onRetry={retryMessage} onFolderAccess={decideFolderAccess} onScheduleOffer={decideScheduleOffer} onPermissionDecision={decidePermission} onQuestionAnswer={answerQuestion} onTeamProposal={decideTeamProposal} memberBusy={Boolean(chatSending)} />
+              <SquadMessage onDraft={appendReplyDraft} key={message.id} compact agent={agent} message={message} thread={replyThreads.find(thread => thread.parentMessageId === message.id)} onReply={message => setReplyRoot({ ...message, creationId: crypto.randomUUID() })} computerEvidence={computerEvidenceByMessage.get(message.id)} copy={copy} chatSettings={chatSettings} onRetry={retryMessage} onFolderAccess={decideFolderAccess} onScheduleOffer={decideScheduleOffer} onPermissionDecision={decidePermission} onQuestionAnswer={answerQuestion} onTeamProposal={decideTeamProposal} memberBusy={Boolean(chatSending)} />
             )) : <p className="py-3 text-sm text-muted-foreground">Send a message to {agent.name}.</p>}
             {/* Under the reply that proposed it, where the person is reading. */}
             <RoutineProposalCard proposals={routineProposals} members={agents} onDecision={onRoutineDecision} locale={locale} copy={copy} className="px-0 sm:px-0" />
@@ -15798,7 +15848,7 @@ function Conversation({
             <AttachmentList files={attachmentDraft.entries} onRemove={attachmentDraft.remove} onRetry={attachmentDraft.retry} className="px-3 pt-2" />
             {mentionOpen ? <MentionPicker items={mentionItems} loading={mentionLoading} error={mentionError} selectedIndex={mentionIndex} onSelect={selectMentionItem} /> : null}
             <div className="relative">
-              <PromptTextarea ref={promptRef} value={prompt} onDraft={updatePrompt} onKeyDown={handlePromptKeyDown} placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-label={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-describedby="quick-chat-composer-hint" className="peer max-h-32 min-h-[2.75rem] resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-[15px] leading-6 shadow-none focus-visible:ring-0" />
+              <PromptTextarea ref={promptRef} value={prompt} onDraft={updatePrompt} onPasteText={notePaste} onKeyDown={handlePromptKeyDown} placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-label={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-describedby="quick-chat-composer-hint" className="peer max-h-32 min-h-[2.75rem] resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-[15px] leading-6 shadow-none focus-visible:ring-0" />
               <p id="quick-chat-composer-hint" className="pointer-events-none hidden px-3.5 pb-1 text-[11px] text-muted-foreground peer-placeholder-shown:peer-focus:block">
                 {chatSending && !isGoalRunning(currentGoal) ? "Enter queues" : "Enter sends"} · Shift Enter for a new line
               </p>
@@ -16019,7 +16069,7 @@ function Conversation({
                             <span className="h-px flex-1 bg-border" />
                           </div>
                         ) : null}
-                        <SquadMessage
+                        <SquadMessage onDraft={appendReplyDraft}
                           agent={agent}
                           message={message}
                           thread={replyThreads.find(thread => thread.parentMessageId === message.id)}
@@ -16094,6 +16144,7 @@ function Conversation({
                   ref={promptRef}
                   value={prompt}
                   onDraft={updatePrompt}
+                  onPasteText={notePaste}
                   onKeyDown={handlePromptKeyDown}
                   placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })}
                   className="peer max-h-64 min-h-[3.25rem] resize-none border-0 bg-transparent px-3.5 py-3 text-base leading-6 shadow-none focus-visible:ring-0 md:text-[15px]"
@@ -16568,10 +16619,10 @@ function LaunchPermissionWarnings({ warnings = [] }) {
 }
 
 
-const SquadMessage = memo(function SquadMessage({ agent, message, thread, onReply, computerEvidence = [], compact = false, copy = getLocaleCopy(DEFAULT_LOCALE), chatSettings = DEFAULT_CHAT_SETTINGS, onRetry, onEditResend, onFolderAccess, onScheduleOffer, onPermissionDecision, onQuestionAnswer, onTeamProposal, memberBusy = false }) {
+const SquadMessage = memo(function SquadMessage({ agent, message, onDraft, thread, onReply, computerEvidence = [], compact = false, copy = getLocaleCopy(DEFAULT_LOCALE), chatSettings = DEFAULT_CHAT_SETTINGS, onRetry, onEditResend, onFolderAccess, onScheduleOffer, onPermissionDecision, onQuestionAnswer, onTeamProposal, memberBusy = false }) {
   const isUser = message.role === "user";
   const replyAction = onReply && message.status !== "loading" && message.body ? <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5 text-xs text-muted-foreground" aria-label="Reply in thread" onClick={() => onReply(thread ? {threadId:thread.id} : message)}>{thread?.replyCount ? `${thread.replyCount} ${thread.replyCount === 1 ? "reply" : "replies"}` : "Reply"}{thread?.working ? " · working" : ""}</Button> : null;
-  if (!isUser) return <AgentResponseMessage replyAction={replyAction} compact={compact} agent={agent} message={message} computerEvidence={computerEvidence} chatSettings={chatSettings} copy={copy} onRetry={onRetry} onEditResend={onEditResend} onFolderAccess={onFolderAccess} onScheduleOffer={onScheduleOffer} onPermissionDecision={onPermissionDecision} onQuestionAnswer={onQuestionAnswer} onTeamProposal={onTeamProposal} memberBusy={memberBusy} />;
+  if (!isUser) return <AgentResponseMessage onDraft={onDraft} replyAction={replyAction} compact={compact} agent={agent} message={message} computerEvidence={computerEvidence} chatSettings={chatSettings} copy={copy} onRetry={onRetry} onEditResend={onEditResend} onFolderAccess={onFolderAccess} onScheduleOffer={onScheduleOffer} onPermissionDecision={onPermissionDecision} onQuestionAnswer={onQuestionAnswer} onTeamProposal={onTeamProposal} memberBusy={memberBusy} />;
 
   return (
     <article data-message-id={message.id} data-message-role="user" className="group flex flex-col items-end gap-1 transition-colors" aria-label={`${copy.you}, ${message.time}`}>
@@ -16585,7 +16636,7 @@ const SquadMessage = memo(function SquadMessage({ agent, message, thread, onRepl
   );
 });
 
-function AgentResponseMessage({ agent, message, replyAction, computerEvidence = [], compact = false, chatSettings = DEFAULT_CHAT_SETTINGS, copy = getLocaleCopy(DEFAULT_LOCALE), onRetry, onEditResend, onFolderAccess, onScheduleOffer, onPermissionDecision, onQuestionAnswer, onTeamProposal, memberBusy = false }) {
+function AgentResponseMessage({ agent, message, onDraft, replyAction, computerEvidence = [], compact = false, chatSettings = DEFAULT_CHAT_SETTINGS, copy = getLocaleCopy(DEFAULT_LOCALE), onRetry, onEditResend, onFolderAccess, onScheduleOffer, onPermissionDecision, onQuestionAnswer, onTeamProposal, memberBusy = false }) {
   const normalizedChatSettings = normalizeChatSettings(chatSettings);
   // Permission requests the engine is waiting on (ADR-0161): answered from
   // the card below while the reply is still running.
@@ -16659,7 +16710,7 @@ function AgentResponseMessage({ agent, message, replyAction, computerEvidence = 
           <p className="text-sm text-muted-foreground">No reply text. Work details shows what ran.</p>
         ) : hasVisibleAnswer && !isError ? (
           <div className={cn("chat-agent-answer max-w-none text-foreground/95", compact ? "text-sm leading-6" : "text-[15px] leading-7")} >
-            <MarkdownBlocks text={view.answer} />
+            <MarkdownBlocks reply streaming={isLoading} onDraft={onDraft} text={view.answer} />
           </div>
         ) : null}
 
@@ -23279,6 +23330,17 @@ function SquadMemberSectionPage({
 
   if (section === "library") {
     return <MemberLibrary agent={agent} api={api} navigate={navigate} />;
+  }
+
+  if (section === "dreaming") {
+    return (
+      <div className="min-h-screen bg-background">
+        <PageTitle title={sectionLabel} />
+        <div className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 lg:px-8">
+          <MemberDreaming agent={agent} api={api} formatTime={(at) => formatRelativeTime(at, locale)} />
+        </div>
+      </div>
+    );
   }
 
   if (section === "memory") {

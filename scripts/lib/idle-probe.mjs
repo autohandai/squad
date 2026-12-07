@@ -7,7 +7,7 @@
 // check can take a window by subtracting two snapshots.
 //
 // Test-only: production never loads this file.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
 import { performance } from 'node:perf_hooks';
 import diagnostics from 'node:diagnostics_channel';
@@ -75,7 +75,9 @@ function write() {
     const token = readFileSync(`${out}.gc`, 'utf8');
     if (token !== collected) { collected = token; globalThis.gc(); }
   }
-  writeFileSync(`${out}-${process.pid}.json`, JSON.stringify(snapshot()));
+  const file = `${out}-${process.pid}.json`;
+  writeFileSync(file + '.tmp', JSON.stringify(snapshot()));
+  renameSync(file + '.tmp', file);
 }
 process.on('SIGUSR2', write);
 // `${out}.profile` holding a number of milliseconds asks every probed process

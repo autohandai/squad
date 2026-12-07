@@ -75,7 +75,7 @@ for access checks, resource limits, leases and metadata retained by the relay.
 | `pair.status` | `deviceID` | matching claim state |
 | `snapshot` | none | computer version, member routes, display account, optional capabilities |
 | `conversation` | `memberID` | saved user/agent turns |
-| `message` | `memberID`, `text` | durable message ID and actual queue state |
+| `message` | `memberID`, `text`, optional `typed` (0.18, capability `dream-words`) | durable message ID and actual queue state |
 | `delegate` | `memberID`, `title`, optional `detail` | canonical task ID, assignee and queue state |
 | `tasks` | none | up to 50 canonical tasks with current execution states |
 | `announcements` | optional `appVersion` | sanitized iOS-targeted announcements |
@@ -106,6 +106,30 @@ Discover optional commands from `snapshot.capabilities`: `delegate`, `tasks`,
 computer's app version is `snapshot.computer.version`; this protocol is separate
 from MCP's server/tool contract version. Existing MCP tools and phone tasks share
 the canonical records and execution operation, not independent bot copies.
+
+### Typed words for Dreaming (0.18, capability `dream-words`)
+
+A member's dreams quote only what the owner typed (ADR-0293). The phone says a
+`message` was typed on the phone by adding `typed: { pasted: [string] }` to its
+parameters:
+
+- Send `typed` only when the person wrote the message in the phone's own
+  composer. Omit it for anything shared into Squad from another app, a
+  forwarded or quoted message, a suggestion or template the app filled in,
+  and text read from a notification action. Without `typed`, the message is
+  delivered as before and teaches no dream.
+- `pasted` lists every span the person pasted into that composer, exactly as
+  it appears in `text` (at most 20, each at most 20,000 characters). Squad
+  takes them out of `text` before a dream reads it. An empty list means
+  nothing was pasted. Dictated text counts as typed.
+- `typed` has exactly one key, `pasted`; anything else is refused. It is not a claim the computer believes on its own: Squad keeps the words
+  only for a `message` that arrived in a packet opened with this paired
+  device's key, and only for a new message, not a retry of a receipt it has
+  already queued.
+- Send it only when `snapshot.capabilities` includes `dream-words`. An older
+  computer refuses the unknown parameter (`message` parameters are strict).
+- Group messages (`group.message`) never carry `typed` and never teach a
+  dream.
 
 Persist `requestID` before `message` or `delegate` and reuse it when a response is
 lost. Never make a new ID automatically to retry uncertain delivery. Repeated

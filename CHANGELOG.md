@@ -10,7 +10,14 @@ list to the section for that version.
 
 ## [Unreleased]
 
+## [0.1.27] - 2026-12-07
+
 ### Added
+
+- **Members dream between chats.** After 15 quiet minutes (you can change the time, choose after every reply, or turn it off), or when memory is nearly full, a member reads what you typed since last time and tidies its own memory in a separate session: it adds what you said, takes out what you said is out of date, puts dates that have passed into the past tense, and moves detail into notes by topic. It only ever quotes words you typed in a direct chat in the app on this computer, never pasted text, its replies or other members, and Squad's checks refuse anything else. Messages from Telegram don't teach it, and messages from your iPhone will once Squad for iPhone is updated to say which words you typed. Each member's new Dreaming page shows what every run added (green) and took out (red); set the default for everyone in Settings › Memory. Each dream uses the member's own engine and counts towards its usage; one we measured on Claude Haiku cost about a tenth of a cent.
+- **Members can talk about their dreams (off until you turn it on).** In Settings › Memory you can let two members on this computer have a short dialog after a dream: a question and an answer each way, on their own engines, at most three a day for the whole squad by default. Each dialog is three model calls on your accounts, and the page shows today's count. You choose what each member brings (its dream lines and the links between them by default); nothing they say is remembered, and a link they suggest waits for you to accept or reject. Every dialog is on the member's Dreaming page, with which engines read what. Stop sharing a line and any dialog that used it is deleted.
+- **Members share their dreams.** Your other members on this computer can look up the lines a member's dreams add, marked with whose dream they came from; they can't change them, and its other memories stay private. It's on by default. Other members may use a different engine or provider, which then sees what they look up. They can look lines up only when you message them from the app on this computer, not from your iPhone, Telegram, channels, automations or anyone else's message. Squad can't stop a member repeating something it has read. Turn it off for one member on its Dreaming page or for everyone in Settings › Memory, and what was shared is withdrawn at once. Backups keep each member's notes and these choices.
+- See product comparisons, research photos and interactive previews inside a member’s reply. Select products to draft a shopping list, or expand the saved run recap when you need it.
 
 - **Pick up a chat on your iPhone, or on your Mac (Handoff).** With a member's chat or a group chat open in Squad on the Mac, Squad appears in your iPhone's app switcher; tap it and Squad for iPhone opens the same chat at the message you were reading. The other way round, Squad's icon appears at the end of the Dock and opens the chat you had on the phone. It needs both devices on the same iCloud account with Handoff on, and the phone paired with this Mac. Only which chat and which message travel between them, never what was said. If the chat belongs to another computer or the member is gone, Squad says so in one line. Not yet checked between two real devices (ADR-0327).
 - **Squad on Apple Watch can reach your Mac.** With Squad for iPhone paired, its Apple Watch app shows who is waiting on you, answers Allow or Deny, answers a member's question and sends a reply, also while your iPhone is locked. The Watch can only see members, read a chat, reply and answer; everything else stays on the iPhone, and disconnecting the iPhone on your Mac disconnects the Watch. Members' questions now also appear in the phone's Inbox data (ADR-0330)
@@ -871,7 +878,8 @@ Local review candidate; GitHub publication is pending user confirmation.
 - Installable desktop release pipeline with signed and notarised builds when
   credentials are present.
 
-[Unreleased]: https://github.com/autohandai/squad/compare/v0.1.26...HEAD
+[Unreleased]: https://github.com/autohandai/squad/compare/v0.1.27...HEAD
+[0.1.27]: https://github.com/autohandai/squad/compare/v0.1.26...v0.1.27
 [0.1.26]: https://github.com/autohandai/squad/compare/v0.1.25...v0.1.26
 [0.1.25]: https://github.com/autohandai/squad/compare/v0.1.24...v0.1.25
 [0.1.24]: https://github.com/autohandai/squad/compare/v0.1.23...v0.1.24
