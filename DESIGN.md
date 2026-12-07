@@ -468,3 +468,5 @@
 - A member's Library has two sections (ADR-0287): files it saved to the Library, then "Made in its folders" (name, path from home, Created or Edited, kind, size, date). Deleting is a quiet trash icon that turns into a destructive button (Delete, or Move to Trash) for four seconds; edited files have no delete.
 
 Member replies show their findings in place. Use compact source-labelled rows for comparisons, keep a photograph’s space while it loads, and offer the full saved file after the preview. Interactive pages can suggest composer drafts. A routine CLI recap belongs in a disclosure; keep the result readable when it is the only content.
+
+The chat permission menu governs ordinary commands from every paired interface. In Act on its own, an existing work folder explicitly named by the person joins the member’s folders before the reply. A fresh phone DM after Stop starts a new conversation turn, while the earlier backlog stays held. Pause continues to hold new work too.

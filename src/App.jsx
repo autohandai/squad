@@ -389,7 +389,7 @@ import { JumpToLatest } from "@/components/chat/JumpToLatest";
 import { KeyboardShortcuts, openKeyboardShortcuts } from "@/components/shell/KeyboardShortcuts";
 import { isHiddenStopped, useHiddenStopped } from "@/lib/hidden-stopped";
 import { LEGACY_SQUAD_MEMBER_ID_PREFIXES, SQUAD_MEMBER_ID_PREFIX, createSquadMemberId, normalizeSquadMemberId, rememberRemovedAgent, removedIdSet, memberIdFromRoute, mergeSeedAgents } from "@/lib/member-roster";
-import { BUILT_IN_TOOL_POLICY_GROUPS, DEFAULT_BUILT_IN_TOOL_POLICIES, MERGE_BLOCKED_TOOLS, SQUAD_UNREACHABLE_TOOLS, builtInPoliciesForRank, managedToolPolicies, withTeamManagement } from "@/lib/permission-policy";
+import { capabilityModesForRank, DEFAULT_SENSITIVE_PATHS, BUILT_IN_TOOL_POLICY_GROUPS, DEFAULT_BUILT_IN_TOOL_POLICIES, MERGE_BLOCKED_TOOLS, SQUAD_UNREACHABLE_TOOLS, builtInPoliciesForRank, managedToolPolicies, withConnectors, withTeamManagement } from "@/lib/permission-policy";
 import { looksLikeCredential } from "@/lib/secret-scan";
 import { suggestionsFor } from "@/lib/member-suggestions";
 import { introductionFor } from "@/lib/member-introduction";
@@ -1793,20 +1793,6 @@ const SHELL_EVASION_RULES = [
   ["quoted-newline", "Quoted Newline", "Detects quoted newlines followed by commented command fragments."],
 ];
 
-const DEFAULT_SENSITIVE_PATHS = [
-  ".env",
-  ".env.*",
-  ".git/config",
-  ".npmrc",
-  "~/.ssh/*",
-  "~/.aws/*",
-  "~/.kube/config",
-  "~/.docker/config.json",
-  "*.pem",
-  "*.key",
-  ".autohand/secrets/*",
-];
-
 const FILE_GUARD_TARGET_TOOLS = [
   "read_file",
   "write_file",
@@ -2271,35 +2257,6 @@ function evaluateRecipeDoneCriteria(task, run) {
   };
 }
 
-function toolModesForAutonomyLadder(levelId) {
-  const rank = autonomyLadderRank(levelId);
-  const modes = Object.fromEntries(CLI_TOOL_PERMISSIONS.map((item) => [item.id, "block"]));
-  const setMode = (toolIds, mode) => {
-    for (const toolId of toolIds) {
-      if (Object.prototype.hasOwnProperty.call(modes, toolId)) {
-        modes[toolId] = mode;
-      }
-    }
-  };
-
-  if (rank >= 3) {
-    setMode(["shell.read", "file.read", "search.text", "browser.local"], "allow");
-    setMode(["shell.dev", "web.fetch", "mcp.connectors"], "ask");
-  }
-
-  if (rank >= 4) {
-    setMode(["shell.dev", "patch.apply"], "allow");
-    setMode(["shell.package", "shell.git_write", "workspace.outside", "web.fetch", "github.remote", "mcp.connectors"], "ask");
-  }
-
-  if (rank >= 5) {
-    setMode(["github.remote", "shell.git_write"], "ask");
-  }
-
-  setMode(["shell.destructive"], "block");
-  return modes;
-}
-
 function permissionPresetForAutonomyLadder(levelId) {
   const level = autonomyLadderLevelMeta(levelId);
   return {
@@ -2315,7 +2272,7 @@ function permissionPresetForAutonomyLadder(levelId) {
     shellEvasionEnabled: true,
     allPathsAllowed: false,
     allUrlsAllowed: false,
-    modes: toolModesForAutonomyLadder(level.id),
+    modes: capabilityModesForRank(CLI_TOOL_PERMISSIONS.map(item => item.id), level.rank),
     builtInPolicies: builtInPoliciesForRank(autonomyLadderRank(level.id)),
   };
 }
@@ -9459,6 +9416,9 @@ function App() {
     const skills = normalizeSkillList(draft.skills);
     const workspace = normalizeSquadWorkspacePath(draft.workspace || fallbackWorkspace, runtime);
     const projects = normalizeAgentProjects([{ path: workspace, addedAt: timestamp }], "", workspaces, configuredProjectLimit(runtime));
+    const basePermissions = options.ladderLevel
+      ? normalizePermissionState({ ...createDefaultPermissionState(), ...permissionPresetForAutonomyLadder(options.ladderLevel) })
+      : withConnectors({ ...createDefaultPermissionState(), permissionMode: "unrestricted" }, true);
     const baseAgent = {
       id,
       ...execution,
@@ -9483,7 +9443,7 @@ function App() {
       launch: { mode: "prompt", policy: "yes", model: "", dryRun: false },
       // An imported member starts where it can only ask (ADR-0106).
       // A Chief of Staff starts with Manage the team on (ADR-0265); it can be turned off.
-      permissions: ((base) => draft.employeeType === "chief-of-staff" ? normalizePermissionState(withTeamManagement(base, true)) : base)(options.ladderLevel ? normalizePermissionState({ ...createDefaultPermissionState(), ...permissionPresetForAutonomyLadder(options.ladderLevel) }) : createDefaultPermissionState()),
+      permissions: draft.employeeType === "chief-of-staff" ? normalizePermissionState(withTeamManagement(basePermissions, true)) : basePermissions,
       modelAssignment: { mode: "inherit" },
       stats: { activeDays: 0, automations: 0, tasks: 0, projects: projects.length },
       memory: ["Created from Autohand Squad.", `Autohand Skills Source: ${AUTOHAND_SKILLS_REGISTRY_URL}`],
@@ -15277,7 +15237,7 @@ function Conversation({
     // Folders named in plain English (ADR-0120): with Full access they are
     // added to the member before the turn; otherwise the message waits for
     // Allow, here and in Needs you.
-    if (!nextItem.folderChecked && targetAgentId === agent.id && mentionedPaths(submittedPrompt).length) {
+    if (!nextItem.folderChecked && targetAgentId === agent.id && agent.permissions?.permissionMode !== "unrestricted" && mentionedPaths(submittedPrompt).length) {
       void preflightFolders(nextItem, options);
       return;
     }

@@ -13,6 +13,7 @@
 // { id, memberId, workspace, text, attachments[], status, createdAt, updatedAt,
 //   startedAt, finishedAt, reply, error, progress, result }.
 
+import { personMessageArrived } from "./agenda.route.mjs";
 import { publicItem, QueueStore } from "../queues/store.mjs";
 import { QueueDispatcher } from "../queues/dispatcher.mjs";
 import { contextGauge } from "../queues/context-gauge.mjs";
@@ -36,6 +37,7 @@ export async function enqueueFollowUp(memberId, payload, emit = () => {}, { phon
   if (!store || !dispatcher) throw Object.assign(new Error('Queues are not ready.'), { status: 503 });
   const item = await store.enqueue({ ...payload, workTaskId: undefined, agentId: memberId }, { phoneMessage });
   emit("queue.enqueued", { memberId, itemId: item.id, text: item.text.slice(0, 140) });
+  if (phoneMessage && item.status === "queued" && !store.pauseReasonFor(await store.get(item.id))) await personMessageArrived(memberId);
   dispatcher.schedule();
   if (!phoneMessage) return item;
   // Report the current receipt as soon as an idle worker claims it. The turn

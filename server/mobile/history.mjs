@@ -37,5 +37,5 @@ export function phoneHistory({ member, saved = [], incoming = [], queue, deviceI
     const id = `queue-${item.id}`;
     if (!turns.has(id)) turns.set(id, { id, prompt: item.text || '', reply: item.pauseReason ?? (queue.paused ? queue.pauseReason || 'Queue paused' : ''), status: 'queued', error: '', at: item.createdAt || '' });
   }
-  return { messages, turns: [...turns.values()].slice(-60), acknowledgedRequests };
+  return { messages, turns: [...turns.values()].sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-60), acknowledgedRequests };
 }

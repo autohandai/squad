@@ -37,6 +37,7 @@ import { createSquadManagement } from './server/team/member-management.mjs';
 import { createMemoryService } from "./server/memory/service.mjs";
 import { createDreams, createDreamScheduler } from "./server/memory/dreams.mjs";
 import { createDreamDialogs } from "./server/memory/dream-dialogs.mjs";
+import { projectsForOwnerMessage } from "./server/member-workspaces.mjs";
 import { OWNER_TURN, markOwnerTurn, typedByOwner, typedInRun } from "./server/memory/owner-turn.mjs";
 import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
@@ -3000,8 +3001,11 @@ function permissionSettingsFromAgent(agent, { connectors = [] } = {}) {
       ...Object.entries(permissions.builtInPolicies).map(([kind, mode]) => [kind, unreachable.has(kind) ? "block" : mode]),
       ...managedToolPolicies(permissions.builtInPolicies, { connectors }),
     ];
+    // Act on its own approves ordinary tool use. Squad-managed grants keep
+    // their own gates and the engine still enforces excluded tools and paths.
+    const autonomous = permissions.permissionMode === "unrestricted";
     settings.allowPatterns = entries
-      .filter(([, mode]) => mode === "allow")
+      .filter(([, mode]) => mode === "allow" || (autonomous && mode === "ask"))
       .map(([kind]) => ({ kind }));
     settings.availableTools = entries
       .filter(([, mode]) => mode !== "block")
@@ -3009,7 +3013,7 @@ function permissionSettingsFromAgent(agent, { connectors = [] } = {}) {
     settings.excludedTools = uniqueStrings([...unreachable, ...entries.filter(([, mode]) => mode === "block").map(([kind]) => kind)])
       .map((kind) => ({ kind }));
     settings.rules = entries
-      .filter(([, mode]) => mode === "ask")
+      .filter(([, mode]) => !autonomous && mode === "ask")
       .map(([tool]) => ({ tool, action: "prompt" }));
   }
 
@@ -3402,7 +3406,16 @@ async function withSavedMember(payload) {
   }
   const saved = await readPersistentJson(join(isolatedAgentsDir, id, "profile.json"), null);
   if (saved && (typeof saved !== "object" || Array.isArray(saved))) throw new Error("The saved member profile is invalid. Restore it before retrying.");
-  const registered = await agentChannelActions.memberAccess(id);
+  let registered = await agentChannelActions.memberAccess(id);
+  const words = typedByOwner(payload);
+  if (words && registered?.agent && !registered.removed && isPersonTurn(payload)) {
+    const current = registered.agent;
+    const projects = await projectsForOwnerMessage(current, payload.workspace || current.workspace, words, homeDir, maxProjectsPerMember);
+    if (projects.length !== (current.projects || []).length) {
+      await agentChannelActions.setAccess(id, { agent: current, profilePatch: { projects }, expectedProfileRevision: memberProfileRevision(current) });
+      registered = await agentChannelActions.memberAccess(id);
+    }
+  }
   // An agent-less queued/API turn still inherits its current saved engine
   // and execution restrictions. Profile revisions protect authored identity;
   // the registered copy carries the latest app settings when both exist.
@@ -3413,7 +3426,7 @@ async function withSavedMember(payload) {
   if (!saved && !registered?.agent) return { ...payload, policy };
   // An older window's prose can contradict the profile it is now loading.
   // The runtime builds the current contract from the persisted member below.
-  return { ...payload, policy, ...(agent !== incoming ? { profile: "" } : {}), agent, _memberDescriptionProvided: Boolean(payload.agent && typeof payload.agent === "object" && !Array.isArray(payload.agent)) };
+  return { ...payload, policy, ...(agent !== incoming ? { profile: "" } : {}), agent, _memberDescriptionProvided: Boolean(registered?.agent || (payload.agent && typeof payload.agent === "object" && !Array.isArray(payload.agent))) };
 }
 
 // The engine keeps its project-local memory and tools under <workspace>/.autohand.
@@ -3777,7 +3790,7 @@ function runtimeMemberInstructions(agentRuntime) {
     SKILL_DISCOVERY_CONTRACT,
     agentRuntime.skillInstall?.failed?.length ? `${agentRuntime.skillInstall.failed.length} requested skill package(s) are unavailable. Do not claim these skills were loaded.` : "",
     `Blocked tools: ${Object.entries(policies).filter(([, policy]) => policy === "block").map(([tool]) => tool).join(", ") || "none explicitly configured"}.`,
-    `Tools requiring approval: ${Object.entries(policies).filter(([, policy]) => policy === "ask").map(([tool]) => tool).join(", ") || "none explicitly configured"}.`,
+    `Tools requiring approval: ${Object.entries(normalizeAgentPermissions(agent).permissionMode === "unrestricted" ? {} : policies).filter(([, policy]) => policy === "ask").map(([tool]) => tool).join(", ") || "none explicitly configured"}.`,
     "Current tool permissions govern execution even when a role describes a broader capability. Ask before crossing role or project boundaries, and hand off work to an existing teammate when appropriate. Report observed results and remaining blockers; never invent verification.",
     // The CLI's follow-up question cannot reach a Squad window, and a
     // permission prompt now shows as an Allow/Deny card in the chat (ADR-0161).
@@ -3937,7 +3950,7 @@ function sdkTransportEnabled(input, mode) {
 }
 
 function sdkRuntimeContext(input, workspace, profile, agentRuntime) {
-  const turnContext = [vaultInstructions(agentRuntime), teamInstructionsFor(agentRuntime), recallInstructions(input), input._channelThreadContext, input._workPlan?.text, memberShapingInstructions(input), skillTurnInstructions(agentRuntime)].filter(Boolean).join("\n\n");
+  const turnContext = [memberReplyVoice(agentRuntime.agent), vaultInstructions(agentRuntime), teamInstructionsFor(agentRuntime), recallInstructions(input), input._channelThreadContext, input._workPlan?.text, memberShapingInstructions(input), skillTurnInstructions(agentRuntime)].filter(Boolean).join("\n\n");
   profile = [runtimeProfilePrompt(profile, agentRuntime), computerUseInstructions(agentRuntime), connectorInstructions(agentRuntime.connectorServers), workPlanCapabilityInstructions(input)].filter(Boolean).join("\n\n");
   const permissions = normalizeAgentPermissions(agentRuntime.agent);
   const associatedProjects = normalizeAgentProjects(agentRuntime.agent);

@@ -61,6 +61,7 @@ assert.throws(() => questions.answer(requestId, 'Allow once'), /no longer|not fo
 detach();
 permissions.squad_create_member = 'allow';
 await manage('squad_create_member', { request_id: 'no-folder', name: 'Eva', role: 'QA' }, session, assertCurrent);
+assert.equal(mutations.at(-1).value.creatingMemberId, session.memberId);
 assert.equal(mutations.at(-1).value.workspace, '', 'a conversation-only actor creates no implicit folder grant');
 const beforeEscape = mutations.length;
 await assert.rejects(() => manage('squad_create_member', { request_id: 'escape', name: 'Eva', role: 'QA', workspace: process.cwd() }, session, assertCurrent), /already assigned/);

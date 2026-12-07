@@ -60,7 +60,7 @@ export class QueueStore {
     this.members = new Map();
     // Only a new request from the paired phone can enter a restart-held queue.
     // Reloading or replaying a receipt never grants that request another turn.
-    this.freshPhoneMessages = new WeakSet();
+    this.freshPhoneMessages = new WeakMap();
     this.context = new Map();
     this.writing = Promise.resolve();
     this.ready = this.load();
@@ -175,9 +175,10 @@ export class QueueStore {
       ...(Number.isFinite(Date.parse(payload.notBefore)) ? { notBefore: new Date(payload.notBefore).toISOString() } : {}),
       ...(payload.retryOfRunId ? { retryOfRunId: String(payload.retryOfRunId).slice(0, 120), automaticRetry: payload.automaticRetry === true } : {}),
     };
+    // A stop or pause after admission must still hold this item.
+    if (phoneMessage) this.freshPhoneMessages.set(item, this.members.get(memberId));
     this.items.set(item.id, item);
     try { await this.save(); } catch (error) { this.items.delete(item.id); throw error; }
-    if (phoneMessage) this.freshPhoneMessages.add(item);
     return publicItem(item);
   }
 
@@ -245,7 +246,9 @@ export class QueueStore {
 
   pauseReasonFor(item) {
     const state = this.memberState(item.memberId);
-    if (!state.paused || (state.pauseReason === RESTART_PAUSE_REASON && this.freshPhoneMessages.has(item))) return "";
+    if (!state.paused) return "";
+    const holdsEarlierWork = state.pauseReason === RESTART_PAUSE_REASON || state.pauseReason === STOP_PAUSE_REASON;
+    if (holdsEarlierWork && this.freshPhoneMessages.get(item) === state) return "";
     return state.pauseReason || "Paused by you.";
   }
 

@@ -80,6 +80,9 @@ export function createSquadManagement({ actions, request, askPerson, timeoutMs =
       const latest = await actor();
       if (latest.policy !== 'allow' && !approved) throw refused('Permissions changed; ask the person before retrying.');
       assertCurrent();
+      if (name === 'create_member' && path === '/api/control-plane/members' && method === 'POST') {
+        value = { ...value, creatingMemberId: session.memberId };
+      }
       const result = await request(path, method, value, { signal });
       signal.throwIfAborted();
       assertCurrent();

@@ -27,3 +27,8 @@ const repeated = phoneHistory({ member, saved, deviceID: 'phone', incoming: [
 ] });
 assert.equal(repeated.turns.find(turn => turn.id === 'two')?.reply, 'Second answer');
 console.log('PASS desktop-only rows, settled replies, paused queue, device-scoped delivery receipts and active chat boundary');
+
+// Old held receipts must not displace the reply the phone is following.
+const backlog = Array.from({ length: 70 }, (_, index) => ({ id: String(index), status: 'queued', text: 'Old', createdAt: at }));
+const latest = { id: 'recent', status: 'done', text: 'New', reply: 'Just answered', startedAt: '2026-12-08T02:00:00Z', updatedAt: '2026-12-08T02:00:01Z' };
+assert.ok(phoneHistory({ member, queue: { memberId: member.id, items: [...backlog, latest] }, deviceID: 'phone' }).turns.some(t => t.id === 'queue-recent' && t.reply === latest.reply));

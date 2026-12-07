@@ -5,7 +5,7 @@ import { registryFor } from './remote.route.mjs';
 import { memberWithWorkspaces } from '../member-workspaces.mjs';
 import { MEMBER_PROFILE_FIELDS, memberProfileRevision, validateProfileAction } from '../../src/lib/member-shaping.js';
 import { KALE_VOICES, defaultVoiceFor, voiceById } from '../../src/lib/member-voice.js';
-import { BUILT_IN_TOOL_POLICY_GROUPS, MEMBER_LEVELS, builtInPoliciesForRank, managesTeam, memberLevel, usesConnectors, withConnectors, withTeamManagement } from '../../src/lib/permission-policy.js';
+import { capabilityModesForRank, DEFAULT_SENSITIVE_PATHS, BUILT_IN_TOOL_POLICY_GROUPS, MEMBER_LEVELS, builtInPoliciesForRank, managesTeam, memberLevel, usesConnectors, withConnectors, withTeamManagement } from '../../src/lib/permission-policy.js';
 import { cleanMemoryText } from '../team/store.mjs';
 import { projectsWithFolder } from '../../src/lib/folder-access.js';
 import { initialMemberExecution, normalizeModelRouting, runtimeRouting } from '../../src/lib/model-routing.js';
@@ -76,9 +76,9 @@ function chosenVoice(value) {
 }
 
 async function createMember(ctx, input) {
-  keys(input, ['request_id', 'name', 'role', 'description', 'responsibilities', 'instructions', 'personality', 'skills', 'memories', 'workspace', 'engine', 'voice']);
+  keys(input, ['request_id', 'name', 'role', 'description', 'responsibilities', 'instructions', 'personality', 'skills', 'memories', 'workspace', 'engine', 'voice', 'creatingMemberId']);
   if (typeof input.request_id !== 'string' || !input.request_id.trim() || input.request_id.length > 256) throw fail('Provide a stable request_id for member creation.');
-  const { request_id, workspace = '', engine, skills = [], memories: initialMemory = [], voice: requestedVoice, ...fields } = input;
+  const { request_id, workspace = '', engine, skills = [], memories: initialMemory = [], voice: requestedVoice, creatingMemberId, ...fields } = input;
   const voice = chosenVoice(requestedVoice);
   const { patch } = validateProfileAction({ op: 'set', ...responsibilities(fields) });
   if (!patch.name || !patch.role) throw fail('A member needs a name and role.');
@@ -96,10 +96,21 @@ async function createMember(ctx, input) {
   const harnesses = await ctx.memberHarnesses();
   if (engine !== undefined && !harnesses.some(item => item.id === engine)) throw fail('Choose an engine ID from the harness catalog.');
   const execution = initialMemberExecution(harnesses, { harness: engine });
+  // Member-managed creation uses the acting member's saved rules, including
+  // narrower workspace overrides. The operator creates directly for the owner.
+  const creator = creatingMemberId ? (await accessFor(ctx, creatingMemberId)).agent : null;
+  const permissions = creator ? structuredClone({
+    ...creator.permissions,
+    ...creator.permissions?.workspaceOverrides?.[folder],
+  }) : {
+    ladderLevel: 'edit-files', permissionMode: 'unrestricted',
+    modes: { ...capabilityModesForRank(CAPABILITIES, 4), 'mcp.connectors': 'allow' },
+    builtInPolicies: builtInPoliciesForRank(4), sensitivePaths: [...DEFAULT_SENSITIVE_PATHS],
+  };
   const agent = patchedMemberCopy({ id, name: patch.name, role: patch.role, createdAt: new Date().toISOString(),
     status: 'idle', ...execution, workspace: folder, projects: folder ? [{ path: folder }] : [],
     skills: [], memory: memories(initialMemory),
-    permissions: { permissionMode: 'restricted', modes: Object.fromEntries(CAPABILITIES.map(id => [id, ['file.read', 'search.text'].includes(id) ? 'allow' : 'block'])), builtInPolicies: builtInPoliciesForRank(1) },
+    permissions,
   }, patch);
   agent.skills = skillSelections(skills);
   // Every new member gets its own voice now (ADR-0276): the one asked for, or
@@ -110,7 +121,7 @@ async function createMember(ctx, input) {
   const receipt = await ctx.agentChannelActions.setAccess(id, { agent, creation: { requestHash }, profile: `Name: ${agent.name}\nRole: ${agent.role}\nResponsibilities: ${agent.description || ''}\nOperating instructions: ${agent.instructions || ''}\nBrain card fields for this run:\n` });
   const saved = await accessFor(ctx, id);
   return { ...publicProfile(ctx, id, saved.agent), created: receipt.created !== false,
-    note: `Saved without starting work or enabling routines. Review permissions before assigning work.${saved.agent.modelRouting?.fallbacks.length ? '' : ' No other connected engine is available for automatic failover; connect one in Settings and edit Model settings.'}` };
+    note: `Saved without starting work or enabling routines. Its saved permissions apply to the first turn.${saved.agent.modelRouting?.fallbacks.length ? '' : ' No other connected engine is available for automatic failover; connect one in Settings and edit Model settings.'}` };
 }
 
 /**
