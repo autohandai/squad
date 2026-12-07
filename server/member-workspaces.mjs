@@ -1,5 +1,6 @@
+import { folderIsCovered, mentionedPaths, projectsWithFolder } from '../src/lib/folder-access.js';
 import { realpath, stat } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path';
 
 const fail = message => Object.assign(new Error(message), { status: 400 });
 
@@ -34,4 +35,40 @@ export async function memberWithWorkspaces(ctx, agent, { workspace, directories 
     projects.push(previous ? { ...previous, path: locator } : { path: locator });
   }
   return { ...agent, workspace: projects[0].path, projects };
+}
+
+/** Add existing directories named by the person to an autonomous member's saved folders. */
+export async function projectsForOwnerMessage(agent, workspace, words, home, limit, pasted = []) {
+  let projects = agent.projects || [];
+  const rules = { ...agent.permissions, ...agent.permissions?.workspaceOverrides?.[workspace] };
+  if (!words || rules.permissionMode !== 'unrestricted' || rules.modes?.['workspace.outside'] === 'block') return projects;
+  // A pasted document may quote paths the person never meant to grant.
+  // Pasting a single path into an otherwise typed request is explicit.
+  for (const block of Array.isArray(pasted) ? pasted : []) {
+    if (typeof block !== 'string' || !block) continue;
+    const path = mentionedPaths(block.trim())[0];
+    if (path && [path, '"' + path + '"', "'" + path + "'", '`' + path + '`'].includes(block.trim())) continue;
+    words = words.replaceAll(block, ' ');
+  }
+  const paths = mentionedPaths(words).slice(0, 12);
+  if (!paths.length) return projects;
+  const root = await realpath(home);
+  for (const given of paths) {
+    if (projects.length >= limit) break;
+    const path = resolve(workspace || home, given.startsWith('~/') ? resolve(home, given.slice(2)) : given);
+    const folder = await realpath(path).catch(() => '');
+    if (!folder || !folder.startsWith(root + sep) || folderIsCovered({ projects }, workspace, folder)) continue;
+    const blocked = (rules.sensitivePaths || []).some(pattern => {
+      const guard = pattern.startsWith('~/') ? resolve(root, pattern.slice(2)) : pattern;
+      // Check the directory and its ancestors. A guard ending in /* also
+      // protects the directory containing those guarded entries.
+      const directoryGuard = guard.endsWith('/*') ? guard.slice(0, -2) : guard;
+      for (let entry = folder; entry !== root; entry = resolve(entry, '..')) {
+        if (matchesGlob(entry, directoryGuard) || matchesGlob(relative(root, entry), directoryGuard)) return true;
+      }
+      return false;
+    });
+    if (!blocked && (await stat(folder).catch(() => null))?.isDirectory()) projects = projectsWithFolder({ projects }, folder);
+  }
+  return projects;
 }

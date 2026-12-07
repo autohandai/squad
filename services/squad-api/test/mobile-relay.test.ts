@@ -13,6 +13,7 @@ import { createMobileService } from "../../../server/mobile/service.mjs";
 import { openPacket, sealPacket } from "../../../server/mobile/protocol.mjs";
 import { createMobileRelay } from "../../../server/mobile/relay.mjs";
 import { pairingURL } from "../../../server/mobile/protocol.mjs";
+import { until } from "../../../scripts/lib/reliability-browser.mjs";
 import { startMobileFixture } from "../../../scripts/lib/mobile-fixture.mjs";
 
 let runtime: Miniflare, alice = "", bob = "";
@@ -97,8 +98,19 @@ test("the desktop relay setting dispatches phone work to the canonical queue", a
       assert.equal((await send('pair.claim', { deviceID, deviceName: 'Queue phone', deviceKey: key.toString('base64') }, true)).data.state, 'pending');
       const pending = (await fixture.bridge.api('/api/mobile/status')).data.pending;
       assert.equal((await fixture.bridge.api('/api/mobile/approve', 'POST', { pairingID: pending.pairingID, code: pending.code })).success, true);
-      const sent = await send('message', { memberID: fixture.member.id, text: 'Relay canonical queue' });
+      const sent = await send('message', { memberID: fixture.member.id, text: 'Relay canonical queue WAIT_FOR_PHONE' });
       assert.equal(sent.ok, true, sent.error);
+      const turnStatus = async () => {
+        const chat = await send('conversation', { memberID: fixture.member.id, jobs: true });
+        assert.equal(chat.ok, true, chat.error);
+        return chat.data.turns.find((turn: { id: string }) => turn.id === `queue-${sent.data.messageID}`);
+      };
+      await until(async () => (await turnStatus())?.status === 'running', 'relay phone sees the running turn');
+      await writeFile(join(fixture.bridge.directory, 'phone-turn-release'), '');
+      await until(async () => {
+        const turn = await turnStatus();
+        return turn?.status === 'complete' && turn.reply === 'Message received on this computer.';
+      }, 'relay phone sees the completed reply to the same send');
       assert.equal((await send('device.disconnect')).data.removed, true);
     }
     const queue = (await fixture.bridge.api(`/api/queues/${fixture.member.id}`)).data;

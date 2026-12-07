@@ -6,7 +6,7 @@ import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs'
 import { createMobileService } from './service.mjs';
 import { createMobileHTTP } from './http.mjs';
 import { createMobileAdapter } from './adapter.mjs';
-import { enqueueFollowUp } from '../routes/queues.route.mjs';
+import { enqueueFollowUp, taskQueue } from '../routes/queues.route.mjs';
 import { createMobileRelay } from './relay.mjs';
 import { createMobileICloud, resolveICloudHelper } from './icloud.mjs';
 import { pairingURL, validateEndpoint } from './protocol.mjs';
@@ -110,11 +110,11 @@ export async function createMobileController(ctx) {
   let notifier = null;
   const service = await createMobileService({ directory, computerName: hostname(), assertCurrent: () => adapter.assertCurrent(),
     execute: async (command, parameters, meta) => {
-      const result = await adapter.execute(command, parameters, meta);
-      // A message from a phone: notify that phone when the reply is done, if
-      // it has gone away by then (ADR-0324).
-      if (command === 'message' && typeof parameters?.memberID === 'string') notifier?.awaitReply(meta?.deviceID, parameters.memberID);
-      return result;
+      // Register before dispatch: a short turn may finish before its receipt returns.
+      const forget = command === 'message' && typeof parameters?.memberID === 'string'
+        ? notifier?.awaitReply(meta.deviceID, parameters.memberID, meta.requestID) : undefined;
+      try { return await adapter.execute(command, parameters, meta); }
+      catch (error) { forget?.(); throw error; }
     },
     afterPushToken: async deviceID => relay?.status().roomID ? relay.registerPush(deviceID) : { delivery: 'unavailable', reason: 'relay_off' },
     routes: async deviceID => deviceRoutes(deviceID),
@@ -129,10 +129,13 @@ export async function createMobileController(ctx) {
     afterRevoke: id => { icloud?.revoke(id); activityPushRef?.forgetDevice(id); return relay?.revoke(id); },
   });
   const cards = await createCardStore({ directory });
-  adapter = createMobileAdapter({ artifacts: ctx.artifacts, preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
+  adapter = createMobileAdapter({ readHistory: ctx.readPhoneHistory && (async id => {
+    const [state, queues] = await Promise.all([ctx.readPhoneHistory(id), taskQueue().queue.list(id)]);
+    return { ...state, queue: queues[id] };
+  }), artifacts: ctx.artifacts, preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
     rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush,
-    // A message the phone typed is queued in process, so no request can stand in for it (ADR-0293).
-    enqueue: (memberId, payload) => enqueueFollowUp(memberId, payload, emitBridgeEvent),
+    // Only the verified phone handler grants fresh admission. Its typed-word mark also stays in process.
+    enqueue: (memberId, payload) => enqueueFollowUp(memberId, payload, emitBridgeEvent, { phoneMessage: true }),
     log: message => ctx.logEvent ? ctx.logEvent(ctx.SEVERITY?.WARN ?? 13, message, { 'event.name': 'mobile.typed_words.fallback' }) : console.warn(message) });
   // Pushes go through the relay; without it (Wi-Fi only) there are none.
   notifier = createPushNotifier({ service, cards, events: ctx.events || bridgeEvents,

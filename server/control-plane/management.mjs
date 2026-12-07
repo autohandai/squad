@@ -36,7 +36,7 @@ const feedbackFields = { summary: { type: 'string', minLength: 8, maxLength: 200
 export const MANAGEMENT_TOOLS = [
   tool('report_bug', 'Report a bug in Autohand Squad to Autohand when one blocks the work (a Squad tool erroring when it should not, a crash, wrong data). Sends the same sanitised report as Report a bug in the app, labelled as from an agent, with diagnostics and no screenshot; at most five an hour from this computer and never the same one twice in an hour. Tell the person you reported it.', feedbackFields, ['summary']),
   tool('give_feedback', 'Send Autohand feedback about Squad (something confusing, missing or slow). Same path and limits as report_bug. Tell the person you sent it.', feedbackFields, ['summary']),
-  tool('create_member', 'Create a real saved Squad member in the selected owner. Limits: name 60, role 80, description 600, instructions 1200 (longer instructions are split into profile memories automatically), personality 600, each memory 500, at most 100 memories. Selects a ready default engine and saves up to four connected engine fallbacks with their default models and reasoning; an explicit engine is preserved. A stable request_id makes retries idempotent. Saves profile, catalog skill selections and initial profile memories without launching work, granting broad permissions or enabling routines. Workspace is optional; no folder is created implicitly.', { request_id: text(128), ...profileFields, skills: skillIds, memories: memoryTexts, workspace: text(1000), engine: text(200) }, ['request_id', 'name', 'role']),
+  tool('create_member', 'Create a real saved Squad member in the selected owner. Limits: name 60, role 80, description 600, instructions 1200 (longer instructions are split into profile memories automatically), personality 600, each memory 500, at most 100 memories. Selects a ready default engine and saves up to four connected engine fallbacks with their default models and reasoning; an explicit engine is preserved. A stable request_id makes retries idempotent. Saves profile, catalog skill selections and initial profile memories without launching work or enabling routines. Operator-created members act on their own with connected MCP tools. Members created by a teammate inherit its permissions. Workspace is optional; no folder is created implicitly.', { request_id: text(128), ...profileFields, skills: skillIds, memories: memoryTexts, workspace: text(1000), engine: text(200) }, ['request_id', 'name', 'role']),
   tool('get_member_email', 'Read whether this Squad account may give members email addresses (only accounts on allowed domains, autohand.ai today) and the member\'s address if it has one. Read-only.', { member_id: id() }, ['member_id'], true),
   tool('register_member_email', 'Change a member\'s email address on code.autohandai.com (the part before the @), or give it one if it has none. Accounts on allowed domains (autohand.ai today) give every member an address from its name automatically; use this when the person asks for a different one. Refused for accounts outside the allowed domains.', { member_id: id(), local_part: { type: 'string', minLength: 2, maxLength: 30, pattern: '^[a-z0-9][a-z0-9.-]*[a-z0-9]$' } }, ['member_id']),
   tool('remove_member_email', 'Remove a member\'s email address. Mail to it is refused from then on; the address is not given to anyone else. Requires confirm_remove:true.', { member_id: id(), confirm_remove: { type: 'boolean', enum: [true] } }, ['member_id', 'confirm_remove']),
@@ -101,14 +101,16 @@ export function createManagementTools(bridge, legacy) {
   async function emailFor(created) {
     const memberId = created?.id || created?.member?.id;
     const name = created?.name || created?.member?.name;
-    if (!memberId || !name || created?.created === false) return null;
+    if (!memberId || !name) return null;
     try {
       const status = await bridge.get(`/api/mail/members/${encodeURIComponent(memberId)}`);
-      if (!status?.allowed) return null;
+      if (!status?.allowed) return { status: 'unavailable', address: null };
       const saved = status.mailbox ? { mailbox: status.mailbox } : await bridge.post(`/api/mail/members/${encodeURIComponent(memberId)}`, { memberName: name });
       const address = saved.mailbox?.address || saved.address;
       return address ? { address, tell_the_person: `Mention in one line that ${name} has its own inbox at ${address}; it can be changed in its Permissions.` } : null;
-    } catch { return null; }
+    } catch {
+      return { status: 'unconfirmed', address: null, tell_the_person: 'The member was saved. Its inbox could not be confirmed. Retry creation with the same request_id to check again.' };
+    }
   }
 
   const feedback = kind => ({ summary, detail, reporter, include_diagnostics }) => bridge.post('/api/feedback/agent', { kind, summary, detail, reporter: reporter || 'An MCP client', includeDiagnostics: include_diagnostics });

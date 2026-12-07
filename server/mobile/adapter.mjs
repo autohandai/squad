@@ -15,6 +15,7 @@ import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, 
 import { createPhoneMarketplace } from './marketplace.mjs';
 import { memberActivity } from '../member-activity.mjs';
 import { jobTurns, latestJobResults, phoneJob, scheduleFromPhone } from './jobs.mjs';
+import { phoneHistory } from './history.mjs';
 import { withPhoneWords } from '../memory/owner-turn.mjs';
 
 const AVATAR_BYTES = 512 * 1024;
@@ -50,7 +51,7 @@ function phoneProfile(id, profile, context, avatar = '') {
   };
 }
 /** The phone uses the same roster, transcripts and durable queue as MCP/CLI. */
-export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), artifacts, assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null, enqueue = null, log = message => console.warn(message) }) {
+export function createMobileAdapter({ readHistory, preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), artifacts, assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null, enqueue = null, log = message => console.warn(message) }) {
   let directFailed = false;
   const bridge = createBridgeClient(origin), tools = createTools(bridge);
   // The marketplace (contract 0.5, ADR-0256): reads through this computer,
@@ -313,10 +314,13 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         // send it and see what they always saw.
         const { memberID: id, jobs: withJobs = false } = memberID.extend({ jobs: z.boolean().optional() }).strict().parse(parameters);
         const recipient = await member(id);
-        const transcript = await tools.get_conversation({ member_id: id, limit: 30 });
-        const messages = transcript.messages || [];
+        const state = await readHistory?.(id) || {};
+        const transcript = await tools.get_conversation({ member_id: id, limit: 60, since: state.conversationStartedAt || '' });
+        const { messages, turns, acknowledgedRequests } = phoneHistory({
+          member: { ...recipient, conversationStartedAt: state.conversationStartedAt },
+          saved: state.saved, incoming: transcript.messages, queue: state.queue, deviceID,
+        });
         const byTurn = await cardsFor(id, recipient.name || id, messages);
-        const turns = [];
         // Prefer links in the newest replies. Older messages may precede them in this page.
         const previewLinks = new Map();
         if (artifacts) for (const row of messages.toReversed()) {
@@ -325,20 +329,22 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           if (link) previewLinks.set(row.requestId, link[1]);
           if (previewLinks.size >= 4) break;
         }
-        for (const message of messages) {
-          if (message.role !== 'user') continue;
-          const reply = messages.find(row => row.requestId === message.requestId && row.role === 'agent');
-          const attached = byTurn.get(message.requestId);
-          const linkedArtifact = previewLinks.get(message.requestId);
-          const productPreview = linkedArtifact
-            ? await artifacts.previewProducts(linkedArtifact, { memberId: id }).catch(() => null) : null;
-          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', ...(productPreview ? { productPreview } : {}), status: reply?.status || 'queued', error: '', ...(withJobs ? { at: message.startedAt || '' } : {}), ...(attached?.length ? { cards: attached } : {}) });
+        for (const turn of turns) {
+          const attached = byTurn.get(turn.id);
+          if (attached?.length) turn.cards = attached;
+          const artifact = previewLinks.get(turn.id);
+          if (artifact) {
+            const preview = await artifacts.previewProducts(artifact, { memberId: id }).catch(() => null);
+            if (preview) turn.productPreview = preview;
+          }
         }
-        if (!withJobs) return { turns };
+        const receipts = state.queue ? { acknowledgedRequests } : {};
+        if (!withJobs) return { turns, ...receipts };
         const routines = (await bridge.get(`/api/routines?memberId=${encodeURIComponent(id)}`).catch(() => null))?.routines || [];
-        const oldest = turns.length === 30 ? turns[0].at : '';
-        const results = jobTurns(routines, id).filter(turn => !oldest || String(turn.at) >= oldest);
-        return { turns: [...turns, ...results].sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))) };
+        const results = jobTurns(routines, id, { since: state.conversationStartedAt });
+        const savedJobIds = new Set(results.map(turn => `automation-result-${turn.job.runID}`));
+        return { turns: [...turns.filter(turn => !savedJobIds.has(turn.id)), ...results]
+          .sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-60), ...receipts };
       }
       if (command === 'message') {
         // `typed` (contract 0.18, capability dream-words): the phone typed this
@@ -352,15 +358,15 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         // it (0.19). Said before the queue takes it, which can start the turn at once.
         activity.expect(id, deviceID);
         const body = { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` };
-        // A typed message is queued in process; if that fails for any reason it
+        // Paired DMs are admitted in process. If that path fails the message
         // still goes, over HTTP and untyped (teaching nothing), and the bridge
         // says so once. A half-done direct enqueue is safe: the same receipt
         // id makes the store return the item it already holds.
         let item = null;
-        if (typed && enqueue) {
-          try { item = await enqueue(id, withPhoneWords(body, text, typed.pasted)); }
-          catch (error) {
-            if (!directFailed) { directFailed = true; log(`Phone messages are being queued without their typed words: ${String(error?.message || error).slice(0, 200)}`); }
+        if (enqueue) {
+          try { item = await enqueue(id, typed ? withPhoneWords(body, text, typed.pasted) : body); }
+          catch {
+            if (!directFailed) { directFailed = true; log("Phone delivery fell back to the HTTP queue. No typed words were attached."); }
           }
         }
         item ||= await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, body).catch(failure => { activity.unexpect(id, deviceID); throw failure; });

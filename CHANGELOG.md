@@ -10,6 +10,20 @@ list to the section for that version.
 
 ## [Unreleased]
 
+### Fixed
+
+- A fresh iPhone message can start after you stopped an earlier reply. Background agenda work yields when a message arrives. Long chats keep the newest reply in the phone’s history.
+- Autohand Code receives the member’s saved personality on each chat turn. “Act on its own” applies to ordinary commands from desktop and phone, including the first turn after changing a member’s settings.
+- New members created directly by the owner start with “Act on its own” and connected MCP tools. Teammates create members within their saved permissions. Retrying MCP creation checks the member’s email address again.
+- When you type an existing folder path in an autonomous member’s chat, Squad saves that folder before starting the turn. Quoted paths can include spaces.
+
+- A new message from your paired phone can start on an idle member while earlier work waits for review after a restart. The phone follows that message through waiting, working and the final reply. When you are away, reply notifications follow the individual message you sent.
+- Members using Codex receive their saved personality again on follow-up messages, including messages sent from a phone.
+
+- Opening a member chat on iPhone now includes the notes and replies saved on the computer, alongside current queue activity. Repeated sends keep their own receipts.
+
+- On Mac, **Install and restart** can finish while you are signed in. Previously it could close the window and leave the old version in Applications because Squad’s background service was still running.
+
 ## [0.1.27] - 2026-12-07
 
 ### Added

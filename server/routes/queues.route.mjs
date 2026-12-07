@@ -13,7 +13,8 @@
 // { id, memberId, workspace, text, attachments[], status, createdAt, updatedAt,
 //   startedAt, finishedAt, reply, error, progress, result }.
 
-import { QueueStore } from "../queues/store.mjs";
+import { personMessageArrived } from "./agenda.route.mjs";
+import { publicItem, QueueStore } from "../queues/store.mjs";
 import { QueueDispatcher } from "../queues/dispatcher.mjs";
 import { contextGauge } from "../queues/context-gauge.mjs";
 import { cleanWorkResult } from "../work-progress.mjs";
@@ -32,12 +33,17 @@ export function taskQueue() {
 
 // Called by both direct chat routes after normal availability/remote checks.
 /** One follow-up into a member's queue, then the dispatcher: the route's own path, and the phone host's for typed words (ADR-0293). */
-export async function enqueueFollowUp(memberId, payload, emit = () => {}) {
+export async function enqueueFollowUp(memberId, payload, emit = () => {}, { phoneMessage = false } = {}) {
   if (!store || !dispatcher) throw Object.assign(new Error('Queues are not ready.'), { status: 503 });
-  const item = await store.enqueue({ ...payload, workTaskId: undefined, agentId: memberId });
+  const item = await store.enqueue({ ...payload, workTaskId: undefined, agentId: memberId }, { phoneMessage });
   emit("queue.enqueued", { memberId, itemId: item.id, text: item.text.slice(0, 140) });
+  if (phoneMessage && item.status === "queued" && !store.pauseReasonFor(await store.get(item.id))) await personMessageArrived(memberId);
   dispatcher.schedule();
-  return item;
+  if (!phoneMessage) return item;
+  // Report the current receipt as soon as an idle worker claims it. The turn
+  // continues independently of the relay request and its transport timeout.
+  await dispatcher.tick();
+  return publicItem(await store.get(item.id));
 }
 
 export async function admitChat(payload) {

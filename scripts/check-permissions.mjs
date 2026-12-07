@@ -88,6 +88,13 @@ try {
   const updated = await configFor(id);
   assert.ok(listHas(updated, "allowPatterns", "skill"), "a call that does describe the member still updates it");
 
+  const autonomous = { ...agent, permissions: { ...agent.permissions, permissionMode: "unrestricted" } };
+  await post("/api/agents/provision", { agentId: id, agent: autonomous, workspace });
+  const automatic = await configFor(id);
+  assert.equal(rulesFor(automatic, "skill"), undefined, "act on its own must not install a prompt rule");
+  assert.ok(listHas(automatic, "allowPatterns", "skill"));
+  assert.ok(listHas(automatic, "excludedTools", "shell"));
+
   // The ladder itself is tested by running it, in
   // scripts/check-permission-policy.mjs, now that the policy lives in
   // src/lib and Node can import it.

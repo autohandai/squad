@@ -5,9 +5,10 @@ import { startMobileFixture } from './lib/mobile-fixture.mjs';
 import { until } from './lib/reliability-browser.mjs';
 import { sealPacket, openPacket } from '../server/mobile/protocol.mjs';
 import { createRemoteRegistry } from '../server/remote/registry.mjs';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { migrateSavedConfiguration } from '../server/mobile/controller.mjs';
 import { join } from 'node:path';
+import { QueueStore } from '../server/queues/store.mjs';
 import { primaryRoute, routeKey } from '../src/lib/model-routing.js';
 
 // A saved 0.1 exclusive mode upgrades to independent routes (ADR-0228).
@@ -40,6 +41,14 @@ try {
   await request('pair.claim', { deviceID, deviceName: 'Host integration iPhone', deviceKey: key.toString('base64') }, { pair: true });
   const pending = (await bridge.api('/api/mobile/status')).data.pending;
   assert.equal((await bridge.api('/api/mobile/approve', 'POST', { pairingID: offer.pairingID, code: pending.code })).success, true);
+  const savedNote = { id: 'desktop-note', role: 'agent', status: 'complete', body: 'Folder added from Desktop.' };
+  const write = await bridge.api('/api/owned/browser-state', 'PUT', {
+    baseRevision: 0, messagesByAgent: { [member.id]: [savedNote] },
+  });
+  assert.equal(write.success, true, write.error);
+  const opened = await request('conversation', { memberID: member.id, jobs: true });
+  assert.equal(opened.data?.turns.find(turn => turn.id === savedNote.id)?.reply, savedNote.body,
+    'a paired phone reads a standalone note from the owner’s saved desktop chat');
   const snapshot = await request('snapshot');
   assert.ok(snapshot.data.capabilities?.includes('delegate'), 'a paired phone must discover actual host delegation support');
   assert.ok(snapshot.data.capabilities.includes('tasks'));
@@ -199,6 +208,58 @@ try {
   assert.equal((await request('snapshot')).data.members.find(row => row.id === member.id).avatar, '/avatars/birds/kea.webp');
   await bridge.api('/api/status/snapshot', 'POST', { members: [{ id: member.id, name: 'Eva', avatar: 'data:image/png;base64,AAAA' }] });
   assert.match((await request('snapshot')).data.members.find(row => row.id === member.id).avatar, /^picture:[a-f0-9]{24}$/);
+  // Restore a queued receipt while the private test host is stopped.
+  const folder = bridge.dataRoot;
+  const olderReceipt = randomUUID();
+  await bridge.restart(async () => {
+    const store = new QueueStore({ squadStateDir: folder });
+    await store.enqueue({ agentId: member.id, workspace: member.workspace, text: 'Earlier work', clientRequestId: `mobile_${deviceID}_${olderReceipt}` });
+  });
+  const current = (await request('member.profile', { memberID: member.id })).data;
+  assert.equal((await request('member.update', { memberID: member.id, expectedRevision: current.revision, personality: 'Speak in short ship logs.' })).ok, true);
+  const conversation = async () => (await request('conversation', { memberID: member.id, jobs: true })).data.turns;
+  const send = (text, id) => request('message', { memberID: member.id, text }, { id });
+  const sentID = randomUUID();
+  const sent = await send('WAIT_FOR_PHONE CHECK_PHONE_VOICE', sentID);
+  assert.equal(sent.ok, true, sent.error);
+  const turn = (turns, receipt) => turns.find(row => row.id === `queue-${receipt.data.messageID}`);
+  await until(async () => turn(await conversation(), sent)?.status === 'running', 'fresh phone send starts after restart with older work held');
+  const next = await send('CHECK_PHONE_VOICE', randomUUID());
+  assert.equal(turn(await conversation(), next)?.status, 'queued');
+  await writeFile(join(bridge.directory, 'phone-turn-release'), '');
+  await until(async () => turn(await conversation(), next)?.status === 'complete', 'next phone message completes automatically');
+  const finished = await conversation();
+  assert.equal(turn(finished, sent).reply, 'Ship log.');
+  assert.equal(turn(finished, next).reply, 'Ship log.', 'the resumed engine sees the current member personality');
+  assert.equal(finished.find(t => t.prompt === 'Earlier work')?.status, 'queued', 'old work never replayed');
+  assert.equal((await send('WAIT_FOR_PHONE CHECK_PHONE_VOICE', sentID)).data.messageID, sent.data.messageID);
+  const peer = { ...member, id: 'fixture-peer', name: 'Mika', profileFiles: [{ section: 'persona', content: 'Speak in numbered field notes.', source: 'manual' }] };
+  assert.equal((await bridge.api(`/api/members/${peer.id}/channel-access`, 'PUT', { agent: peer, profile: '', profilePatch: {} })).success, true);
+  const other = await request('message', { memberID: peer.id, text: 'CHECK_PHONE_VOICE' });
+  assert.equal(other.ok, true, other.error);
+  await until(async () => (await request('conversation', { memberID: peer.id })).data.turns.some(t => t.reply === 'Field note.'), 'same prompt has the other member’s own voice');
+  await bridge.api(`/api/queues/${member.id}/stop`, 'POST', {});
+  const afterStop = await send('CHECK_PHONE_VOICE', randomUUID());
+  assert.notEqual(afterStop.data.status, 'queued', 'a fresh paired DM can start after Stop while the old backlog stays held');
+  await until(async () => turn(await conversation(), afterStop)?.status === 'complete', 'new request finishes after Stop');
+  assert.equal((await conversation()).find(t => t.prompt === 'Earlier work')?.status, 'queued');
+  const access = (await bridge.api(`/api/control-plane/members/${peer.id}`)).data;
+  await bridge.api(`/api/control-plane/members/${peer.id}`, 'PATCH', { expectedRevision: access.revision, permissions: { level: 'act_on_its_own' } });
+  const shared = join(member.workspace, '..', 'Shared files');
+  await mkdir(shared);
+  const quoted = 'The copied log also mentions "~/Unrelated files".';
+  await mkdir(join(member.workspace, '..', 'Unrelated files'));
+  const typed = await request('message', { memberID: peer.id, text: 'Please use "~/Shared files". ' + quoted, typed: { pasted: [quoted] } });
+  assert.equal(typed.ok, true);
+  await until(async () => (await bridge.api(`/api/control-plane/members/${peer.id}`)).data.projects.some(project => project.path === shared), 'a typed phone folder reaches the shared member profile');
+  assert.ok(!(await bridge.api(`/api/control-plane/members/${peer.id}`)).data.projects.some(project => project.path.endsWith('Unrelated files')), 'a pasted log cannot add its folders');
+  const paused = await bridge.api(`/api/queues/${member.id}/pause`, 'POST', {});
+  assert.equal(paused.success, true);
+  const held = await send('Leave this message paused', randomUUID());
+  assert.equal(turn(await conversation(), held)?.status, 'queued');
+  await bridge.restart();
+  assert.equal((await bridge.api(`/api/queues/${member.id}`)).data.pauseReason, 'Paused by you.');
+  const queueSizeBeforeRemote = (await bridge.api(`/api/queues/${member.id}`)).data.items.length;
   const remotes = createRemoteRegistry({ squadStateDir: bridge.dataRoot });
   await remotes.set(member.id, { url: 'https://another-computer.example.test', token: 'fixture-no-server', label: 'Separate computer', workspace: '/remote/project' });
   assert.equal((await request('snapshot')).data.members.find(row => row.id === member.id).executionMode, 'remoteComputer');
@@ -206,6 +267,6 @@ try {
   assert.equal(refused.ok, false);
   assert.match(refused.error, /another computer/);
   assert.equal((await request('delegate', { ...parameters, title: 'Never delegate on the wrong computer.' })).ok, false);
-  assert.equal((await bridge.api(`/api/queues/${member.id}`)).data.items.length, 1, 'remote-assigned work must not enter the local queue');
+  assert.equal((await bridge.api(`/api/queues/${member.id}`)).data.items.length, queueSizeBeforeRemote, 'remote-assigned work must not enter the local queue');
   console.log('PASS phone host contract: migrate a 0.1 exclusive mode, serve local + tunnel at once and advertise only live routes in the encrypted snapshot, discover capabilities/account, report the engine answering (primary, cooling reason, fallback in use, switch back), persist one canonical MCP task, run through the real queue, deduplicate across host restart, refuse OS-grant commands. Offline fixture engine only.');
 } finally { await bridge.close(); }

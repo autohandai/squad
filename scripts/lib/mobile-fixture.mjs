@@ -31,6 +31,19 @@ const args=process.argv.slice(2);if(args[0]==='--version'){console.log('codex 1.
 require('node:fs').appendFileSync(${JSON.stringify(counter)},'turn\\n');
 console.log(JSON.stringify({type:'thread.started',thread_id:'mobile-fixture-thread'}));
 const prompt=args.join(' ');let text='Message received on this computer.';
+if (prompt.includes('CHECK_PHONE_VOICE')) {
+  const voice = args.at(-1);
+  text = voice.includes('Speak in short ship logs.') ? 'Ship log.' :
+    voice.includes('Speak in numbered field notes.') ? 'Field note.' : 'No voice instruction.';
+}
+if (prompt.includes('WAIT_FOR_PHONE')) {
+  const gate = ${JSON.stringify(join(directory, 'phone-turn-release'))};
+  const deadline = Date.now() + 20000;
+  while (!require('node:fs').existsSync(gate)) {
+    if (Date.now() > deadline) throw Error('The phone did not observe the running turn.');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+  }
+}
 if(prompt.includes('PROPOSE_TEAM'))text+='\\nSQUAD_ACTION: '+JSON.stringify({type:'team',name:'Launch crew',objective:'Ship the launch page.',members:[{name:'Ada',role:'Frontend Developer',purpose:'Owns the pages.'},{name:'Lin',role:'QA Engineer',purpose:'Tests every flow.'}]});
 // A scheduled job's run (ADR-0326): its reply, and whether the prompt said it started late.
 if(prompt.includes('is due now'))text='Overnight summary: 2 new issues, none urgent.'+(/starting .* late, because/.test(prompt)?' (This ran late.)':'');

@@ -74,14 +74,14 @@ export function continuationPrompt(folder) {
 
 // --- Folders mentioned in plain English (ADR-0120) -------------------------
 
-const PATH_MENTION = /(?:^|[\s"'`(\[])((?:~|\/Users|\/home|\/Volumes|[A-Za-z]:\\)[^\s"'`)\]>,;]*)/g;
+const PATH_MENTION = /(?:^|[\s(\[])(?:(["'`])((?:~[/\\]|\/|\.\.?\/|[A-Za-z]:\\)[^\r\n]*?)\1|((?:~[/\\]|\/|\.\.?\/|[A-Za-z]:\\)[^\s"'`)\]>,;]*))/g;
 
-/** Path-looking mentions in a prompt: ~/x, /Users/…, /home/…, C:\… ; trailing punctuation trimmed. */
+/** Explicit folder paths in the person's words, including quoted paths with spaces. */
 export function mentionedPaths(text) {
   const found = [];
   for (const match of String(text || "").matchAll(PATH_MENTION)) {
-    const raw = match[1].replace(/[.:!?]+$/, "").replace(/[/\\]\*\*?$/, "");
-    if (raw && raw !== "~" && !found.includes(raw)) found.push(raw);
+    const raw = match[2] || match[3].replace(/[.:!?]+$/, "").replace(/[/\\]\*\*?$/, "");
+    if (raw.length > 1 && !found.includes(raw)) found.push(raw);
   }
   return found;
 }

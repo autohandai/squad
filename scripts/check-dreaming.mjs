@@ -714,7 +714,7 @@ try {
         ok(![...route.taskQueue().queue.items.values()].some(item => JSON.stringify(item.launch || {}).includes('Standup')), 'nor is anything about it in the item’s launch, which becomes the turn');
         before = posts();
         await send({ text: 'WORD shared from another app' });
-        eq(posts(), before + 1, 'a phone message without its typed record goes over HTTP as before');
+        eq(posts(), before, 'a shared message uses the same paired delivery queue');
         eq(await reads(await drain(k += 1)), '', 'and teaches nothing (older phone, forwarded or shared text)');
         await assert.rejects(phone.execute('message', { memberID: 'eva', text: 'x', typed: { pasted: [], extra: 1 } }, { ...device, requestID: randomUUID() }), /Unrecognized|unrecognized/); checks++;
         // A retry of the same receipt finds the item; it is not stamped twice.
