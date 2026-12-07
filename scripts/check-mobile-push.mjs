@@ -67,20 +67,21 @@ try {
 
   // A reply the phone asked for, when it is done; not replies it did not ask for.
   events.emit('chat.finished', { memberId: 'noah', status: 'completed', preview: 'Not asked' });
-  notifier.awaitReply(deviceID, 'mara');
-  events.emit('chat.finished', { memberId: 'mara', status: 'completed', preview: 'Tests pass.' });
+  notifier.awaitReply(deviceID, 'mara', 'first');
+  notifier.awaitReply(deviceID, 'mara', 'second');
+  const finished = (id, preview) => events.emit('queue.finished', { memberId: 'mara', status: 'done', clientRequestId: `mobile_${deviceID}_${id}`, preview });
+  events.emit('chat.finished', { memberId: 'mara', status: 'completed', preview: 'Another desktop turn.' });
+  finished('second', 'Second reply.');
+  finished('first', 'First reply.');
+  finished('second', 'Duplicate.');
   await settle();
-  assert.equal(delivered.length, 2);
-  assert.equal(open(delivered[1].request.sealed, pushKey(deviceKey), offer.computerID, delivered[1].request.pushID).body, 'Tests pass.');
-  events.emit('run.finished', { memberId: 'mara', status: 'completed' });
-  await new Promise(resolve => setTimeout(resolve, 1600));
-  assert.equal(delivered.length, 2, 'one notification per reply');
+  assert.deepEqual(delivered.slice(1).map(({ request }) => open(request.sealed, pushKey(deviceKey), offer.computerID, request.pushID).body).sort(), ['First reply.', 'Second reply.']);
 
   // A scheduled job finished (ADR-0326 hook): one push to the away phone.
   await notifier.jobFinished({ jobId: 'j1', runId: 'jr1', memberId: 'mara', memberName: 'Mara', title: 'Morning check', status: 'completed', preview: 'All green.', lateMinutes: 3 });
   await notifier.jobFinished({ jobId: 'j1', runId: 'jr1', memberId: 'mara', memberName: 'Mara', title: 'Morning check', status: 'completed', preview: 'All green.', lateMinutes: 3 });
-  assert.equal(delivered.length, 3, 'one push per job run');
-  assert.deepEqual(open(delivered[2].request.sealed, pushKey(deviceKey), offer.computerID, delivered[2].request.pushID),
+  assert.equal(delivered.length, 4, 'one push per job run');
+  assert.deepEqual(open(delivered.at(-1).request.sealed, pushKey(deviceKey), offer.computerID, delivered.at(-1).request.pushID),
     { kind: 'reply', memberID: 'mara', title: 'Mara · Morning check', subtitle: 'Job finished', body: 'Ran 3 min late · All green.' });
 
   // Apple says the token is gone: the computer forgets it.

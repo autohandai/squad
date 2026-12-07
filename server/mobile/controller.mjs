@@ -110,11 +110,11 @@ export async function createMobileController(ctx) {
   let notifier = null;
   const service = await createMobileService({ directory, computerName: hostname(), assertCurrent: () => adapter.assertCurrent(),
     execute: async (command, parameters, meta) => {
-      const result = await adapter.execute(command, parameters, meta);
-      // A message from a phone: notify that phone when the reply is done, if
-      // it has gone away by then (ADR-0324).
-      if (command === 'message' && typeof parameters?.memberID === 'string') notifier?.awaitReply(meta?.deviceID, parameters.memberID);
-      return result;
+      // Register before dispatch: a short turn may finish before its receipt returns.
+      const forget = command === 'message' && typeof parameters?.memberID === 'string'
+        ? notifier?.awaitReply(meta.deviceID, parameters.memberID, meta.requestID) : undefined;
+      try { return await adapter.execute(command, parameters, meta); }
+      catch (error) { forget?.(); throw error; }
     },
     afterPushToken: async deviceID => relay?.status().roomID ? relay.registerPush(deviceID) : { delivery: 'unavailable', reason: 'relay_off' },
     routes: async deviceID => deviceRoutes(deviceID),

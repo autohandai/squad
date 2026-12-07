@@ -12,7 +12,7 @@ list to the section for that version.
 
 ### Fixed
 
-- A new message from your paired phone can start on an idle member while earlier work waits for review after a restart. The phone follows that message through waiting, working and the final reply.
+- A new message from your paired phone can start on an idle member while earlier work waits for review after a restart. The phone follows that message through waiting, working and the final reply. When you are away, reply notifications follow the individual message you sent.
 - Members using Codex receive their saved personality again on follow-up messages, including messages sent from a phone.
 
 - Opening a member chat on iPhone now includes the notes and replies saved on the computer, alongside current queue activity. Repeated sends keep their own receipts.

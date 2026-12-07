@@ -125,7 +125,7 @@ export class QueueDispatcher {
       if (pause) await this.store.setPaused(item.memberId, true, STOP_PAUSE_REASON);
       selected.controller.abort();
     } else if (item.status === "cancelled") {
-      this.emit("queue.finished", { memberId: item.memberId, itemId: item.id, status: item.status, preview: "Cancelled before starting." });
+      this.emit("queue.finished", { memberId: item.memberId, itemId: item.id, clientRequestId: item.clientRequestId, status: item.status, preview: "Cancelled before starting." });
     }
     this.schedule();
     return cancelled;
@@ -196,7 +196,7 @@ export class QueueDispatcher {
         this.workers.delete(memberId);
         if (item.status !== "queued") {
           const snapshot = publicItem(item);
-          this.emit("queue.finished", { memberId, itemId: item.id, status: item.status, preview: String(item.reply || item.error || "").slice(0, 140) });
+          this.emit("queue.finished", { memberId, itemId: item.id, clientRequestId: item.clientRequestId, status: item.status, preview: String(item.reply || item.error || "").slice(0, 140) });
           this.emit("chat.finished", { memberId, status: item.status === "done" ? "completed" : "failed", channelId: "", preview: String(item.reply || item.error || "").slice(0, 140), queueItemId: item.id, queueItem: snapshot });
         }
         this.schedule();
