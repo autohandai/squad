@@ -40,6 +40,14 @@ try {
   await request('pair.claim', { deviceID, deviceName: 'Host integration iPhone', deviceKey: key.toString('base64') }, { pair: true });
   const pending = (await bridge.api('/api/mobile/status')).data.pending;
   assert.equal((await bridge.api('/api/mobile/approve', 'POST', { pairingID: offer.pairingID, code: pending.code })).success, true);
+  const savedNote = { id: 'desktop-note', role: 'agent', status: 'complete', body: 'Folder added from Desktop.' };
+  const write = await bridge.api('/api/owned/browser-state', 'PUT', {
+    baseRevision: 0, messagesByAgent: { [member.id]: [savedNote] },
+  });
+  assert.equal(write.success, true, write.error);
+  const opened = await request('conversation', { memberID: member.id, jobs: true });
+  assert.equal(opened.data?.turns.find(turn => turn.id === savedNote.id)?.reply, savedNote.body,
+    'a paired phone reads a standalone note from the owner’s saved desktop chat');
   const snapshot = await request('snapshot');
   assert.ok(snapshot.data.capabilities?.includes('delegate'), 'a paired phone must discover actual host delegation support');
   assert.ok(snapshot.data.capabilities.includes('tasks'));
