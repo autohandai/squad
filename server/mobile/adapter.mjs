@@ -365,8 +365,8 @@ export function createMobileAdapter({ readHistory, preferences = () => ({ confir
         let item = null;
         if (enqueue) {
           try { item = await enqueue(id, typed ? withPhoneWords(body, text, typed.pasted) : body); }
-          catch (error) {
-            if (!directFailed) { directFailed = true; log(`Phone delivery fell back to the HTTP queue: ${String(error?.message || error).slice(0, 200)}`); }
+          catch {
+            if (!directFailed) { directFailed = true; log("Phone delivery fell back to the HTTP queue. No typed words were attached."); }
           }
         }
         item ||= await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, body).catch(failure => { activity.unexpect(id, deviceID); throw failure; });

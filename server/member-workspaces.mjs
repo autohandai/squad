@@ -38,10 +38,18 @@ export async function memberWithWorkspaces(ctx, agent, { workspace, directories 
 }
 
 /** Add existing directories named by the person to an autonomous member's saved folders. */
-export async function projectsForOwnerMessage(agent, workspace, words, home, limit) {
+export async function projectsForOwnerMessage(agent, workspace, words, home, limit, pasted = []) {
   let projects = agent.projects || [];
   const rules = { ...agent.permissions, ...agent.permissions?.workspaceOverrides?.[workspace] };
   if (!words || rules.permissionMode !== 'unrestricted' || rules.modes?.['workspace.outside'] === 'block') return projects;
+  // A pasted document may quote paths the person never meant to grant.
+  // Pasting a single path into an otherwise typed request is explicit.
+  for (const block of Array.isArray(pasted) ? pasted : []) {
+    if (typeof block !== 'string' || !block) continue;
+    const path = mentionedPaths(block.trim())[0];
+    if (path && [path, '"' + path + '"', "'" + path + "'", '`' + path + '`'].includes(block.trim())) continue;
+    words = words.replaceAll(block, ' ');
+  }
   const paths = mentionedPaths(words).slice(0, 12);
   if (!paths.length) return projects;
   const root = await realpath(home);

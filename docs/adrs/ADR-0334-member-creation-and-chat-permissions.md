@@ -10,7 +10,7 @@ Owner-created members start with the edit-files tool set, Act on its own and all
 
 Use the current member configuration for a paired turn. Translate ordinary Ask rules to allowed tools in autonomous mode. Include the authored personality in each Autohand SDK turn as well as its starting context. Verify settings and retries with `scripts/check-control-plane.mjs` and the generated engine configuration with `scripts/check-permissions.mjs`.
 
-An owner-typed direct message can add an existing directory under the user’s home in autonomous mode. Resolve symlinks, honor the folder limit and sensitive paths, and use a revision-checked profile edit before launching the engine. The paired-host test names a directory containing spaces, then reads the grant back from the shared member profile.
+An owner-typed direct message can add an existing directory under the user’s home in autonomous mode. Exclude folders appearing only in pasted prose. A pasted single path can be named directly. Resolve symlinks, honor the folder limit and sensitive paths, and use a revision-checked profile edit before launching the engine. The paired-host test names a directory containing spaces, then reads the grant back from the shared member profile.
 
 ## Consequences
 

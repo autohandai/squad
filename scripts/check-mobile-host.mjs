@@ -247,9 +247,12 @@ try {
   await bridge.api(`/api/control-plane/members/${peer.id}`, 'PATCH', { expectedRevision: access.revision, permissions: { level: 'act_on_its_own' } });
   const shared = join(member.workspace, '..', 'Shared files');
   await mkdir(shared);
-  const typed = await request('message', { memberID: peer.id, text: 'Please use "~/Shared files".', typed: { pasted: [] } });
+  const quoted = 'The copied log also mentions "~/Unrelated files".';
+  await mkdir(join(member.workspace, '..', 'Unrelated files'));
+  const typed = await request('message', { memberID: peer.id, text: 'Please use "~/Shared files". ' + quoted, typed: { pasted: [quoted] } });
   assert.equal(typed.ok, true);
   await until(async () => (await bridge.api(`/api/control-plane/members/${peer.id}`)).data.projects.some(project => project.path === shared), 'a typed phone folder reaches the shared member profile');
+  assert.ok(!(await bridge.api(`/api/control-plane/members/${peer.id}`)).data.projects.some(project => project.path.endsWith('Unrelated files')), 'a pasted log cannot add its folders');
   const paused = await bridge.api(`/api/queues/${member.id}/pause`, 'POST', {});
   assert.equal(paused.success, true);
   const held = await send('Leave this message paused', randomUUID());

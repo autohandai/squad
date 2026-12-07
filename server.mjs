@@ -3410,7 +3410,7 @@ async function withSavedMember(payload) {
   const words = typedByOwner(payload);
   if (words && registered?.agent && !registered.removed && isPersonTurn(payload)) {
     const current = registered.agent;
-    const projects = await projectsForOwnerMessage(current, payload.workspace || current.workspace, words, homeDir, maxProjectsPerMember);
+    const projects = await projectsForOwnerMessage(current, payload.workspace || current.workspace, words, homeDir, maxProjectsPerMember, payload.personPasted);
     if (projects.length !== (current.projects || []).length) {
       await agentChannelActions.setAccess(id, { agent: current, profilePatch: { projects }, expectedProfileRevision: memberProfileRevision(current) });
       registered = await agentChannelActions.memberAccess(id);
