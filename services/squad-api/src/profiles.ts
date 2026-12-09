@@ -21,6 +21,10 @@ export const profileContentSchema = z.object({
   skills: z.array(z.string().min(1).max(500)).max(32),
   avatar: z.union([z.literal(""), z.string().regex(/^[a-z]{1,40}$/)]),
   voice: z.string().max(80),
+  // Where the member came from, when it was added from the marketplace
+  // (ADR-0332). Sent by the computer that added it; optional, so a profile
+  // from an older Squad stays valid.
+  source: z.object({ listingId: z.string().regex(/^[a-z0-9]{12}$/), version: z.number().int().positive().safe(), kind: z.enum(["agent", "team"]) }).strict().optional(),
 }).strict();
 type Row = { id: string; revision: number; content: string | null; deleted: number; updated_at: string };
 const view = (row: Row) => ({ id: row.id, revision: row.revision, deleted: Boolean(row.deleted), content: row.content ? JSON.parse(row.content) : null, updatedAt: row.updated_at });

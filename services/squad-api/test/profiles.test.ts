@@ -62,6 +62,34 @@ test("the Worker keeps one revisioned profile per member and owner", async () =>
   assert.equal((await call<{ content: { name: string } }>("/v1/users/me/profiles/eva")).json.data.content.name, "Eva", "the personal and team namespaces are separate");
 });
 
+test("the account route lists a person's members across their owners and removes one, with no Squad session (ADR-0332)", async () => {
+  const source = { listingId: "abcdefabcdef", version: 3, kind: "agent" };
+  assert.equal((await call("/v1/users/me/profiles/rua", "PUT", { baseRevision: 0, content: profile("Rua", { source }) }, alice, undefined, "create-rua")).status, 201);
+  assert.equal((await call("/v1/users/me/profiles/bad", "PUT", { baseRevision: 0, content: profile("Bad", { source: { listingId: "../x", version: 1, kind: "agent" } }) }, alice, undefined, "bad-source")).status, 400, "a source names a real listing id");
+  assert.equal((await call("/v1/account/members", "GET", undefined, "")).status, 401, "the Autohand credential is required");
+  assert.equal((await call("/v1/account/members", "GET", undefined, "", "identity-mallory")).status, 401);
+  const browser = await runtime.dispatchFetch(`${origin}/v1/account/members`, { headers: { origin: "https://autohand.ai", "x-autohand-identity": "identity-alice" } });
+  assert.equal(browser.status, 403, "a browser origin is refused");
+  type Listed = { owners: { kind: string; id: string; canWrite: boolean; members: { id: string; name: string; revision: number; skills: number; source?: unknown; instructions?: unknown }[] }[] };
+  const listed = (await call<Listed>("/v1/account/members", "GET", undefined, "", "identity-alice")).json.data;
+  const mine = listed.owners.find(owner => owner.kind === "user")!, team = listed.owners.find(owner => owner.kind === "team")!;
+  const rua = mine.members.find(member => member.id === "rua")!;
+  assert.deepEqual(rua.source, source);
+  assert.equal(rua.instructions, undefined, "instructions stay out of the summary");
+  assert.equal(team.id, "team-shared");
+  assert.ok(team.members.some(member => member.id === "eva"), "team members are listed under the team");
+  assert.equal(team.canWrite, true);
+  const removed = await runtime.dispatchFetch(`${origin}/v1/account/members/rua`, { method: "DELETE", body: JSON.stringify({ baseRevision: rua.revision }),
+    headers: { "content-type": "application/json", "x-autohand-identity": "identity-alice", "idempotency-key": "remove-rua" } });
+  assert.equal(removed.status, 200, await removed.clone().text());
+  assert.equal((await call<{ deleted: boolean }>("/v1/users/me/profiles/rua")).json.data.deleted, true, "removal is the usual tombstone");
+  const again = (await call<Listed>("/v1/account/members", "GET", undefined, "", "identity-alice")).json.data;
+  assert.equal(again.owners.find(owner => owner.kind === "user")!.members.some(member => member.id === "rua"), false);
+  const bobTeam = await runtime.dispatchFetch(`${origin}/v1/account/members/eva?team=team-shared`, { method: "DELETE", body: JSON.stringify({ baseRevision: 1 }),
+    headers: { "content-type": "application/json", "x-autohand-identity": "identity-bob", "idempotency-key": "bob-remove" } });
+  assert.equal(bobTeam.status, 403, "a team member without operate rights cannot remove");
+});
+
 type Member = { id: string; revision: number; profile: Record<string, unknown> };
 function computer(directory: string, name: string, owner = { kind: "user" as const, id: "identity_alice", issuer: "https://api.autohand.ai", actorId: "identity_alice" }) {
   const list: Member[] = [];
@@ -167,6 +195,25 @@ test("two computers keep the same member through the account, merge fields and a
     two.identity = "";
     assert.match((await two.cloud.sync()).error, /Sign in/);
   } finally { await one.cloud.close(); await two.cloud.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test("a computer sends where a marketplace member came from, once, without asking (ADR-0332)", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "squad-profile-source-"));
+  const one = computer(directory, "one");
+  try {
+    one.list.push({ id: "mako", revision: 1, profile: profile("Mako") });
+    await one.cloud.sync();
+    assert.equal((await call<{ content: { source?: unknown } }>("/v1/users/me/profiles/mako")).json.data.content.source, undefined);
+    // An older import record learnt later: the account gains the source and nothing is asked.
+    const source = { listingId: "bcdefabcdefa", version: 2, kind: "team" };
+    one.list[0].profile.source = source;
+    const state = await one.cloud.sync();
+    assert.equal(state.conflicts.length, 0);
+    assert.deepEqual((await call<{ content: { source?: unknown } }>("/v1/users/me/profiles/mako")).json.data.content.source, source);
+    const calls = one.calls; await one.cloud.sync();
+    assert.equal((await call<{ revision: number }>("/v1/users/me/profiles/mako")).json.data.revision, 2, "an unchanged source is not sent again");
+    assert.ok(one.calls > calls);
+  } finally { await one.cloud.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test("a team-owned Squad keeps profiles off until turned on, then uses the team's namespace", async () => {

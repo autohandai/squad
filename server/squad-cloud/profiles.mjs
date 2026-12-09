@@ -27,8 +27,14 @@ export function cloudProfile(value = {}) {
   const text = field => String(value[field] ?? "").slice(0, LIMITS[field]);
   const skills = [...new Set((Array.isArray(value.skills) ? value.skills : []).map(skill => typeof skill === "string" ? skill : skill?.id || skill?.name || "").filter(skill => skill && skill.length <= 500))].slice(0, 32);
   const avatar = /^[a-z]{1,40}$/.test(String(value.avatar || "")) ? String(value.avatar) : "";
-  return { name: text("name").trim() || "Member", role: text("role"), description: text("description"), instructions: text("instructions"), personality: text("personality"), skills, avatar, voice: text("voice") };
+  const source = value.source && /^[a-z0-9]{12}$/.test(String(value.source.listingId || "")) && Number.isSafeInteger(value.source.version) && value.source.version > 0
+    ? { listingId: value.source.listingId, version: value.source.version, kind: value.source.kind === "team" ? "team" : "agent" } : null;
+  return { name: text("name").trim() || "Member", role: text("role"), description: text("description"), instructions: text("instructions"), personality: text("personality"), skills, avatar, voice: text("voice"), ...(source ? { source } : {}) };
 }
+
+// The marketplace listing a member was added from (ADR-0332) travels one way,
+// from the computer that added it: it is never a field to merge or ask about.
+const sourceToSend = (local, remote) => local.source && !same(local.source, remote.source) ? local.source : null;
 
 /**
  * @param {object} options
@@ -135,7 +141,11 @@ export function createProfileCloud({ stateDir, readIdentityToken, readOwner, mem
       return push(L, remoteRevision);
     }
     if (!record) {
-      if (same(L, R)) { state.members[cloudId] = { localId: local.id, revision: remoteRevision, base: R, local: L }; return; }
+      if (PROFILE_FIELDS.every(field => same(L[field], R[field]))) {
+        const source = sourceToSend(L, R);
+        if (source) return push({ ...R, source }, remoteRevision);
+        state.members[cloudId] = { localId: local.id, revision: remoteRevision, base: R, local: L }; return;
+      }
       // First meeting with different content: neither side is overwritten.
       const fields = Object.fromEntries(PROFILE_FIELDS.filter(field => !same(L[field], R[field])).map(field => [field, { local: L[field], cloud: R[field] }]));
       state.conflicts[cloudId] = { name: L.name, fields };
@@ -154,6 +164,8 @@ export function createProfileCloud({ stateDir, readIdentityToken, readOwner, mem
       else if (remoteChanged) { if (!same(L[field], R[field])) incoming[field] = R[field]; }
       else if (localChanged) { outgoing[field] = L[field]; localEdits = true; }
     }
+    const source = sourceToSend(L, R);
+    if (source) { outgoing.source = source; localEdits = true; }
     // A photo (or no bird) is not carried: an incoming empty avatar never
     // replaces this computer's picture.
     if ("avatar" in incoming && !incoming.avatar) delete incoming.avatar;
