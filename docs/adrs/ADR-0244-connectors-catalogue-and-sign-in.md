@@ -398,3 +398,12 @@ All on 17 Nov 2026, macOS, Node 24.3.0, in the lane worktree, fixtures only:
   previous dialog; it now targets each dialog by test id.
 - `node scripts/check-settings-browser.mjs`, `node scripts/check-jsx-imports.mjs`,
   `node scripts/check-runtime-source-staging.mjs` and `vite build`: passed.
+
+
+### Developer connectors, 9 December 2026
+
+Six developer tools now ship in the featured registry snapshot. Sentry and Chrome DevTools help investigate errors and browser performance. Neon and Prisma Postgres cover database work. PostHog provides product analytics and feature flags, and Microsoft Learn provides documentation and code samples. Their registry records supply the supported transports, credentials and pinned packages. Refreshing the snapshot also updates the package pins for existing entries.
+
+Netlify and Expo publish hosted endpoints in their setup guides. Squad carries those addresses alongside Cloudflare’s servers so a registry search or a custom URL is unnecessary. The picker links to the provider’s guide and uses the same OAuth and per-member access controls as other hosted connectors. These addresses will need updating here if the providers move them. [Netlify setup](https://docs.netlify.com/build/build-with-ai/agent-setup-guides/agent-setup-overview/) · [Expo setup](https://docs.expo.dev/mcp/)
+
+Squad’s OAuth discovery found dynamic client registration and PKCE S256 at all six account-based hosted endpoints. Microsoft Learn answered MCP initialization without credentials. The catalog test reads the shipping snapshot and the browser test searches for Netlify and opens its install dialog. Provider account consent and project-specific operations require the person’s account.

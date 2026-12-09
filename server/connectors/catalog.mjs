@@ -17,6 +17,12 @@ export const FEATURED = [
   { id: 'atlassian', registryName: 'com.atlassian/atlassian-mcp-server', title: 'Atlassian', logo: 'atlassian', website: 'https://atlassian.com', description: 'Jira issues and Confluence pages through Atlassian Rovo.' },
   { id: 'context7', registryName: 'io.github.upstash/context7', title: 'Context7', logo: '', website: 'https://context7.com', description: 'Current library documentation and code examples.' },
   { id: 'playwright', registryName: 'io.github.microsoft/playwright-mcp', title: 'Playwright', logo: '', website: 'https://playwright.dev', description: 'Drive a browser: open pages, click, type and read them.' },
+  { id: 'sentry', registryName: 'io.github.getsentry/sentry-mcp', title: 'Sentry', logo: 'sentry', website: 'https://mcp.sentry.dev', description: 'Triage application errors, inspect stack traces and investigate slow requests.' },
+  { id: 'chrome-devtools', registryName: 'io.github.ChromeDevTools/chrome-devtools-mcp', title: 'Chrome DevTools', website: 'https://developer.chrome.com/docs/devtools', description: 'Inspect console errors, network requests and performance traces in Chrome.' },
+  { id: 'neon', registryName: 'com.neon/mcp', title: 'Neon', website: 'https://neon.com/docs/ai/neon-mcp-server', description: 'Query Postgres, inspect schemas and create database branches for development.' },
+  { id: 'prisma', registryName: 'io.prisma/mcp', title: 'Prisma Postgres', website: 'https://www.prisma.io/docs/ai/tools/mcp-server', description: 'Create and manage Prisma Postgres databases and run SQL queries.' },
+  { id: 'posthog', registryName: 'com.posthog/mcp', title: 'PostHog', website: 'https://posthog.com/docs/model-context-protocol', description: 'Explore product analytics, inspect experiments and manage feature flags.' },
+  { id: 'microsoft-learn', registryName: 'com.microsoft/microsoft-learn-mcp', title: 'Microsoft Learn', website: 'https://learn.microsoft.com/training/support/mcp', description: 'Search Microsoft documentation and find code samples for Azure, .NET and more. No sign-in needed.' },
 ];
 
 /**
@@ -39,7 +45,7 @@ export const COMPOSIO_REGISTRY_NAME = 'io.github.ComposioHQ/composio';
  * the docs answers 401 with resource metadata and offers /register), so
  * Squad needs no client id of its own. The account-wide server comes first.
  */
-export const CLOUDFLARE_ENTRIES = [
+const CLOUDFLARE_ENTRIES = [
   { id: 'cloudflare', title: 'Cloudflare', url: 'https://mcp.cloudflare.com/mcp', description: 'Your Cloudflare account through Cloudflare’s own API: Workers, DNS, zones, R2, D1, KV and more. Sign in with Cloudflare.' },
   { id: 'cloudflare-observability', title: 'Cloudflare Observability', url: 'https://observability.mcp.cloudflare.com/mcp', description: 'Logs and analytics for your Workers, to find what broke and why.' },
   { id: 'cloudflare-bindings', title: 'Cloudflare Workers Bindings', url: 'https://bindings.mcp.cloudflare.com/mcp', description: 'Build on Workers with storage, AI and compute: KV, R2, D1, Hyperdrive and Workers AI.' },
@@ -49,12 +55,17 @@ export const CLOUDFLARE_ENTRIES = [
   { id: 'cloudflare-docs', title: 'Cloudflare Docs', url: 'https://docs.mcp.cloudflare.com/mcp', description: 'Search Cloudflare’s documentation. No sign-in, and no access to your account.', noSignIn: true },
 ];
 
-export function cloudflareEntry(catalogId) {
-  return CLOUDFLARE_ENTRIES.find((entry) => entry.id === catalogId) || null;
+export const HOSTED_ENTRIES = [
+  ...CLOUDFLARE_ENTRIES.map(entry => ({ ...entry, provider: 'Cloudflare', logo: 'cloudflare', optionId: 'cloudflare', website: 'https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/' })),
+  { id: 'netlify', provider: 'Netlify', title: 'Netlify', url: 'https://mcp.netlify.com/mcp', website: 'https://docs.netlify.com/build/build-with-ai/agent-setup-guides/agent-setup-overview/', description: 'Manage sites, check deploys and inspect build logs on Netlify.' },
+  { id: 'expo', provider: 'Expo', title: 'Expo', url: 'https://mcp.expo.dev/mcp', website: 'https://docs.expo.dev/mcp/', description: 'Look up Expo documentation and inspect EAS builds for React Native apps. Documentation search requires a paid Expo plan.' },
+];
+
+export function hostedEntry(catalogId) {
+  return HOSTED_ENTRIES.find(entry => entry.id === catalogId) || null;
 }
 
-/** A Cloudflare entry as a catalogue row, in the same shape as registry rows. */
-export function cloudflareListing(entry, { installed = [] } = {}) {
+export function hostedListing(entry, { installed = [] } = {}) {
   const match = installed.find((item) => item.kind === 'url' && String(item.url || '').replace(/\/+$/, '') === entry.url);
   return {
     name: `squad/${entry.id}`,
@@ -62,8 +73,8 @@ export function cloudflareListing(entry, { installed = [] } = {}) {
     title: entry.title,
     description: entry.description,
     version: '',
-    website: 'https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/',
-    logo: 'cloudflare',
+    website: entry.website,
+    logo: entry.logo || '',
     icon: '',
     iconDark: '',
     featured: true,
@@ -72,7 +83,7 @@ export function cloudflareListing(entry, { installed = [] } = {}) {
     installedId: match?.id || '',
     tools: [],
     options: [
-      { id: 'cloudflare', kind: 'remote', label: entry.noSignIn ? 'Hosted by Cloudflare' : 'Sign in with Cloudflare', detail: entry.url, runs: 'hosted', transport: 'http', available: true, needs: '', inputs: [] },
+      { id: entry.optionId || 'hosted', kind: 'remote', label: entry.noSignIn ? `Hosted by ${entry.provider}` : `Sign in with ${entry.provider}`, detail: entry.url, runs: 'hosted', transport: 'http', available: true, needs: '', inputs: [] },
     ],
   };
 }

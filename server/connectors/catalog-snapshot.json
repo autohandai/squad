@@ -1,5 +1,5 @@
 {
-  "takenAt": "2026-11-17",
+  "takenAt": "2026-12-09",
   "source": "https://registry.modelcontextprotocol.io/v0/servers",
   "servers": [
     {
@@ -41,11 +41,11 @@
         "url": "https://github.com/github/github-mcp-server",
         "source": "github"
       },
-      "version": "2.2.0",
+      "version": "2.3.0",
       "packages": [
         {
           "registryType": "oci",
-          "identifier": "ghcr.io/github/github-mcp-server:2.2.0",
+          "identifier": "ghcr.io/github/github-mcp-server:2.3.0",
           "transport": {
             "type": "stdio"
           },
@@ -128,9 +128,8 @@
     {
       "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
       "name": "com.notion/mcp",
-      "description": "Official Notion MCP server",
-      "repository": {},
-      "version": "1.0.1",
+      "description": "Notion's official MCP server: search, read, and update your Notion workspace from AI tools.",
+      "version": "1.2.0",
       "remotes": [
         {
           "type": "streamable-http",
@@ -201,7 +200,7 @@
         "source": "github",
         "subfolder": "packages/mcp-server-supabase"
       },
-      "version": "0.17.0",
+      "version": "0.21.0",
       "websiteUrl": "https://supabase.com/mcp",
       "icons": [
         {
@@ -259,7 +258,7 @@
           "registryType": "npm",
           "registryBaseUrl": "https://registry.npmjs.org",
           "identifier": "@supabase/mcp-server-supabase",
-          "version": "0.17.0",
+          "version": "0.21.0",
           "runtimeHint": "npx",
           "transport": {
             "type": "stdio"
@@ -667,7 +666,7 @@
         "url": "https://github.com/upstash/context7",
         "source": "github"
       },
-      "version": "4.7.1",
+      "version": "4.9.8",
       "websiteUrl": "https://context7.com",
       "icons": [
         {
@@ -679,7 +678,7 @@
         {
           "registryType": "npm",
           "identifier": "@upstash/context7-mcp",
-          "version": "4.7.1",
+          "version": "4.9.8",
           "transport": {
             "type": "stdio"
           },
@@ -693,9 +692,9 @@
         },
         {
           "registryType": "mcpb",
-          "identifier": "https://github.com/upstash/context7/releases/download/mcpb-v4.7.1/context7.mcpb",
-          "version": "4.7.1",
-          "fileSha256": "ef9cc2fe8fec31f11c86ca3cdc1e02b8713f8537b1b270fdff358227502ee790",
+          "identifier": "https://github.com/upstash/context7/releases/download/mcpb-v4.9.8/context7.mcpb",
+          "version": "4.9.8",
+          "fileSha256": "6b95afde68ac0b6c712103e4212fc7c0bb1fa1c779c2637db83dde594b584f3f",
           "transport": {
             "type": "stdio"
           },
@@ -730,15 +729,235 @@
         "url": "https://github.com/microsoft/playwright-mcp",
         "source": "github"
       },
-      "version": "0.0.85",
+      "version": "0.0.86",
       "packages": [
         {
           "registryType": "npm",
           "identifier": "@playwright/mcp",
-          "version": "0.0.85",
+          "version": "0.0.86",
           "transport": {
             "type": "stdio"
           }
+        }
+      ]
+    },
+    {
+      "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+      "name": "io.github.getsentry/sentry-mcp",
+      "description": "MCP server for Sentry - error monitoring, issue tracking, and debugging for AI assistants",
+      "title": "Sentry",
+      "repository": {
+        "url": "https://github.com/getsentry/toolkit",
+        "source": "github",
+        "subfolder": "packages/mcp-server"
+      },
+      "version": "4.7.0",
+      "websiteUrl": "https://mcp.sentry.dev",
+      "icons": [
+        {
+          "src": "https://mcp.sentry.dev/sentry-icon.png",
+          "mimeType": "image/png",
+          "sizes": [
+            "256x256"
+          ]
+        }
+      ],
+      "packages": [
+        {
+          "registryType": "npm",
+          "identifier": "@sentry/mcp-server",
+          "version": "4.7.0",
+          "transport": {
+            "type": "stdio"
+          },
+          "environmentVariables": [
+            {
+              "description": "Sentry auth token. Optional after `npx -y @sentry/mcp-server auth login`.",
+              "format": "string",
+              "isSecret": true,
+              "name": "SENTRY_AUTH_TOKEN"
+            },
+            {
+              "description": "Self-hosted Sentry hostname or URL. Takes precedence over SENTRY_URL. Defaults to sentry.io.",
+              "format": "string",
+              "name": "SENTRY_HOST"
+            },
+            {
+              "description": "Self-hosted Sentry URL, such as https://sentry.example.com. Defaults to sentry.io.",
+              "format": "string",
+              "name": "SENTRY_URL"
+            }
+          ]
+        }
+      ],
+      "remotes": [
+        {
+          "type": "streamable-http",
+          "url": "https://mcp.sentry.dev/mcp"
+        }
+      ]
+    },
+    {
+      "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+      "name": "io.github.ChromeDevTools/chrome-devtools-mcp",
+      "description": "MCP server for Chrome DevTools",
+      "title": "Chrome DevTools MCP",
+      "repository": {
+        "url": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+        "source": "github"
+      },
+      "version": "1.15.0",
+      "packages": [
+        {
+          "registryType": "npm",
+          "registryBaseUrl": "https://registry.npmjs.org",
+          "identifier": "chrome-devtools-mcp",
+          "version": "1.15.0",
+          "transport": {
+            "type": "stdio"
+          }
+        }
+      ]
+    },
+    {
+      "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+      "name": "com.neon/mcp",
+      "description": "Official Neon MCP server for managing Neon projects and Lakebase Postgres databases.",
+      "title": "Neon",
+      "repository": {
+        "url": "https://github.com/neondatabase/mcp-server-neon",
+        "source": "github"
+      },
+      "version": "2.0.0",
+      "websiteUrl": "https://neon.com/docs/ai/neon-mcp-server",
+      "icons": [
+        {
+          "src": "https://neon.com/brand/neon-logomark-light-color.svg",
+          "mimeType": "image/svg+xml",
+          "sizes": [
+            "any"
+          ],
+          "theme": "light"
+        },
+        {
+          "src": "https://neon.com/brand/neon-logomark-dark-color.svg",
+          "mimeType": "image/svg+xml",
+          "sizes": [
+            "any"
+          ],
+          "theme": "dark"
+        }
+      ],
+      "remotes": [
+        {
+          "type": "streamable-http",
+          "url": "https://mcp.neon.tech/mcp",
+          "headers": [
+            {
+              "description": "Optional Bearer token with a Neon API key.",
+              "isSecret": true,
+              "name": "Authorization"
+            },
+            {
+              "description": "Optional header to enable read-only mode for tool filtering.",
+              "format": "boolean",
+              "default": "false",
+              "name": "x-read-only"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+      "name": "io.prisma/mcp",
+      "description": "Manage Prisma Postgres and existing Prisma Compute apps. Requires sign-in; does not upload code.",
+      "title": "Prisma Postgres and Prisma Compute",
+      "version": "1.1.0",
+      "websiteUrl": "https://www.prisma.io/docs/ai/tools/mcp-server",
+      "remotes": [
+        {
+          "type": "streamable-http",
+          "url": "https://mcp.prisma.io/mcp",
+          "headers": [
+            {
+              "description": "Optional. Clients with MCP OAuth sign in with a Prisma account at auth.prisma.io instead.",
+              "isSecret": true,
+              "name": "Authorization"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+      "name": "com.posthog/mcp",
+      "description": "Query analytics, manage feature flags and experiments, and investigate errors in PostHog.",
+      "title": "PostHog",
+      "repository": {
+        "url": "https://github.com/PostHog/posthog",
+        "source": "github",
+        "id": "235901813",
+        "subfolder": "services/mcp"
+      },
+      "version": "1.0.0",
+      "websiteUrl": "https://posthog.com/docs/model-context-protocol",
+      "icons": [
+        {
+          "src": "https://brand.posthog.com/logo/posthog-logomark-square.svg",
+          "mimeType": "image/svg+xml",
+          "sizes": [
+            "any"
+          ],
+          "theme": "light"
+        },
+        {
+          "src": "https://brand.posthog.com/logo/posthog-logomark-square.png",
+          "mimeType": "image/png",
+          "sizes": [
+            "1600x1600"
+          ],
+          "theme": "light"
+        },
+        {
+          "src": "https://brand.posthog.com/logo/posthog-logomark-square-white.svg",
+          "mimeType": "image/svg+xml",
+          "sizes": [
+            "any"
+          ],
+          "theme": "dark"
+        },
+        {
+          "src": "https://brand.posthog.com/logo/posthog-logomark-square-white.png",
+          "mimeType": "image/png",
+          "sizes": [
+            "1600x1600"
+          ],
+          "theme": "dark"
+        }
+      ],
+      "remotes": [
+        {
+          "type": "streamable-http",
+          "url": "https://mcp.posthog.com/mcp"
+        }
+      ]
+    },
+    {
+      "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+      "name": "com.microsoft/microsoft-learn-mcp",
+      "description": "Official Microsoft Learn MCP Server – real-time, trusted docs & code samples for AI and LLMs.",
+      "title": "Microsoft Learn MCP",
+      "repository": {
+        "url": "https://github.com/MicrosoftDocs/mcp",
+        "source": "github"
+      },
+      "version": "1.0.0",
+      "websiteUrl": "https://github.com/MicrosoftDocs/mcp",
+      "remotes": [
+        {
+          "type": "streamable-http",
+          "url": "https://learn.microsoft.com/api/mcp"
         }
       ]
     }

@@ -164,11 +164,21 @@ try {
   assert.deepEqual(catalogue.slice(0, 3).map((item) => item.title), ['Gmail', 'Google Drive', 'Google Calendar'], 'Squad\'s Google connectors lead');
   assert.deepEqual(catalogue.slice(0, 3).map((item) => item.logo), ['gmail', 'googledrive', 'googlecalendar'], 'with their brand marks');
   assert.ok(catalogue.some((item) => item.name === 'com.notion/mcp' && item.title === 'Notion' && item.logo === 'notion'), 'the featured Notion entry uses Squad\'s wording and mark');
+  for (const [id, title] of [['netlify', 'Netlify'], ['expo', 'Expo']]) {
+    assert.ok(catalogue.some(item => item.name === `squad/${id}` && item.title === title));
+    const detail = await bridge.api(`/api/connectors/catalog/entry?catalogId=${id}`);
+    assert.equal(detail.data.options[0].label, `Sign in with ${title}`);
+  }
   assert.ok(!catalogue.some((item) => item.name === 'io.example/floating'), 'an unpinned package is never offered');
   assert.match(await text(), /Custom connector/);
   await browser.screenshot(join(shots, 'connectors-catalogue-1280.png'));
 
   step('search');
+  await browser.fill('input[aria-label="Search connectors"]', 'Netlify');
+  await until(() => evaluate(`document.querySelectorAll('[data-testid=catalog-row]').length === 1 && !!document.querySelector('[data-catalog-name="squad/netlify"]')`), 'search finds Netlify without a registry entry');
+  await clickIn('document', 'Add Netlify');
+  await until(() => evaluate(`${installDialog}?.innerText.includes('https://mcp.netlify.com/mcp')`), 'Netlify install option');
+  await clickIn(installDialog, 'Cancel');
   await browser.fill('input[aria-label="Search connectors"]', 'keyed');
   await until(async () => (await evaluate(`[...document.querySelectorAll('[data-testid=catalog-row]')].map((item) => item.dataset.catalogName).join(',')`)) === 'io.example/keyed', 'search narrows to the keyed server');
   await browser.fill('input[aria-label="Search connectors"]', '');

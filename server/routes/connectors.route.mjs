@@ -21,7 +21,7 @@ import { probeHttp, probeStdio } from '../connectors/probe.mjs';
 import { boundedError } from '../connectors/framing.mjs';
 import { connectorHealth } from '../connectors/health.mjs';
 import { buildDefinition, compareVersions, listing, packageReference } from '../connectors/registry.mjs';
-import { CLOUDFLARE_ENTRIES, COMPOSIO_REGISTRY_NAME, FEATURED, GOOGLE_ENTRIES, cloudflareEntry, cloudflareListing, googleEntry, googleListing } from '../connectors/catalog.mjs';
+import { HOSTED_ENTRIES, COMPOSIO_REGISTRY_NAME, FEATURED, GOOGLE_ENTRIES, hostedEntry, hostedListing, googleEntry, googleListing } from '../connectors/catalog.mjs';
 import { findExecutable, guiSafePath } from '../harness/discovery.mjs';
 
 export const name = 'connectors';
@@ -178,9 +178,8 @@ async function catalogue(ctx, url) {
   try { page = await ctx.connectorRegistry.browse({ search, cursor, installed, runtimes }); }
   catch (error) { page = { items: [], nextCursor: null, source: 'offline', notice: error.message }; }
   void checkUpdates(ctx, { onlyIfDue: true }).catch(() => {});
-  // Cloudflare's official servers (ADR-0270) after Google's, before the registry.
-  const cloudflare = !cursor ? CLOUDFLARE_ENTRIES.filter((entry) => !search || `${entry.title} ${entry.description} cloudflare`.toLowerCase().includes(search.toLowerCase())).map((entry) => cloudflareListing(entry, { installed })) : [];
-  return { ...page, items: [...google, ...cloudflare, ...page.items] };
+  const hosted = !cursor ? HOSTED_ENTRIES.filter((entry) => !search || `${entry.title} ${entry.description} ${entry.provider}`.toLowerCase().includes(search.toLowerCase())).map((entry) => hostedListing(entry, { installed })) : [];
+  return { ...page, items: [...google, ...hosted, ...page.items] };
 }
 
 let lastUpdateCheck = 0;
@@ -237,14 +236,13 @@ async function install(ctx, input) {
   const catalogId = String(input?.catalogId || '');
   const option = String(input?.option || '');
   const google = googleEntry(catalogId);
-  const cloudflare = cloudflareEntry(catalogId);
+  const hosted = hostedEntry(catalogId);
   let result;
-  if (cloudflare) {
-    // A hosted Cloudflare server: sign in with Cloudflare through MCP OAuth (ADR-0270).
-    const definition = { name: cloudflare.title, kind: 'url', url: cloudflare.url, transport: 'http', headers: [], description: cloudflare.description };
+  if (hosted) {
+    const definition = { name: hosted.title, kind: 'url', url: hosted.url, transport: 'http', headers: [], description: hosted.description };
     const found = await ctx.connectorOAuth.discover(definition.url, {}).catch(() => ({ required: false }));
     definition.oauthRequired = found.required === true;
-    result = await store.install(definition, { catalogId: cloudflare.id });
+    result = await store.install(definition, { catalogId: hosted.id });
     if (definition.oauthRequired && !result.connector.oauth) await store.setOAuth(result.connector.id, {}, (next) => { next.mode = 'dcr'; next.status = 'signed-out'; });
   } else if (google && option === 'google') {
     result = await store.install({ kind: 'google', product: google.product, name: google.title, description: google.description }, { catalogId });
@@ -359,6 +357,8 @@ export async function handle(req, res, url, ctx) {
       const google = googleEntry(String(url.searchParams.get('catalogId') || ''));
       const installed = await store.list();
       if (google) { ok(googleListing(google, { installed, googleClientReady: Boolean(await store.googleClientPublic()) || Boolean(buildGoogleClientId(ctx)) })); return true; }
+      const hosted = hostedEntry(url.searchParams.get('catalogId'));
+      if (hosted) { ok(hostedListing(hosted, { installed })); return true; }
       const server = await ctx.connectorRegistry.lookup(String(url.searchParams.get('name') || ''));
       const row = listing(server, { installed, runtimes: packageRuntimes(), featured: FEATURED.find((entry) => entry.registryName === server.name) || null });
       if (!row) throw fail('Squad can\'t install this server: the registry lists no package or address it can run.', 422);
