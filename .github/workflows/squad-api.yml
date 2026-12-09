@@ -90,7 +90,7 @@ jobs:
       SQUAD_API_DATABASE_ID: ${{ vars.SQUAD_API_DATABASE_ID }}
       # The marketplace's own database and agent email sending (ADR-0246,
       # ADR-0267); without them a deploy drops those routes.
-      SQUAD_MARKETPLACE_DATABASE_ID: ${{ vars.SQUAD_MARKETPLACE_DATABASE_ID }}
+      SQUAD_DATABASE_ID: ${{ vars.SQUAD_DATABASE_ID }}
       SQUAD_EMAIL_SENDING: "1"
       SQUAD_RELEASE_PUBLISHER_TOKEN: ${{ secrets.SQUAD_RELEASE_PUBLISHER_TOKEN }}
     steps:
@@ -108,6 +108,7 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
           test -n "$SQUAD_API_DATABASE_ID"
+          test -n "$SQUAD_DATABASE_ID"
           test -n "$SQUAD_RELEASE_PUBLISHER_TOKEN"
       - name: Apply Squad database migrations
         run: node_modules/.bin/cf d1 migrations apply "$SQUAD_API_DATABASE_ID" --dir migrations

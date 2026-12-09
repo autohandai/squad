@@ -10,6 +10,8 @@ list to the section for that version.
 
 ## [Unreleased]
 
+- Squad marketplace listings and desktop download counters share the dedicated Squad database.
+
 ### Added
 
 - **See your Squad on your Autohand account.** Your profile at autohand.ai, the platform page and the account menu list the members in your Squad and in your teams' Squads, with Remove from account. Members you added from the marketplace now tell your account which listing they came from, so the profile can link back to it (ADR-0332).
