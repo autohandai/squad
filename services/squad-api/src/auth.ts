@@ -31,6 +31,25 @@ export async function verifyIdentity(identityToken: string, env: Env): Promise<z
   requireValue(!["suspended", "disabled", "deleted"].includes(identity.profile.status || ""), 403, "identity_disabled", "This account is unavailable.");
   return identity.profile;
 }
+async function upsertIdentity(env: Env, profile: z.infer<typeof profileSchema>["profile"], now = new Date()) {
+  const issuer = new URL(env.IDENTITY_ORIGIN).origin;
+  await env.DB.prepare(`INSERT INTO identities(id,issuer,subject,email,display_name,created_at) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(issuer,subject) DO UPDATE SET email=excluded.email, display_name=excluded.display_name`)
+    .bind(crypto.randomUUID(), issuer, profile.id, profile.email.toLowerCase(), profile.name || profile.email, now.toISOString()).run();
+  const user = await env.DB.prepare("SELECT id,email,display_name AS displayName FROM identities WHERE issuer=? AND subject=?")
+    .bind(issuer, profile.id).first<{ id: string; email: string; displayName: string }>();
+  requireValue(user, 503, "session_unavailable", "Squad could not create a session.");
+  return user;
+}
+
+/* The person an Autohand credential names, as a principal, without a Squad
+   session: for a server that holds that credential (ADR-0332). */
+export async function identityPrincipal(identityToken: string, env: Env): Promise<{ user: Principal; profile: z.infer<typeof profileSchema>["profile"] }> {
+  const profile = await verifyIdentity(identityToken, env);
+  const user = await upsertIdentity(env, profile);
+  return { profile, user: { id: user.id, issuer: new URL(env.IDENTITY_ORIGIN).origin, subject: profile.id, email: user.email, displayName: user.displayName, sessionId: "" } };
+}
+
 export async function exchangeIdentity(request: Request, env: Env): Promise<Response> {
   const input = await body(request, z.object({ identityToken: z.string().min(1).max(8192), deviceName: z.string().trim().min(1).max(120) }).strict(), 12_000);
   const now = new Date();
@@ -40,14 +59,8 @@ export async function exchangeIdentity(request: Request, env: Env): Promise<Resp
     ON CONFLICT(bucket) DO UPDATE SET count=count+1 WHERE count<30`).bind(bucket, new Date(now.getTime() + 120_000).toISOString()).run();
   requireValue(admitted.meta.changes, 429, "too_many_attempts", "Too many sign-in attempts. Try again shortly.");
   const profile = await verifyIdentity(input.identityToken, env);
-  const issuer = new URL(env.IDENTITY_ORIGIN).origin;
+  const user = await upsertIdentity(env, profile, now);
   const stamp = now.toISOString();
-  await env.DB.prepare(`INSERT INTO identities(id,issuer,subject,email,display_name,created_at) VALUES (?,?,?,?,?,?)
-    ON CONFLICT(issuer,subject) DO UPDATE SET email=excluded.email, display_name=excluded.display_name`)
-    .bind(crypto.randomUUID(), issuer, profile.id, profile.email.toLowerCase(), profile.name || profile.email, stamp).run();
-  const user = await env.DB.prepare("SELECT id,email,display_name AS displayName FROM identities WHERE issuer=? AND subject=?")
-    .bind(issuer, profile.id).first<{ id: string; email: string; displayName: string }>();
-  requireValue(user, 503, "session_unavailable", "Squad could not create a session.");
   const sessionToken = token("ss_");
   const expiresAt = new Date(now.getTime() + 24 * 60 * 60_000).toISOString();
   const sessionId = crypto.randomUUID();

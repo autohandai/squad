@@ -14,12 +14,12 @@ export interface OwnerAccess { owner: Owner; key: string; label: string; role: "
 export const personalOwner = (user: Principal): Owner => ({ kind: "user", issuer: user.issuer, id: user.subject });
 export const ownerKey = (owner: Owner): Promise<string> => digest(JSON.stringify([owner.issuer, owner.kind, owner.id]));
 
-export async function availableOwners(request: Request, env: Env, user: Principal): Promise<OwnerAccess[]> {
+export async function availableOwners(request: Request, env: Env, user: Principal, verified?: { id: string }): Promise<OwnerAccess[]> {
   const own = personalOwner(user);
   const result: OwnerAccess[] = [{ owner: own, key: await ownerKey(own), label: user.displayName || user.email, role: "owner", canWrite: true }];
   const identity = request.headers.get("x-autohand-identity");
   if (!identity) return result;
-  const profile = await verifyIdentity(identity, env);
+  const profile = verified || await verifyIdentity(identity, env);
   requireValue(new URL(env.IDENTITY_ORIGIN).origin === user.issuer && profile.id === user.subject, 401, "identity_mismatch", "The Autohand credential belongs to another signed-in account.");
   let response: Response;
   try { response = await fetch(new URL("/v1/accounts", env.IDENTITY_ORIGIN), {

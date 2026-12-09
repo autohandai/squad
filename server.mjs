@@ -42,6 +42,7 @@ import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
 import { createSquadCloud } from "./server/squad-cloud/service.mjs";
 import { createProfileCloud } from "./server/squad-cloud/profiles.mjs";
+import { IMPORTS_FILE as MARKETPLACE_IMPORTS_FILE } from "./server/marketplace/service.mjs";
 import { createBridgeClient } from "./server/control-plane/runtime.mjs";
 import { birdFromAvatar } from "./src/lib/bird-cast.js";
 import { voiceById } from "./src/lib/member-voice.js";
@@ -773,20 +774,30 @@ const profileCloud = createProfileCloud({
   readIdentityToken: () => { const auth = readAutohandAuth(userConfigPath); return autohandAuthUsable(auth) ? auth.token : ""; },
   readOwner: () => privateOwnerContext.owner && privateOwnerContext.actor && privateOwnerContext.canWrite
     ? { kind: privateOwnerContext.owner.kind, id: privateOwnerContext.owner.id, issuer: privateOwnerContext.owner.issuer, actorId: privateOwnerContext.actor.id } : null,
-  members: async () => Object.entries((await readChannelsState())?.agentChannelAccess || {})
+  members: async () => {
+    // Which marketplace listing each member came from (ADR-0332); a team
+    // import names every member it added.
+    const sources = new Map();
+    for (const entry of (await readOptionalJsonFile(join(squadStateDir, MARKETPLACE_IMPORTS_FILE)).catch(() => null))?.imports || []) {
+      if (entry?.source !== "marketplace" || !entry.listingId) continue;
+      for (const memberId of [entry.memberId, ...(entry.memberIds || [])]) sources.set(memberId, { listingId: entry.listingId, version: entry.version, kind: entry.kind });
+    }
+    return Object.entries((await readChannelsState())?.agentChannelAccess || {})
     .filter(([id, access]) => !isUtilityAgent(id) && access?.agent && !access.removed)
     .map(([id, access]) => ({ id, revision: memberProfileRevision(access.agent), profile: {
       name: access.agent.name || id, role: access.agent.role, description: access.agent.description, instructions: access.agent.instructions,
       personality: personalityFromFile(access.agent.profileFiles?.find(file => file.section === "persona")?.content),
       skills: access.agent.skills || [], avatar: birdFromAvatar(access.agent.avatar), voice: voiceById(access.agent.voice)?.name || "",
-    } })),
+      source: sources.get(id),
+    } }));
+  },
   apply: async (id, changes, expectedRevision) => {
     const { avatar, ...fields } = changes;
     if (Object.keys(fields).length) await profileBridge().patch(`/api/control-plane/members/${encodeURIComponent(id)}`, { ...fields, expectedRevision });
     if (avatar) await profileAvatar(id, avatar);
   },
   create: async (cloudId, profile) => {
-    const { avatar, skills, voice, ...fields } = profile;
+    const { avatar, skills, voice, source: _source, ...fields } = profile;
     const body = { request_id: `cloud-profile:${cloudId}:${Date.now()}`, ...fields, ...(voice ? { voice } : {}) };
     let created;
     try { created = await profileBridge().post("/api/control-plane/members", { ...body, skills }); }

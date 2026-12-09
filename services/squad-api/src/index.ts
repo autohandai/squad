@@ -8,6 +8,7 @@ import { releaseRoutes } from "./releases.js";
 import { idSchema, nameSchema } from "./schema.js";
 import { agentRoutes } from "./agents.js";
 import { profileRoutes } from "./profiles.js";
+import { accountMemberRoutes } from "./account-members.js";
 import { availableOwners } from "./owners.js";
 import { backupJsonSchema } from "@autohand/squad-portable";
 import { mobileRelayRoutes, publicMobileRelay } from "./mobile-relay.js";
@@ -22,6 +23,7 @@ async function route(request: Request, env: Env, url: URL, ctx: ExecutionContext
   if (url.pathname === "/v1/auth/exchange" && request.method === "POST") return exchangeIdentity(request, env);
   const phone = await publicMobileRelay(request, env, url, ctx); if (phone) return phone;
   const marketplace = await publicMarketplaceRoutes(request, env, url); if (marketplace) return marketplace;
+  const account = await accountMemberRoutes(request, env, url); if (account) return account;
   const user = await authenticate(request, env);
   const publishing = await publisherMarketplaceRoutes(request, env, user, url); if (publishing) return publishing;
   const relay = await mobileRelayRoutes(request, env, user, url, ctx); if (relay) return relay;

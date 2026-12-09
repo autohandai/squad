@@ -13,6 +13,7 @@ list to the section for that version.
 ### Added
 
 - Find Sentry, Chrome DevTools, Neon, Prisma Postgres, PostHog and Microsoft Learn in the featured connector list. Add Netlify and Expo directly from the same picker and sign in with your account.
+- **See your Squad on your Autohand account.** Your profile at autohand.ai, the platform page and the account menu list the members in your Squad and in your teams' Squads, with Remove from account. Members you added from the marketplace now tell your account which listing they came from, so the profile can link back to it (ADR-0332).
 
 ## [0.1.27] - 2026-12-07
 
