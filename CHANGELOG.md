@@ -10,7 +10,8 @@ list to the section for that version.
 
 ## [Unreleased]
 
-- Squad marketplace listings and desktop download counters share the dedicated Squad database.
+- Squad marketplace listings and desktop download counters share the dedicated Squad database (ADR-0333).
+- `services/squad-api/wrangler.migrations.json` applies control-plane migrations by hand: `npx wrangler d1 migrations apply squad-control-plane --remote -c wrangler.migrations.json`.
 
 ### Added
 

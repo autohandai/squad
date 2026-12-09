@@ -1,0 +1,11 @@
+{
+  "name": "squad-api-migrations",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "squad-control-plane",
+      "database_id": "f645a0be-040b-4a69-ad69-6bdd5a92eef1",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
