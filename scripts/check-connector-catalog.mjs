@@ -9,6 +9,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { buildDefinition, compareVersions, createRegistry, installOptions, packageReference, sanitizeServer } from '../server/connectors/registry.mjs';
+import { FEATURED } from '../server/connectors/catalog.mjs';
 import { connectorHealth, plainError } from '../server/connectors/health.mjs';
 
 const root = resolve(new URL('..', import.meta.url).pathname);
@@ -20,6 +21,10 @@ const throwsStatus = (operation, pattern, status = 400) => assert.throws(operati
 const covered = [];
 
 try {
+  for (const entry of FEATURED) {
+    const server = sanitizeServer(raw(entry.registryName));
+    assert.ok(installOptions(server).length, `bundled ${entry.title} has an install option`);
+  }
   // ------------------------------------------------------------ sanitizeServer
   for (const name of ['', 'noslash', 'a/b/c', 'a b/c', 'org/', '/name', 'org/<script>', `${'a'.repeat(121)}/x`, 'org/na me']) {
     assert.equal(sanitizeServer({ name, remotes: [{ type: 'streamable-http', url: 'https://ok.example/mcp' }] }), null, `name ${JSON.stringify(name)} refused`);
@@ -86,14 +91,14 @@ try {
   // ----------------------------------------------------------- installOptions
   const github = sanitizeServer(raw(GITHUB)), supabase = sanitizeServer(raw(SUPABASE)), context7 = sanitizeServer(raw(CONTEXT7)), linear = sanitizeServer(raw(LINEAR)), cloudflare = sanitizeServer(raw(CLOUDFLARE));
   const ctxOptions = installOptions(context7);
-  assert.deepEqual(ctxOptions.map((option) => [option.id, option.kind, option.command || option.transport, option.detail]), [['package:0', 'npm', 'npx', '@upstash/context7-mcp@4.7.1'], ['remote:0', 'remote', 'http', 'https://mcp.context7.com/mcp']], 'the mcpb package is skipped, npm and the hosted option remain');
+  assert.deepEqual(ctxOptions.map((option) => [option.id, option.kind, option.command || option.transport, option.detail]), [['package:0', 'npm', 'npx', `@upstash/context7-mcp@${context7.version}`], ['remote:0', 'remote', 'http', 'https://mcp.context7.com/mcp']], 'the mcpb package is skipped, npm and the hosted option remain');
   assert.deepEqual(ctxOptions[0].inputs.map((input) => [input.key, input.target, input.secret, input.required]), [['CONTEXT7_API_KEY', 'env', true, false]], 'secret flag comes from the env var');
   assert.deepEqual(ctxOptions[1].inputs.map((input) => [input.key, input.target, input.secret]), [['Authorization', 'header', true]]);
   const missingNode = installOptions(context7, { npx: false });
   assert.equal(missingNode[0].available, false); assert.equal(missingNode[0].needs, 'Node.js (npx)'); assert.equal(missingNode[1].available, true);
   const ghOptions = installOptions(github, { docker: false });
   assert.deepEqual(ghOptions.map((option) => [option.kind, option.available, option.needs]), [['oci', false, 'Docker'], ['remote', true, '']]);
-  assert.equal(ghOptions[0].detail, 'ghcr.io/github/github-mcp-server:2.2.0');
+  assert.equal(ghOptions[0].detail, `ghcr.io/github/github-mcp-server:${github.version}`);
   assert.deepEqual(ghOptions[0].inputs.map((input) => [input.key, input.target, input.secret]), [['token', 'arg', true]], 'GITHUB_PERSONAL_ACCESS_TOKEN={token} asks for the token only');
   const cfOptions = installOptions(cloudflare);
   assert.equal(cfOptions.length, 1, 'thirty Cloudflare remotes collapse to one hosted option');
@@ -125,23 +130,23 @@ try {
 
   // ----------------------------------------------------------- buildDefinition
   const ctxDef = buildDefinition(context7, 'package:0', { CONTEXT7_API_KEY: '  ctx7sk-secret-1  ' });
-  assert.deepEqual([ctxDef.kind, ctxDef.command, ctxDef.args], ['stdio', 'npx', ['-y', '@upstash/context7-mcp@4.7.1']]);
+  assert.deepEqual([ctxDef.kind, ctxDef.command, ctxDef.args], ['stdio', 'npx', ['-y', `@upstash/context7-mcp@${context7.version}`]]);
   assert.deepEqual(ctxDef.env, [{ key: 'CONTEXT7_API_KEY', value: 'ctx7sk-secret-1', secret: true }]);
-  assert.deepEqual(ctxDef.registry, { name: CONTEXT7, version: '4.7.1', option: 'package:0' });
+  assert.deepEqual(ctxDef.registry, { name: CONTEXT7, version: context7.version, option: 'package:0' });
   assert.deepEqual(buildDefinition(multi, 'package:3').args, ['mcp-server-time==2025.1.1']);
   assert.deepEqual(buildDefinition(multi, 'package:4').args, ['Contoso.Mcp@1.2.3', '--yes']);
   throwsStatus(() => buildDefinition(supabase, 'package:0', {}), /SUPABASE_ACCESS_TOKEN is required/);
   const sbDef = buildDefinition(supabase, 'package:0', { SUPABASE_ACCESS_TOKEN: 'sbp_secret_token' });
-  assert.deepEqual(sbDef.args, ['-y', '@supabase/mcp-server-supabase@0.17.0'], 'unfilled named arguments are left out, not passed as bare flags that swallow the package name');
-  assert.deepEqual(buildDefinition(supabase, 'package:0', { SUPABASE_ACCESS_TOKEN: 'sbp_secret_token', 'project-ref': 'abcd', 'read-only': 'true', features: 'database,docs' }).args, ['-y', '@supabase/mcp-server-supabase@0.17.0', '--project-ref', 'abcd', '--read-only', '--features', 'database,docs'], 'server flags listed as runtime arguments go after the package, where npx passes them on');
+  assert.deepEqual(sbDef.args, ['-y', `@supabase/mcp-server-supabase@${supabase.version}`], 'unfilled named arguments are left out, not passed as bare flags that swallow the package name');
+  assert.deepEqual(buildDefinition(supabase, 'package:0', { SUPABASE_ACCESS_TOKEN: 'sbp_secret_token', 'project-ref': 'abcd', 'read-only': 'true', features: 'database,docs' }).args, ['-y', `@supabase/mcp-server-supabase@${supabase.version}`, '--project-ref', 'abcd', '--read-only', '--features', 'database,docs'], 'server flags listed as runtime arguments go after the package, where npx passes them on');
   assert.ok(!buildDefinition(supabase, 'package:0', { SUPABASE_ACCESS_TOKEN: 'x', 'read-only': 'false' }).args.includes('--read-only'), 'a boolean flag set to false is left out');
   // Docker: a secret -e NAME=value becomes -e NAME plus a sealed env entry.
   const ghDocker = buildDefinition(github, 'package:0', { token: 'ghp_docker_secret_123' });
   assert.equal(ghDocker.command, 'docker');
-  assert.deepEqual(ghDocker.args, ['run', '-i', '--rm', '-p', '127.0.0.1:8085:8085', '-e', 'GITHUB_OAUTH_CALLBACK_PORT=8085', '-e', 'GITHUB_PERSONAL_ACCESS_TOKEN', 'ghcr.io/github/github-mcp-server:2.2.0']);
+  assert.deepEqual(ghDocker.args, ['run', '-i', '--rm', '-p', '127.0.0.1:8085:8085', '-e', 'GITHUB_OAUTH_CALLBACK_PORT=8085', '-e', 'GITHUB_PERSONAL_ACCESS_TOKEN', `ghcr.io/github/github-mcp-server:${github.version}`]);
   assert.deepEqual(ghDocker.env, [{ key: 'GITHUB_PERSONAL_ACCESS_TOKEN', value: 'ghp_docker_secret_123', secret: true }]);
   assert.ok(!JSON.stringify(ghDocker.args).includes('ghp_docker_secret_123'), 'the token never sits in the arguments');
-  assert.deepEqual(buildDefinition(github, 'package:0', {}).args, ['run', '-i', '--rm', '-p', '127.0.0.1:8085:8085', '-e', 'GITHUB_OAUTH_CALLBACK_PORT=8085', 'ghcr.io/github/github-mcp-server:2.2.0'], 'an optional token left empty drops its -e');
+  assert.deepEqual(buildDefinition(github, 'package:0', {}).args, ['run', '-i', '--rm', '-p', '127.0.0.1:8085:8085', '-e', 'GITHUB_OAUTH_CALLBACK_PORT=8085', `ghcr.io/github/github-mcp-server:${github.version}`], 'an optional token left empty drops its -e');
   const dockerEnv = buildDefinition(multi, 'package:5', { API_KEY: 'k-secret-docker' });
   assert.deepEqual(dockerEnv.args, ['run', '-i', '--rm', '-e', 'API_KEY', '-e', 'REGION', 'docker.io/example/mcp:3.1.0']);
   assert.deepEqual(dockerEnv.env, [{ key: 'API_KEY', value: 'k-secret-docker', secret: true }, { key: 'REGION', value: 'eu', secret: false }]);

@@ -10,6 +10,10 @@ list to the section for that version.
 
 ## [Unreleased]
 
+### Added
+
+- Find Sentry, Chrome DevTools, Neon, Prisma Postgres, PostHog and Microsoft Learn in the featured connector list. Add Netlify and Expo directly from the same picker and sign in with your account.
+
 ## [0.1.27] - 2026-12-07
 
 ### Added
