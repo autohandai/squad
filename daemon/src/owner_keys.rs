@@ -13,6 +13,7 @@
 //! member's shell, other macOS users and accidental calls.
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -31,9 +32,7 @@ impl std::fmt::Debug for OwnerKeys {
 
 fn random_hex() -> Result<String> {
     let mut bytes = [0_u8; 32];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut bytes))
-        .context("read random bytes")?;
+    getrandom::fill(&mut bytes).context("read random bytes")?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
@@ -614,6 +613,7 @@ mod tests {
     /// The client half of the signature test: a copy of this test binary,
     /// re-signed ad-hoc with an identifier, runs only this and prints what
     /// the daemon answered.
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore]
     fn owner_keys_client_helper() {

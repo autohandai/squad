@@ -22,7 +22,7 @@ export const GUARD_EXIT = 97;
 const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
 const preload = pathToFileURL(join(root, 'scripts/lib/hermetic-preload.mjs')).href;
 const ENGINE = /^(codex|claude|autohand|gemini|opencode|grok|cursor|copilot|goose|kimi|amp|aider|qwen|droid|pi|npx|uvx|bunx|pnpx)([-._].*)?$/i;
-const TOOLS = ['sh', 'bash', 'zsh', 'env', 'git', 'which', 'ps', 'lsof', 'uname', 'sw_vers', 'cat', 'ls', 'sleep', 'kill', 'df', 'id', 'hostname', 'true', 'false', 'echo', 'mkdir', 'rm', 'cp', 'mv', 'grep', 'sed', 'awk', 'tail', 'head', 'sqlite3', 'tar', 'unzip', 'ditto', 'plutil', 'sysctl', 'scutil', 'getconf', 'chmod', 'touch', 'date', 'xcrun', 'python3', 'mkfifo'];
+const TOOLS = ['sh', 'bash', 'zsh', 'env', 'git', 'which', 'ps', 'lsof', 'uname', 'sw_vers', 'cat', 'ls', 'sleep', 'kill', 'df', 'id', 'hostname', 'true', 'false', 'echo', 'mkdir', 'rm', 'cp', 'mv', 'grep', 'sed', 'awk', 'tail', 'head', 'sqlite3', 'tar', 'gzip', 'unzip', 'ditto', 'plutil', 'sysctl', 'scutil', 'getconf', 'chmod', 'touch', 'date', 'xcrun', 'python3', 'mkfifo'];
 const KEY = /(_API_KEY|_TOKEN|_SECRET|_PASSWORD)$/;
 // A check may set anything else, but these only to folders of its own.
 const FIXED = new Set(['HOME', 'PATH', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'NODE_OPTIONS', 'AUTOHAND_SQUAD_ENGINE_PATH_ONLY', 'AUTOHAND_HERMETIC_DIR', 'AUTOHAND_HERMETIC_TOOLS', 'AUTOHAND_SQUAD_BACKGROUND_WORK', 'AUTOHAND_SQUAD_CHECK_WORKSPACE_ROOT']);

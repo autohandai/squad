@@ -454,6 +454,7 @@ pub async fn run_daemon_with_paths(paths: StatePaths, overrides: ConfigOverrides
         web_restarts: Arc::new(AtomicU64::new(0)),
         owner_keys: start_owner_keys(&paths),
     });
+    #[cfg(unix)]
     if let Some(keys) = state.owner_keys.clone() {
         let starter_state = state.clone();
         let starter: crate::owner_keys::BridgeStarter = Arc::new(move |dev| {

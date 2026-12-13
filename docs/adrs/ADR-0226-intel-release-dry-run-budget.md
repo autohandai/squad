@@ -47,3 +47,11 @@ or source review alone is not a passing build.
 Local verification uses `node scripts/check-release-workflows.mjs` and
 `git diff --check`. Exact-head GitHub CI and its Intel packaging result are
 reported separately on the PR.
+
+## Allow the same time for the Intel runtime check
+
+In run 49102177045, job 151042715635 was cancelled in Build runtime
+binaries. The GitHub annotation records a 25 minute timeout. Extend the
+Intel runtime job alone to the existing 60 minute release allowance.
+A stalled job can occupy a runner longer. The timeout does not establish
+why compilation took that long or whether a packaging step works.

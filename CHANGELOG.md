@@ -23,6 +23,7 @@ list to the section for that version.
 
 ### Changed
 
+- Building the desktop app or native tray now requires Rust 1.92 or later. Both use the updated GTK bindings on Linux.
 - The channel picker shows member portraits, roles and project folders. It keeps the spelling of names like Tūī and Kōtare, and accepts unaccented typing. Narrow windows show the channel name above the tabs.
 - Quick Chat uses Autohand Sans and follows the selected skin. Members see shared work only within their allowed conversations.
 - Saved messages and thread history open from the local Squad service. Browser storage is reserved for settings, a small working copy of your roster and recovery data. See [Storage and recovery](docs/storage-and-recovery.md).
@@ -32,6 +33,8 @@ list to the section for that version.
 
 ### Fixed
 
+- Choosing an engine immediately after opening a member waits for the default voice to save. You no longer have to retry that first choice.
+- Windows can build the runtime without Unix socket support. The standalone Mac tray keeps an open menu stable during status updates.
 - A review can go back to the teammate who asked for it. Mention them in the reply. The coordinator’s final answer appears after the work it summarizes, with its own time.
 - Changing a member’s profile keeps its folder and permissions. A project supplied by an import becomes the working folder. The welcome message follows the current folder.
 - Skills opens after a member adds a skill through Self-improvement. Existing skill records keep their names.

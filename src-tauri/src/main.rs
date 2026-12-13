@@ -19,6 +19,7 @@ use autohand_squad_runtime::desktop_tray::{
     load_desktop_tray_model, refresh_account_usage, DesktopTrayModel,
 };
 use autohand_squad_runtime::gui_bootstrap::{run_desktop_bootstrap_with, BootstrapOutcome};
+use autohand_squad_runtime::tray_refresh;
 use autohand_squad_runtime::ui::{
     default_paths, feedback_route_for_paths, run_tray_action, TrayAction,
 };
@@ -49,7 +50,6 @@ mod share_services;
 mod system_reset;
 mod tray_art;
 mod tray_bridge;
-mod tray_refresh;
 mod update_swap;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
@@ -674,7 +674,7 @@ fn build_tray(app: &AppHandle, shell: Arc<Shell>) -> tauri::Result<()> {
             });
         match tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png")) {
             Ok(template) => {
-                builder = builder.icon(template).icon_as_template(true);
+                builder = builder.icon_templated(template);
             }
             Err(error) => eprintln!("tray template icon unavailable: {error}"),
         }
@@ -751,11 +751,9 @@ fn menu_bar_shown(shell: &Arc<Shell>, tray: &TrayIcon<Wry>, facts: &TrayFacts) {
             redraw
         };
         if redraw {
-            // Swapped in one main-thread turn, so the bar never draws the
-            // icon between the two calls; only on change, so no flicker.
+            // Update the image and template mode together to avoid flicker.
             if let Some(icon) = tray_art::squad_status_icon(facts.dot) {
-                let _ = tray.set_icon(Some(icon));
-                let _ = tray.set_icon_as_template(true);
+                let _ = tray.set_icon_templated(Some(icon));
             }
         }
         let members: Vec<(String, TrayIcon<Wry>)> = lock(&shell.member_trays)

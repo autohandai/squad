@@ -291,3 +291,13 @@ Use the regular hermetic environment for both Dreaming checks and pass only
 their specific overrides. Setup now depends on the shared launcher.
 `scripts/check-dreaming.mjs` and the Dreaming browser checks pass with
 the guard enabled.
+
+## Exercise compressed CLI archives on Linux
+
+Linux job 151042715811 reached checksum refusal and then timed out waiting
+for a verified CLI. The runtime opens a compressed tar archive. The isolated
+tool directory provided tar but omitted gzip, which GNU tar invokes for
+this archive. Include gzip among the linked system tools and report the
+last setup error when waiting for readiness. This adds one executable
+to fixture environments. The downloader and its checksum requirement stay
+unchanged. Local Mac runs use a different tar implementation.

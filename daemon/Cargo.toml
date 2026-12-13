@@ -2,7 +2,7 @@
 name = "autohand-squad-runtime"
 version = "0.1.28"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.92"
 license = "MIT"
 description = "Standalone Autohand Squad runtime and daemon"
 repository = "https://github.com/autohandai/squad"
@@ -43,21 +43,23 @@ anyhow = "1.0"
 dunce = "1.0"
 base64 = "0.23"
 clap = { version = "4.5", features = ["derive"] }
+getrandom = { version = "0.3", features = ["std"] }
 libc = "0.2"
 png = "0.17"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"
 reqwest = { version = "0.13", features = ["json", "blocking"] }
-tao = { version = "0.37", optional = true }
+tao = { version = "0.38", optional = true }
 tokio = { version = "1.41", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tray-icon = { version = "0.26", optional = true }
+tray-icon = { version = "0.27", optional = true }
 turbovec = "=1.1.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_SystemServices", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_IO", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSAttributedString", "NSString"] }

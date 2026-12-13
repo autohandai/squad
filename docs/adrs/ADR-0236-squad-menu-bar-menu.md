@@ -142,3 +142,12 @@ The native `tracking_defers_and_coalesces_menu_swaps` test pumps the AppKit
 tracking mode through three updates, then the default mode. Only the third
 snapshot was applied. This checks scheduling, without simulating a physical
 menu click in the installed app.
+
+## Share the deferral with the standalone tray
+
+The separate `daemon/src/native_tray.rs` refreshes every two seconds and
+could still replace the native menu on a timer. Put the run-loop helper
+and its native test in the shared runtime. Change the standalone tray's
+account action with its visible menu so the two stay in step. The pending
+snapshot retains the current tray until AppKit returns to its default mode.
+Other platforms still update immediately.

@@ -156,7 +156,7 @@ SHA-256 checksums in `checksums.txt` (`shasum -a 256 -c checksums.txt`).
 
 ## Build from source
 
-You need Git, Node.js 22.13 LTS or 24+, Bun 1.3.13, and Rust 1.90 or newer.
+You need Git, Node.js 22.13 LTS or 24+, Bun 1.3.13, and Rust 1.92 or newer.
 
 ```bash
 git clone https://github.com/autohandai/squad.git

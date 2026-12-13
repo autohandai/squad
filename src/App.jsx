@@ -7585,11 +7585,24 @@ function App({ initialData }) {
       if (!agent?.id || agent.removed || voiceById(agent.voice) || voicesSaved.current.has(agent.id) || !voices.get(agent.id)) continue;
       voicesSaved.current.add(agent.id);
       const voice = voices.get(agent.id);
-      // Only the voice, through the bridge's revision-checked member edit:
-      // sending the whole member would rewrite fields only the bridge holds.
-      api(`/api/control-plane/members/${encodeURIComponent(agent.id)}`, { method: "PATCH", body: JSON.stringify({ voice, expectedRevision: memberProfileRevision(agent) }) })
-        .then((saved) => setAgents((current) => current.map((item) => (item.id === agent.id && !voiceById(item.voice) ? { ...item, voice, profileRevision: saved?.revision ?? item.profileRevision } : item))))
-        .catch(() => { /* not on the bridge yet, or edited meanwhile: the default still applies, saved next launch */ });
+      // The first voice assignment is also a revisioned edit. Put it on
+      // the same queue as the engine picker. An acknowledgement can arrive
+      // after a click but before React has published the new revision.
+      const previous = memberAccessWritesRef.current.get(agent.id);
+      const entry = { member: previous?.member, promise: null };
+      entry.promise = (previous?.promise || Promise.resolve()).then(async () => {
+        const current = previous?.member || membersRef.current.find(item => item.id === agent.id);
+        if (!current || voiceById(current.voice)) return;
+        const saved = await api(`/api/control-plane/members/${encodeURIComponent(agent.id)}`, {
+          method: "PATCH", body: JSON.stringify({ voice, expectedRevision: memberProfileRevision(current) }),
+        });
+        // Forward just the confirmed revision. Holding a whole profile here
+        // could cover up a later edit received from a second window.
+        entry.voiceRevision = saved.revision;
+        setAgents(items => items.map(item => item.id === agent.id && !voiceById(item.voice) && memberProfileRevision(item) <= saved.revision
+          ? { ...item, voice, profileRevision: saved.revision } : item));
+      }).catch(() => { /* Another edit won. A missing default can be assigned on the next launch. */ });
+      memberAccessWritesRef.current.set(agent.id, entry);
     }
   }, [agents]);
 
@@ -7622,7 +7635,7 @@ function App({ initialData }) {
       if (!current) throw new Error("This teammate is no longer available.");
       const next = { ...current, ...patch };
       const profilePatch = Object.fromEntries(MEMBER_PROFILE_FIELDS.filter(key => key in patch).map(key => [key, patch[key]]));
-      const seen = Math.max(memberProfileRevision(previous?.member), memberProfileRevision(membersRef.current.find(member => member.id === agentId)));
+      const seen = Math.max(previous?.voiceRevision ?? 0, memberProfileRevision(previous?.member), memberProfileRevision(membersRef.current.find(member => member.id === agentId)));
       const remote = remoteByMemberRef.current?.[agentId];
       const readHere = () => (remote && remoteProfilesRef.current[agentId]?.url === remote.url ? remoteProfilesRef.current[agentId] : null);
       if (checkRevision && remote && !readHere()) {

@@ -35,7 +35,7 @@ state directory.
 
 ## Run from source
 
-Prerequisites: Git, Node.js 22.13 LTS or 24+, Bun 1.3.13, Rust 1.90+ with
+Prerequisites: Git, Node.js 22.13 LTS or 24+, Bun 1.3.13, Rust 1.92+ with
 `rustfmt`. See [SETUP_GUIDE.md](../SETUP_GUIDE.md) for Linux packages.
 
 Web-only loop, for React UI, copy, routes and bridge changes:

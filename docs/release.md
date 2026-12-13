@@ -9,6 +9,10 @@ This repo ships four release surfaces together:
 
 ## CI Gates
 
+The desktop check uses Rust 1.92.0 with locked dependencies. Keep the daemon
+and desktop lockfiles in sync when updating native libraries. Intel Mac
+runtime checks and release dry runs each allow 60 minutes for a cold build.
+
 Every pull request should pass:
 
 - Pinned Autohand SDK import and bundled CLI startup: `bun run check:sdk`

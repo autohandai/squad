@@ -24,6 +24,7 @@ pub mod squad_api;
 pub mod startup_ports;
 pub mod state;
 pub mod telemetry;
+pub mod tray_refresh;
 pub mod ui;
 
 pub const VERSION: &str = match option_env!("AUTOHAND_SQUAD_RELEASE_VERSION") {

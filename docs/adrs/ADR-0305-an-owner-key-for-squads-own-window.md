@@ -585,3 +585,13 @@ case recorded as open, (5) dreaming and recall rerun.
 - Not covered: Windows, Linux, portable, and any unsigned build.
 
 The OS sandbox around engines is the owner's decision; no work on it here.
+
+## Windows compilation in 0.1.28
+
+GitHub job 151042715871 failed with E0425. The call site of the Unix socket
+listener was compiled on Windows, even though the running daemon would
+never reach it there. Use the same platform condition as the listener.
+Compile the signed helper only for the Mac tests that launch it. Keep
+portable key generation tests enabled with `getrandom` in place of
+opening `/dev/urandom`. These changes do not introduce a Windows socket
+or change which platform can receive desktop keys.

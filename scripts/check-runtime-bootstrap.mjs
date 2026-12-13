@@ -117,7 +117,11 @@ globalThis.fetch=async(url,options)=>{
     await rm(bad);
     await Promise.all(Array.from({ length: 5 }, setup));
   }
-  const ready = await until(async () => { const data = await snapshot(); return data.available && data; }, 'verified managed CLI');
+  const ready = await until(async () => {
+    const data = await snapshot();
+    if (data.bootstrap?.phase === 'error') throw new Error(data.bootstrap.error || 'Runtime setup failed');
+    return data.available && data;
+  }, 'verified managed CLI');
   assert.equal(ready.autohandPath, installed);
   assert.equal(ready.autohandSource, 'managed');
   assert.equal(ready.version, PINNED_CLI);

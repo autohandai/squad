@@ -4,8 +4,11 @@ use crate::state::{
 };
 use crate::ui::{describe_tray, run_tray_action, run_tray_open_path, TrayAction, TraySnapshot};
 use anyhow::{Context, Result};
+use std::cell::Cell;
 use std::io::Cursor;
 use std::process::Stdio;
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -41,17 +44,20 @@ pub fn run_native_tray(paths: StatePaths, overrides: ConfigOverrides) -> Result<
     let mut event_loop = builder.build();
     configure_menu_bar_app(&mut event_loop);
     let proxy = event_loop.create_proxy();
-    MenuEvent::set_event_handler(Some(move |event| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |event| {
         let _ = proxy.send_event(UserEvent::Menu(event));
-    }));
+    })));
 
     let menu = build_menu(&first_snapshot)?;
-    let mut auth_action = auth_action_for_snapshot(&first_snapshot);
+    let auth_action = Rc::new(Cell::new(auth_action_for_snapshot(&first_snapshot)));
     let mut tray_builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu.clone()))
-        .with_tooltip("Autohand Squad")
-        .with_icon(tray_icon()?)
-        .with_icon_as_template(tray_icon_is_template());
+        .with_tooltip("Autohand Squad");
+    tray_builder = if tray_icon_is_template() {
+        tray_builder.with_icon_templated(tray_icon()?)
+    } else {
+        tray_builder.with_icon(tray_icon()?)
+    };
     if !cfg!(target_os = "macos") {
         tray_builder = tray_builder.with_title("Autohand Squad");
     }
@@ -66,10 +72,7 @@ pub fn run_native_tray(paths: StatePaths, overrides: ConfigOverrides) -> Result<
                 if let Ok(snapshot) =
                     runtime.block_on(describe_tray(paths.clone(), overrides.clone(), None))
                 {
-                    auth_action = auth_action_for_snapshot(&snapshot);
-                    if let Ok(menu) = build_menu(&snapshot) {
-                        tray.set_menu(Some(Box::new(menu)));
-                    }
+                    refresh_menu(&tray, &auth_action, snapshot);
                 }
             }
             Event::UserEvent(UserEvent::Menu(event)) => {
@@ -88,12 +91,9 @@ pub fn run_native_tray(paths: StatePaths, overrides: ConfigOverrides) -> Result<
                     if let Ok(snapshot) =
                         runtime.block_on(describe_tray(paths.clone(), overrides.clone(), None))
                     {
-                        auth_action = auth_action_for_snapshot(&snapshot);
-                        if let Ok(menu) = build_menu(&snapshot) {
-                            tray.set_menu(Some(Box::new(menu)));
-                        }
+                        refresh_menu(&tray, &auth_action, snapshot);
                     }
-                } else if let Some(action) = action_for_menu_id(id, auth_action) {
+                } else if let Some(action) = action_for_menu_id(id, auth_action.get()) {
                     let result = if action == TrayAction::RestartService {
                         match confirm_restart_service(&runtime, paths.clone(), overrides.clone()) {
                             Ok(true) => runtime.block_on(run_tray_action(
@@ -120,14 +120,27 @@ pub fn run_native_tray(paths: StatePaths, overrides: ConfigOverrides) -> Result<
                     if let Ok(snapshot) =
                         runtime.block_on(describe_tray(paths.clone(), overrides.clone(), None))
                     {
-                        auth_action = auth_action_for_snapshot(&snapshot);
-                        if let Ok(menu) = build_menu(&snapshot) {
-                            tray.set_menu(Some(Box::new(menu)));
-                        }
+                        refresh_menu(&tray, &auth_action, snapshot);
                     }
                 }
             }
             _ => {}
+        }
+    });
+}
+
+fn refresh_menu(
+    tray: &tray_icon::TrayIcon,
+    auth_action: &Rc<Cell<TrayAction>>,
+    snapshot: TraySnapshot,
+) {
+    let tray = tray.clone();
+    let auth_action = Rc::clone(auth_action);
+    crate::tray_refresh::when_idle(move || {
+        // Change the action together with its visible sign-in or sign-out label.
+        if let Ok(menu) = build_menu(&snapshot) {
+            tray.set_menu(Some(Box::new(menu)));
+            auth_action.set(auth_action_for_snapshot(&snapshot));
         }
     });
 }

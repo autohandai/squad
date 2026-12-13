@@ -62,6 +62,27 @@ try{
     await pickOption(text);
   };
 
+  // Hold the first default voice acknowledgement and its channel refresh.
+  // The first deliberate edit must follow that write, even before React
+  // has received the new profile revision.
+  await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{
+    if (sessionStorage.voiceTestStarted) return;
+    sessionStorage.voiceTestStarted = '1';
+    const original = window.fetch.bind(window);
+    let initial, held = true;
+    const pending = new Promise(resolve => { window.finishVoice = () => { held = false; resolve(); }; });
+    window.fetch = async (input, options = {}) => {
+      const path = new URL(typeof input === 'string' ? input : input.url, location.origin).pathname;
+      if (held && path === '/api/channels' && initial) return initial.clone();
+      const response = await original(input, options);
+      if (held && path === '/api/channels') initial = response.clone();
+      if (path === '/api/control-plane/members/${member.id}' && options.method === 'PATCH' && JSON.parse(options.body).voice) {
+        window.voiceCommitted = response.ok;
+        await pending;
+      }
+      return response;
+    };
+  })();` });
   await browser.navigate(bridge.origin+'/conversations/new?member='+member.id);
   await openMenu();
   const text=await browser.evaluate("document.querySelector('[data-slot=popover-content]').innerText");
@@ -70,6 +91,7 @@ try{
   assert.ok(!(await browser.evaluate("[...document.querySelectorAll('[data-slot=popover-content] button')].some(b=>b.innerText.trim()==='Save')")),'no separate Save below the fallbacks: choices save as made, like the fallback rows');
   await until(()=>browser.evaluate(`Boolean(${combo('Model')})`),'the primary has a model picker');
 
+  await until(() => browser.evaluate('window.voiceCommitted === true'), 'initial voice saved before the first engine selection');
   // 1. Engine by keyboard: Autohand Code -> Codex saves at once, on the
   //    engine's default model, and the old primary takes Codex's fallback place.
   await browser.evaluate("document.querySelector('#chat-harness').focus()");
@@ -78,6 +100,8 @@ try{
   for(const letter of 'codex')await key(letter,'Key'+letter.toUpperCase(),letter.toUpperCase().charCodeAt(0));
   await until(()=>browser.evaluate("document.activeElement?.textContent.startsWith('Codex')"),'typing finds Codex');
   await key('Enter','Enter',13);
+  await until(()=>browser.evaluate("!document.querySelector('[role=listbox]')"),'first engine selected while voice acknowledgement is pending');
+  await browser.evaluate('window.finishVoice()');
   await until(async()=>(await saved()).harness?.id==='codex','engine saved without a Save button');
   await until(()=>browser.evaluate("document.activeElement?.id==='chat-harness'"),'focus returns to the engine after saving');
   await until(()=>browser.evaluate(`${combo('Model')}?.disabled===false`),'Codex models loaded for Tab');

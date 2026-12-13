@@ -293,7 +293,8 @@ jobs:
   runtime:
     name: Runtime checks (${{ matrix.id }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    # Match the cold Intel build allowance used by release packaging.
+    timeout-minutes: ${{ matrix.id == 'macos-x64' && 60 || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -434,8 +435,8 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install 1.90.0 --profile minimal --component rustfmt
-          rustup default 1.90.0
+          rustup toolchain install 1.92.0 --profile minimal --component rustfmt
+          rustup default 1.92.0
 
       - name: Cache Cargo packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -445,7 +446,7 @@ jobs:
             ~/.cargo/git
             daemon/target
             src-tauri/target
-          key: cargo-desktop-check-1.90.0-${{ hashFiles('daemon/Cargo.lock', 'src-tauri/Cargo.lock') }}
+          key: cargo-desktop-check-1.92.0-${{ hashFiles('daemon/Cargo.lock', 'src-tauri/Cargo.lock') }}
           restore-keys: |
             cargo-desktop-check-
 
