@@ -33,6 +33,7 @@ list to the section for that version.
 
 ### Fixed
 
+- Resizing a channel keeps the latest reply or command result in view. If you’ve scrolled up, you can keep reading without being pulled back to the end.
 - Choosing an engine immediately after opening a member waits for the default voice to save. You no longer have to retry that first choice.
 - Windows can build the runtime without Unix socket support. The standalone Mac tray keeps an open menu stable during status updates.
 - A review can go back to the teammate who asked for it. Mention them in the reply. The coordinator’s final answer appears after the work it summarizes, with its own time.

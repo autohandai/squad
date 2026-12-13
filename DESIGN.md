@@ -419,7 +419,8 @@
 - Dates follow the system region (pass no locale to Intl), not the translation locale.
 - Keyboard shortcuts use ⌘ on macOS and Ctrl elsewhere, never act while focus is in a text field, and are all listed in the Keyboard shortcuts sheet ("?" or the account menu). A new shortcut is added to that sheet in the same change.
 - Copy controls are quiet icon buttons that appear on hover or focus, turn into a check when the copy worked, and say "Could not copy" when it did not.
-- Long scrolling conversations offer "Jump to latest" once the reader is a screen up, and say "N new" when messages arrived meanwhile; they never pull the reader down on their own.
+- Long scrolling conversations offer "Jump to latest" once the reader is a screen up, and say "N new" when messages arrived meanwhile. They never pull the reader down on their own.
+- Keep the latest channel result visible when the window or composer changes size. Once the reader scrolls up, leave the scroll position alone until they return to the end.
 - Search fields that filter a page ("Search members", "Search memory", "Search this history", "Find a setting") clear with Esc and, when nothing matches, say what found nothing and offer the way back.
 
 - A member rename or profile receipt updates the header, sidebar, composer and profile from the same saved revision. A stale tab or old receipt cannot restore an earlier identity. Prose promising a change is not a saved change (ADR-0134).

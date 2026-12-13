@@ -318,6 +318,29 @@ export function ChannelStream({
   const endRef = useRef(null);
   const lastCount = useRef(0);
   const lastChannel = useRef(null);
+  const following = useRef(true);
+  const hasMessages = ordered.length > 0;
+
+  // A narrower window rewraps the same messages. Track the reader's position
+  // before a resize, since the new layout may already hide the last result.
+  useLayoutEffect(() => {
+    following.current = true;
+    const end = endRef.current;
+    const viewport = end?.closest("[data-radix-scroll-area-viewport]");
+    if (threadView || !viewport) return undefined;
+    const track = () => {
+      following.current = end.getBoundingClientRect().bottom <= viewport.getBoundingClientRect().bottom + 2;
+    };
+    const resize = new ResizeObserver(() => {
+      if (following.current) viewport.scrollTop = viewport.scrollHeight;
+    });
+    resize.observe(viewport);
+    viewport.addEventListener("scroll", track, { passive: true });
+    return () => {
+      resize.disconnect();
+      viewport.removeEventListener("scroll", track);
+    };
+  }, [channel?.id, hasMessages, threadView]);
 
   // Opening a channel lands on its newest message before the first paint
   // (ADR-0328). The stream is reused from channel to channel, so "first" is
@@ -335,10 +358,14 @@ export function ChannelStream({
     // scroll on first paint aimed at where the end was before long replies
     // laid out, and could be cut short. The first jump is instant and is
     // repeated once layout settles; later messages still glide in.
-    endRef.current?.scrollIntoView({ block: "end", behavior: first ? "auto" : "smooth" });
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const toEnd = () => {
+      if (following.current) endRef.current?.scrollIntoView({ block: "end", behavior: first || reduced ? "auto" : "smooth" });
+    };
+    toEnd();
     if (!first) return undefined;
-    const frame = window.requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: "end", behavior: "auto" }));
-    const timer = window.setTimeout(() => endRef.current?.scrollIntoView({ block: "end", behavior: "auto" }), 250);
+    const frame = window.requestAnimationFrame(toEnd);
+    const timer = window.setTimeout(toEnd, 250);
     return () => { window.cancelAnimationFrame(frame); window.clearTimeout(timer); };
   }, [channel?.id, ordered.length, threadView]);
 

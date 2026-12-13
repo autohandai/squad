@@ -70,8 +70,27 @@ try {
   await input.fill('!printf "All checks passed"');
   await page.screenshot({ path: join(shots, 'channel.png') });
   assert.deepEqual((await order()).slice(0, 4), ['root', 'brief', 'review', 'summary']);
+  const viewport = page.locator('.channel-history [data-radix-scroll-area-viewport]').first();
+  const gap = () => viewport.evaluate(el => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop));
+  const afterLayout = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+  // Let the opening jump settle before resizing a channel already in use.
+  await page.waitForTimeout(300);
   await page.setViewportSize({ width: 390, height: 820 });
+  await afterLayout();
   await page.screenshot({ path: join(shots, 'narrow.png') });
+  const narrowGap = await gap();
+  assert.ok(narrowGap <= 16, `resizing should keep the last result visible, gap ${narrowGap}px`);
+  await page.setViewportSize({ width: 390, height: 550 });
+  await afterLayout();
+  const shortGap = await gap();
+  assert.ok(shortGap <= 16, `a shorter window keeps the last result visible, gap ${shortGap}px`);
+  await viewport.evaluate(el => { el.scrollTop = 0; });
+  await afterLayout();
+  await page.setViewportSize({ width: 390, height: 590 });
+  await afterLayout();
+  assert.equal(await viewport.evaluate(el => el.scrollTop), 0, 'resizing leaves someone reading the start in place');
+  await page.setViewportSize({ width: 390, height: 820 });
+  await afterLayout();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
   assert.ok(await page.locator('[data-channel-message-id]').evaluateAll(rows =>
     rows.every(row => row.getBoundingClientRect().right <= window.innerWidth)), 'long output must not widen the stream');
@@ -87,6 +106,7 @@ try {
   await page.locator('main').getByText(/testing strategies|testing-strategies/i).first().waitFor({ timeout: 10000 });
   assert.doesNotMatch(await page.locator('body').innerText(), /\[object Object\]|could not render/);
   assert.deepEqual(browser.errors, []);
+  console.log(`Channel end after resize: ${narrowGap}px narrow, ${shortGap}px short. Reader position preserved.`);
   console.log('Browser verified the updated greeting, skill objects, chronological review, macron picker and a saved project command without any member dispatch.');
 } catch (error) {
   console.error(await browser?.evaluate('document.body.innerText.slice(-600)'));

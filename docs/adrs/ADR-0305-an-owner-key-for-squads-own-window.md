@@ -595,3 +595,17 @@ Compile the signed helper only for the Mac tests that launch it. Keep
 portable key generation tests enabled with `getrandom` in place of
 opening `/dev/urandom`. These changes do not introduce a Windows socket
 or change which platform can receive desktop keys.
+
+The first Windows run past compilation also exposed a stale test fixture.
+The supervision step in job 151238186629 kept waiting after the Rust tests.
+The two previous successful Windows jobs (148040191324 and 146387445107)
+had taken two seconds for that step, according to the Actions step times.
+The direct test launch used the new startup message, but the separate
+broker-crash fixture still sent the previous one. Its parent waited for a
+child that never started. An isolated Node fork calling `awaitWorkerStart`
+refused the old message and accepted the shared fixture message.
+
+Use the same synthetic message for both launches and bound the wait for
+the broker's first response to 30 seconds. An unusually slow Windows host
+can fail the test at that bound. The local fork checked just the IPC
+contract. Only a Windows runner exercises native job supervision.
