@@ -16,7 +16,13 @@ import { settingKeyFor } from "../server/notify/policy.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
 const directory = await mkdtemp(join(tmpdir(), "squad-queue-lifecycle-"));
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+async function waitFor(check, description) {
+  const deadline = Date.now() + 5000;
+  while (!check()) {
+    assert.ok(Date.now() < deadline, `Timed out waiting for ${description}`);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
 try {
   // 1. The allowed moves, as a table.
   assert.deepEqual(QUEUE_STATUSES, ["queued", "running", "done", "failed", "cancelled"]);
@@ -49,12 +55,12 @@ try {
   store.save = () => { writes++; return save(); };
   const running = await store.get((await store.enqueue({ agentId: "noah", text: "Long one" })).id);
   dispatcher.schedule();
-  await settle();
+  await waitFor(() => release && running.progress?.summary === "step 49", "the running turn and all progress events");
   assert.equal(running.status, "running");
   assert.ok(writes <= 3, `50 progress events must not rewrite queues.json 50 times (wrote ${writes})`);
-  await settle();
   await dispatcher.cancelItem(running.id);
-  await settle();
+  const finishedFor = id => events.some(([name, data]) => name === "chat.finished" && data.queueItemId === id);
+  await waitFor(() => finishedFor(running.id), "cancellation to be published");
   const finished = events.find(([name, data]) => name === "chat.finished" && data.queueItemId === running.id)?.[1];
   assert.equal(finished?.status, "stopped", "a cancelled item is a stopped chat, not a failed one");
   assert.equal(settingKeyFor({ name: "chat.finished", ...finished }), null, "and no \"could not reply\" notification");
@@ -65,10 +71,13 @@ try {
   // 3. A done item is still a completed chat.
   await store.setPaused("noah", false);
   const next = await store.get((await store.enqueue({ agentId: "noah", text: "Short" })).id);
+  release = undefined;
   dispatcher.schedule();
-  await settle();
+  await waitFor(() => release, "the second turn to start");
   release({ reply: "Done." });
-  await settle();
+  // The in-memory status changes before the durable save. Only the
+  // notification proves that the dispatcher has finished the transition.
+  await waitFor(() => finishedFor(next.id), "completion to be published");
   assert.equal(next.status, "done");
   assert.equal(events.filter(([name, data]) => name === "chat.finished" && data.queueItemId === next.id).at(-1)?.[1].status, "completed");
   dispatcher.close();
@@ -126,14 +135,17 @@ try {
     assert.equal(after.memberState("kai").pauseReason, "Paused by you.", "a person's pause stays theirs");
     for (const id of ["lia", "ida", "bo"]) assert.equal(after.memberState(id).paused, true, `${id}: work the person did not type still waits for them after a restart`);
     assert.match(after.memberState("gus").pauseReason, /failed/, "a member paused by a failure stays paused");
-    const ran = [];
-    const resumed = new QueueDispatcher({ store: after, isMemberBusy: async () => false, now: () => at, executeTurn: async (payload) => { ran.push(payload.prompt); return { reply: "ok" }; } });
+    const ran = [], completed = [];
+    const resumed = new QueueDispatcher({ store: after, emit: (name, data) => {
+      if (name === "chat.finished") completed.push(data);
+    }, isMemberBusy: async () => false, now: () => at, executeTurn: async (payload) => { ran.push(payload.prompt); return { reply: "ok" }; } });
     resumed.schedule();
-    await settle(); await settle();
+    await waitFor(() => completed.length >= 2, "both resumed turns to finish");
     assert.equal(after.memberState("ed").paused, false, "an edited follow-up the person typed still runs by itself");
     assert.deepEqual(ran.sort(), ["accepted just before the restart", "typed, then edited again"], "it runs once, and nothing paused runs");
     assert.equal((await after.enqueue({ agentId: "eva", text: "accepted just before the restart", clientRequestId: "mobile_phone_1" })).id, fresh.id, "the phone's retry finds it");
-    await settle();
+    await resumed.tick();
+    assert.equal(after.nextRunnable("eva"), null, "the retry left no pending turn");
     assert.equal(ran.length, 2, "and does not run it again");
     resumed.close();
     await after.enqueue({ agentId: "ana", text: "a day old", clientRequestId: "mobile_phone_2", typedBy: "person" });

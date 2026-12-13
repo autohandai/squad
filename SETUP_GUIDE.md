@@ -346,6 +346,12 @@ routes are listed in `README.md`. When changing release behavior, also review
 
 ## Troubleshooting
 
+For missing history, a full window cache or a save warning, see
+[storage and recovery](docs/storage-and-recovery.md). Check the selected
+Squad and preserve any pending draft before clearing browser data.
+To reproduce safely, `bun run check:storage-full:browser` and
+`bun run check:channel-history:browser` use isolated local data.
+
 If port `19821` is busy, stop the existing stack first:
 
 ```bash

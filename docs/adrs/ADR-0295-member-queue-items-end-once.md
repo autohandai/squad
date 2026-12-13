@@ -76,3 +76,16 @@ check failed at the assertion that rule owns:
 
 The "wrote 52" line is the measured write count with the old per-event
 save, which replaces the unmeasured number taken out of Context earlier.
+
+## Wait for the published result in the lifecycle check
+
+GitHub Actions run 49101805958 observed `done` but no `chat.finished`
+event. `QueueStore.transition` sets the in-memory status before awaiting
+the save. The dispatcher publishes the event afterwards. Injecting an 80 ms
+save in a local copy of `scripts/check-queue-lifecycle.mjs` reproduced
+the mismatch with the original 20 ms sleep.
+
+Wait for the actual starts, progress and per-item completion signals with
+a bounded timeout. Exercise a dispatch tick for the duplicate phone retry.
+Slow failures can take longer to report. No scheduling, persistence or
+notification timing in the app changes.
