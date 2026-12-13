@@ -1,4 +1,6 @@
 // Human grants are deliberately separate from agent MCP session credentials.
+import { calledByMember } from '../ownership/caller-process.mjs';
+
 export const name = 'computer-use';
 
 // Install or repair Autohand Computer Use through the bundled CLI
@@ -50,6 +52,10 @@ export async function handle(req, res, url, ctx) {
       return true;
     }
     if (url.pathname === '/api/computer-use/grant' && req.method === 'POST') {
+      // The native key is a file a member's shell can read, so a process an
+      // engine started is refused even with it (ADR-0303). The Squad app is
+      // not started by an engine.
+      if (await calledByMember(req)) throw Object.assign(new Error("Only you can give a member Computer Use, in the Squad app. A member's own processes can't."), { status: 403 });
       const body = await ctx.readBody(req);
       // The native shell must confirm this exact member and scope. Browser
       // Origin and an agent bearer token are not evidence of a human decision.

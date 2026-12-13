@@ -57,11 +57,25 @@ export class OwnedAgentRepository {
     const parts = relative(resolve(root), resolve(path)).split(/[\\/]/);
     if (parts.some(part => !part || part === '..' || part === '.')) throw Error('A managed file cannot leave its data root.');
     const rootParts = relative(this.context.serviceRoot, resolve(root)).split(/[\\/]/);
-    await ownedDirectory(this.context.serviceRoot, [...rootParts, ...parts.slice(0, -1)], { create: false });
-    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
-    const info = await file.stat();
-    if (!info.isFile() || info.nlink !== 1) { await file.close(); throw Error('Only private ordinary managed files can be read.'); }
-    try { this.assertCurrent(); return { file, info }; } catch (error) { await file.close(); throw error; }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      this.assertCurrent();
+      await ownedDirectory(this.context.serviceRoot, [...rootParts, ...parts.slice(0, -1)], { create: false });
+      const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+      try {
+        const info = await file.stat();
+        // An atomic save between open and fstat unlinks our descriptor.
+        // Reopen the new path through the same checks. Never read the old
+        // descriptor or accept a file with multiple links.
+        if (info.isFile() && info.nlink === 0) {
+          await file.close();
+          continue;
+        }
+        if (!info.isFile() || info.nlink !== 1) throw Error('Only private ordinary managed files can be read.');
+        this.assertCurrent();
+        return { file, info };
+      } catch (error) { await file.close(); throw error; }
+    }
+    throw Error('This Squad record changed repeatedly while opening it. Try again.');
   }
   async json(root, path, fallback) {
     let opened;

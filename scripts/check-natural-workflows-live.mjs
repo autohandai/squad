@@ -6,6 +6,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { startBridge, until } from './lib/reliability-browser.mjs';
+import { requireLiveOptIn } from './lib/live-opt-in.mjs';
+
+requireLiveOptIn('check-natural-workflows-live');
 
 const source = process.env.SQUAD_LIVE_CONFIG || process.env.AUTOHAND_USER_CONFIG_PATH || join(process.env.AUTOHAND_HOME || join(homedir(), '.autohand'), 'config.json');
 const original = JSON.parse(await readFile(source, 'utf8'));

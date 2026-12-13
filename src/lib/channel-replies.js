@@ -3,6 +3,13 @@ import { isNoTextReply } from "./chat-recovery.js";
 const ACTIVE = new Set(["loading", "queued", "pending", "running", "working", "streaming", "accepted"]);
 const FAILED = new Set(["error", "failed", "cancelled", "canceled", "interrupted", "stopped", "aborted", "declined"]);
 
+// A typing row reserves space at launch. Its answer is published when
+// the run finishes, often after a teammate has posted in the same thread.
+export function channelMessageTime(message) {
+  if (message?.role === 'agent' && !ACTIVE.has(message.status) && message.completedAt) return message.completedAt;
+  return message?.createdAt || message?.updatedAt || message?.startedAt || '';
+}
+
 export function normalizeChannelReplyMode(value) {
   return value === "channel" ? "channel" : "thread";
 }

@@ -17,6 +17,7 @@ fn main() {
             "squad_open_artifact_in_browser",
             "squad_save_text_export",
             "squad_titlebar_double_click",
+            "squad_owner_key",
         ]),
     ))
     .expect("build Squad native permissions")

@@ -1,5 +1,6 @@
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
+import { insideCheckWorkspace } from "./check-switches.mjs";
 
 // A saved workspace locator can be an alias. Resolve its identity without
 // changing the locator used by project assignments and permission overrides.
@@ -12,7 +13,8 @@ export async function canonicalWorkspaceRoot(workspace, homeDir) {
   }
   const difference = relative(userRoot, target);
   if (!difference) throw new Error("the home directory is blocked by Autohand CLI; choose a project folder or git repo");
-  if (difference === ".." || difference.startsWith("../") || difference.startsWith("..\\") || isAbsolute(difference)) {
+  const outside = difference === ".." || difference.startsWith("../") || difference.startsWith("..\\") || isAbsolute(difference);
+  if (outside && !insideCheckWorkspace(target)) {
     throw new Error("workspace must resolve to a folder inside the user directory");
   }
   const info = await lstat(target);

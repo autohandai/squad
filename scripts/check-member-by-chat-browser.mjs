@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { fakeAutohand, hermeticReady, spawnBridge } from "./lib/hermetic.mjs";
 import { createOwnedBridgeFixture, ownedFixtureHeaders, seedOwnedCanonicalFixture } from "./lib/owned-bridge-fixture.mjs";
 // "Chat with a new member" in a real browser (ADR-0126): a throwaway bridge
 // serving dist/, headless Chrome over the DevTools protocol, one seeded
@@ -21,7 +22,7 @@ import { createOwnedBridgeFixture, ownedFixtureHeaders, seedOwnedCanonicalFixtur
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -86,17 +87,19 @@ class Cdp {
   }
 }
 
-const directory = await mkdtemp(join(tmpdir(), "squad-member-by-chat-browser-"));
+const directory = await realpath(await mkdtemp(join(tmpdir(), "squad-member-by-chat-browser-")));
+const project = join(directory, "project");
+await mkdir(project);
 const fake = join(directory, "fixture-claude");
 const now = new Date().toISOString();
 const member = {
-  id: "asq_verify_eva", name: "Eva", role: "QA Engineer", status: "online", staffId: "verify-eva", workspace: root,
+  id: "asq_verify_eva", name: "Eva", role: "QA Engineer", status: "online", staffId: "verify-eva", workspace: project,
   avatar: "/avatars/birds/kiwi.webp", description: "Browser fixture member.", employeeType: "common-qa-engineer",
-  projects: [{ id: "verify-project", name: "autohandSWE", label: "autohandSWE", path: root, kind: "project" }],
+  projects: [{ id: "verify-project", name: "autohandSWE", label: "autohandSWE", path: project, kind: "project" }],
   memory: [], skills: [], permissions: {}, stats: {}, modelAssignment: { mode: "inherit" },
   harness: { id: "autohand", executablePath: "", model: "", effort: "", access: "" },
 };
-const fixtures = { root, agents: [member], removedAgents: initialAgents.map((agent) => agent.id), seedChannelIds: initialChannels.map((channel) => channel.id), now };
+const fixtures = { root: project, agents: [member], removedAgents: initialAgents.map((agent) => agent.id), seedChannelIds: initialChannels.map((channel) => channel.id), now };
 function installFixtures(data) {
   const originalFetch = window.fetch;
   window.fetch = async (...args) => {
@@ -160,9 +163,9 @@ let logs = "";
 const savedConfig=JSON.parse(await readFile(join(directory,"config.json"),"utf8").catch(()=>"{}"));
 await writeFile(join(directory,"config.json"),JSON.stringify({...savedConfig,auth:{token:"fixture-no-provider",email:"reliability@example.test",expiresAt:"2099-01-01T00:00:00Z"}}));
 const ownership=await createOwnedBridgeFixture({serviceRoot:join(directory,"squad"),appRoot:join(directory,"app")});
-const bridge = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
+const bridge = await spawnBridge(directory, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
   cwd: root,
-  env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json"), CLAUDE_CONFIG_DIR: join(directory, "claude"), ANTHROPIC_API_KEY: "fixture-only-no-provider" },
+  env: { ...ownership.env, AUTOHAND_SQUAD_AUTOHAND_BIN: await fakeAutohand(directory), AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json"), CLAUDE_CONFIG_DIR: join(directory, "claude"), ANTHROPIC_API_KEY: "fixture-only-no-provider" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 bridge.stdout.on("data", (d) => { logs += d; }); bridge.stderr.on("data", (d) => { logs += d; });
@@ -171,6 +174,7 @@ let cdp = null;
 const saved = [];
 try {
   await waitFor(async () => (await fetch(`${origin}/api/runs`,{headers:await ownedFixtureHeaders(origin)}).catch(() => null))?.ok, "bridge", 30000);
+  await hermeticReady(bridge);
   fixtures.storageKey=(await seedOwnedCanonicalFixture(origin,fixtures)).storageKey;
   const target = await waitFor(async () => (await fetch(`http://127.0.0.1:${chromePort}/json`).then((r) => r.json()).catch(() => []))?.find((item) => item.type === "page"), "Chrome DevTools", 30000);
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -225,6 +229,7 @@ try {
   assert.equal(configuredResponse.status,200);
   const afterSave=(await fetch(`${origin}/api/channels`,{headers:await ownedFixtureHeaders(origin)}).then(r=>r.json()).then(body=>body.data||body))?.agentChannelAccess?.[created.id]?.agent;
   assert.equal(afterSave?.harness?.id,"claude","the bridge kept the fake engine for the member");
+  assert.equal(afterSave?.harness?.executablePath, fake);
   await cdp.send("Page.navigate", { url: `${origin}/conversations/new?member=${created.id}` });
   await waitFor(async () => cdp.evaluate("Boolean(document.querySelector('textarea'))") && (await text()).includes("Hey! I'm New member."), "the composer after reload", 30000);
   await cdp.evaluate(`(() => { const field = document.querySelector('textarea'); field.focus(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, "you're going to be my GTM Leader"); field.dispatchEvent(new Event('input', { bubbles: true })); })()`);

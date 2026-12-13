@@ -41,8 +41,26 @@ export async function macUpdateCapability({
       .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/));
     const matches = rows.filter((match) => match?.[3] === exe);
     if (matches.length !== 1) return null;
-    const services = [{ pid: process.pid, exe: process.execPath }];
     if (!serviceStateDir) return null;
+    let bridgePid = process.pid;
+    // Updates run in the signed-in worker. Its public bridge owns the worker
+    // and drains it on SIGTERM, including when the native window has reopened.
+    if (
+      process.connected &&
+      process.execPath === join(resolve(app), "Contents/MacOS/node")
+    ) {
+      const receipt = JSON.parse(
+        await readFile(join(serviceStateDir, "web-server.json"), "utf8"),
+      );
+      const parent = rows.find((row) => Number(row?.[1]) === process.ppid);
+      if (
+        receipt.pid !== process.ppid ||
+        parent?.[3] !== process.execPath ||
+        receipt.serverPath !== join(resolve(app), "Contents/Resources/runtime/server.mjs")
+      ) return null;
+      bridgePid = process.ppid;
+    }
+    const services = [{ pid: bridgePid, exe: process.execPath }];
     for (const [file, name] of [
       ["daemon.json", "autohand-squad-daemon"],
       ["analytics.json", "autohand-squad-analytics"],

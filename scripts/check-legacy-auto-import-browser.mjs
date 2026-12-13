@@ -13,6 +13,9 @@ import { fileURLToPath } from 'node:url';
 import { createOwnershipBroker } from '../server/ownership/broker.mjs';
 import { startBrowser, until } from './lib/reliability-browser.mjs';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const rootDir = fileURLToPath(new URL('..', import.meta.url)), issuer = 'https://identity.example.test';
 const seed = async (path, value) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, typeof value === 'string' ? value : JSON.stringify(value)); };
 const directory = await mkdtemp(join(tmpdir(), 'squad-legacy-browser-')), serviceRoot = join(directory, 'squad');

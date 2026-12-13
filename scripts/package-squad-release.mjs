@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import process from 'node:process';
+import { releaseSigningIdentity } from './lib/macos-signing.mjs';
+import { signLooseBinary } from './lib/macos-loose-binaries.mjs';
 
 const components = [
   { component: 'cli', binaryName: 'squad' },
@@ -43,6 +45,8 @@ for (const item of components) {
   const assetName = `${item.binaryName}-${releaseVersion}-${os}-${cpu}${exeSuffix(os)}`;
   const destination = join(outDir, assetName);
   await copyFile(source, destination);
+  // Before the checksum: the manifest must describe the signed bytes (ADR-0307).
+  if (os === 'darwin') signLooseBinary(destination, item.binaryName, { identity: releaseSigningIdentity(process.env) });
 
   const sha256 = await hashFile(destination);
   checksums.push(`${sha256}  ${assetName}`);

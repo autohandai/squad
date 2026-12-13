@@ -1,22 +1,24 @@
 #!/usr/bin/env node
 // The hover face-follow (ADR-0275, src/lib/face-follow.js) in a real browser:
-// a painted and a drawn bird turn toward the pointer inside a tile that does
-// not move, chirp when the pointer lands on them (a peck for a painted
-// picture, an opening beak for a drawn one), come back to rest, stay still
-// under reduced motion and under a finger, and only the opted-in surfaces take part.
+// painted birds turn toward the pointer inside a tile that does not move, peck
+// when the pointer lands on them, come back to rest, stay still under reduced
+// motion and under a finger, and only the opted-in surfaces take part. Every
+// bird is painted in every style (ADR-0271), so a drawn face's opening beak is
+// on no screen; the first assertion fails the day one is again.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { delay, startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
 import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
-import { paintedAvatarSrc } from '../src/lib/bird-cast.js';
+import { BIRD_IDS, INSTALLED_ART, paintedAvatarSrc } from '../src/lib/bird-cast.js';
 import { birdBeak } from '../src/lib/bird-faces.js';
 
 const shots = '.codex-artifacts/face-follow';
 await mkdir(shots, { recursive: true });
-// In the 3D style: two painted birds, then three drawn (composed) ones with a
-// front beak, a side beak and a two-part beak.
 const birds = ['kiwi', 'tui', 'peregrine', 'secretarybird', 'spoonbill'];
-assert.ok(paintedAvatarSrc('kiwi', '3d') && !paintedAvatarSrc('peregrine', '3d'), 'the fixture covers a painted and a drawn bird');
+for (const style of Object.keys(INSTALLED_ART)) {
+  const drawn = BIRD_IDS.filter(bird => !paintedAvatarSrc(bird, style));
+  assert.deepEqual(drawn, [], `a bird is drawn in the ${style} style again: check its opening beak here too`);
+}
 assert.equal(birdBeak('kiwi'), null, 'a hand-drawn face names no beak');
 assert.equal(birdBeak('peregrine').side, false);
 assert.equal(birdBeak('secretarybird').side, true);
@@ -93,29 +95,24 @@ try {
   assert.equal(back.transform, 'none');
   assert.equal(back.x, '');
 
-  // 2. Drawn birds in the member tiles: the beak opens.
-  for (const [bird, kind] of [['peregrine', 'front'], ['secretarybird', 'side'], ['spoonbill', 'side']]) {
+  // 2. Painted birds in the member tiles: each turns and pecks, as one image.
+  for (const bird of ['peregrine', 'secretarybird', 'spoonbill']) {
     const tile = `[data-face-follow][data-bird="${bird}"]`;
     const still = await read(tile);
     assert.ok(still, `${bird} is on the page`);
-    assert.equal(still.art, 'svg');
-    assert.equal(still.jaws, 0, 'nothing is added to a face at rest');
+    assert.equal(still.art, 'img');
     const [x, y] = centre(still);
     await move(x + 6, y + 4);
     await delay(120);
-    const open = await read(tile);
-    console.log(`${bird} open`.padEnd(18), JSON.stringify(open));
-    assert.equal(open.chirp, kind, `${bird} opens a ${kind} beak`);
-    assert.equal(open.jaws, birdBeak(bird).layers.length);
-    assert.equal(open.jawDisplay, 'inline');
-    assert.notEqual(kind === 'side' ? open.jawRotate : open.jawTranslate, 'none', 'the lower half is moving');
-    assert.match(open.transform, /^matrix3d\(/);
-    assert.deepEqual(open.box, still.box, 'the tile did not move');
-    await browser.screenshot(`${shots}/drawn-${bird}-beak.png`);
+    const on = await read(tile);
+    console.log(`${bird} peck`.padEnd(18), JSON.stringify(on));
+    assert.equal(on.chirp, 'nod', `${bird} pecks`);
+    assert.notEqual(on.rotate, 'none', 'the peck is mid-flight');
+    assert.equal(on.jaws, 0, 'a picture has no beak to open');
+    assert.match(on.transform, /^matrix3d\(/);
+    assert.deepEqual(on.box, still.box, 'the tile did not move');
     await delay(650);
-    const shut = await read(tile);
-    assert.equal(shut.chirp, null);
-    assert.equal(shut.jawDisplay, 'none', 'the lower half is hidden again, and a re-render did not redraw the face');
+    assert.equal((await read(tile)).chirp, null, 'the chirp plays once');
     await move(700, 500);
     await delay(100);
   }
@@ -151,7 +148,7 @@ try {
   assert.equal(touch.transform, 'none');
 
   assert.deepEqual(browser.errors.filter(error => /face-follow|followPointer/.test(String(error))), [], 'no errors from the face follow');
-  console.log('Face follow passed: painted turn and peck, drawn beaks (front, side, two-part), rest, reduced motion, touch.');
+  console.log('Face follow passed: painted turn and peck (header and tiles), rest, reduced motion, touch.');
 } finally {
   await browser?.close();
   await bridge.close?.();

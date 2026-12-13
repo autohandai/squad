@@ -352,6 +352,30 @@ async fn start_stack_with_analytics_port(
     let mut code = 0;
     let mut output = Vec::new();
 
+    // An older daemon still running (an update that couldn't stop it, a copy
+    // dragged over a running app) has no key socket, so this app couldn't
+    // save. When this build can hand out keys, replace it (ADR-0305).
+    #[cfg(target_os = "macos")]
+    if fetch_status(&daemon_config).await.is_ok()
+        && !crate::owner_keys::socket_path(&paths.root).exists()
+        && crate::owner_keys::peer_requirement().is_some()
+    {
+        // The old daemon finishes its own running work before it exits
+        // (stop waits for it); wait a minute, and if it is still finishing,
+        // say so where the window will read it instead of cutting it short.
+        let _ = stop(paths, &daemon_config).await;
+        let mut waited = 0;
+        while waited < 60 && fetch_status(&daemon_config).await.is_ok() {
+            sleep(Duration::from_secs(1)).await;
+            waited += 1;
+        }
+        if fetch_status(&daemon_config).await.is_ok() {
+            let _ = std::fs::write(
+                crate::owner_keys::handover_path(&paths.root),
+                serde_json::json!({ "reason": crate::owner_keys::HANDOVER_REASON, "since": crate::state::now_string() }).to_string(),
+            );
+        }
+    }
     for result in [
         start(paths, &daemon_config).await?,
         analytics_start(paths, &daemon_config, analytics_port).await?,
@@ -731,6 +755,23 @@ async fn serve(
     web_port: u16,
 ) -> Result<CommandOutput> {
     crate::startup_ports::require_owned_web_protocol(paths, config.host.as_str(), web_port)?;
+    // A running bridge without keys goes to the daemon, which restarts it
+    // with them; one with keys, or with no daemon to give them, stays.
+    #[cfg(unix)]
+    let keyless = web_runtime_is_ready(config.host.as_str(), web_port)
+        && server_path.is_none()
+        && web_port == web_port_for(config)
+        && web_gate(config.host.as_str(), web_port).as_deref() != Some("enforce")
+        && crate::owner_keys::socket_path(&paths.root).exists()
+        && crate::owner_keys::start_bridge(&paths.root, dev).is_ok();
+    #[cfg(not(unix))]
+    let keyless = false;
+    if keyless && wait_for_web_runtime(config.host.as_str(), web_port, readiness_timeout()).await {
+        return Ok(CommandOutput::ok(format!(
+            "Autohand Squad web server restarted with its keys at http://{}:{}\n",
+            config.host, web_port
+        )));
+    }
     if web_runtime_is_ready(config.host.as_str(), web_port) {
         if !crate::startup_ports::own_web(paths, config.host.as_str(), web_port) {
             bail!("Another Squad data folder owns this web address. Choose another port or close that instance; it was left running.");
@@ -741,6 +782,7 @@ async fn serve(
         )));
     }
 
+    let explicit_server = server_path.clone();
     let server_path = locate_web_server(paths, server_path)?;
     if !dev {
         let dist_index = server_path
@@ -755,7 +797,41 @@ async fn serve(
             )));
         }
     }
-    spawn_web_server(paths, config, &server_path, dev, web_port)?;
+    // The daemon starts its own bridge with Squad's keys (ADR-0305). Without a
+    // daemon that can (an older one, another platform, a pinned server path)
+    // the bridge starts here without keys, as before.
+    #[cfg(unix)]
+    let started_by_daemon = explicit_server.is_none() && web_port == web_port_for(config) && {
+        // A daemon that just started may not be listening yet: give it a
+        // moment rather than start a bridge it can't hand its keys to.
+        let daemon_alive = read_daemon_record(paths)
+            .ok()
+            .flatten()
+            .is_some_and(|record| process_is_running(record.pid));
+        let mut attempt = 0;
+        loop {
+            match crate::owner_keys::start_bridge(&paths.root, dev) {
+                Ok(()) => break true,
+                Err(_)
+                    if daemon_alive
+                        && attempt < 15
+                        && crate::owner_keys::socket_path(&paths.root).exists() =>
+                {
+                    break false
+                }
+                Err(_) if daemon_alive && attempt < 15 => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(_) => break false,
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let started_by_daemon = false;
+    if !started_by_daemon {
+        spawn_web_server(paths, config, &server_path, dev, web_port)?;
+    }
     if wait_for_web_runtime(config.host.as_str(), web_port, readiness_timeout()).await {
         return Ok(CommandOutput::ok(format!(
             "Autohand Squad web server started at http://{}:{}\n",
@@ -1274,6 +1350,20 @@ pub(crate) fn analytics_is_ready(config: &SquadConfig, port: u16) -> bool {
                     // Releases before the structured health response.
                     || value["message"] == format!("autohand-squad-analytics http://{}:{port}", config.host))
         })
+}
+
+/// How the bridge at this port decides writes (`enforce` with keys), from its
+/// health answer; None from an older bridge that doesn't say (ADR-0305).
+pub(crate) fn web_gate(host: &str, port: u16) -> Option<String> {
+    let response = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(800))
+        .build()
+        .ok()?
+        .get(format!("http://{host}:{port}/api/health"))
+        .send()
+        .ok()?;
+    let body: serde_json::Value = response.json().ok()?;
+    body["gate"].as_str().map(str::to_string)
 }
 
 pub(crate) fn web_runtime_is_ready(host: &str, port: u16) -> bool {
@@ -1996,6 +2086,19 @@ pub(crate) fn spawn_web_server(
     dev: bool,
     web_port: u16,
 ) -> Result<()> {
+    spawn_web_server_with_keys(paths, config, server_path, dev, web_port, None)
+}
+
+/// Starts the bridge; with `keys`, hands them over its stdin (ADR-0305). The
+/// environment only says to expect them.
+pub(crate) fn spawn_web_server_with_keys(
+    paths: &StatePaths,
+    config: &SquadConfig,
+    server_path: &Path,
+    dev: bool,
+    web_port: u16,
+    keys: Option<&crate::owner_keys::OwnerKeys>,
+) -> Result<()> {
     paths.ensure()?;
     let log = OpenOptions::new()
         .create(true)
@@ -2005,8 +2108,28 @@ pub(crate) fn spawn_web_server(
     let err = log.try_clone()?;
     let server_dir = server_path.parent().unwrap_or_else(|| Path::new("."));
     let server_argument = web_server_launch_argument(server_path);
-    let node_runtime = locate_node_runtime()?;
+    // With keys, only the Node inside this bundle: AUTOHAND_SQUAD_NODE could
+    // name any program, and it would read them.
+    let node_runtime = match keys.and_then(|_| crate::owner_keys::own_bundle()) {
+        Some(bundle) => bundle.join("Contents/MacOS").join(node_executable_name()),
+        None => locate_node_runtime()?,
+    };
     let mut command = Command::new(&node_runtime);
+    if keys.is_some() {
+        command.env_clear().envs(
+            std::env::vars_os()
+                .filter(|(name, _)| name.to_str().is_some_and(crate::owner_keys::keeps_env)),
+        );
+        if let Some(bundle) = crate::owner_keys::own_bundle() {
+            command.env("AUTOHAND_SQUAD_DESKTOP_APP", bundle);
+        }
+    }
+    // Otherwise any program of this user opens Node's debugger with a signal.
+    // Only for the Node we ship: one before 22.14 refuses the flag and would
+    // not start (ADR-0311).
+    if is_bundled_node_runtime(&node_runtime) {
+        command.arg("--disable-sigusr1");
+    }
     command
         .arg(server_argument)
         .arg("--host")
@@ -2034,10 +2157,21 @@ pub(crate) fn spawn_web_server(
     if dev {
         command.arg("--dev");
     }
+    if keys.is_some() {
+        command
+            .env("AUTOHAND_SQUAD_OWNER_KEYS_STDIN", "1")
+            .stdin(Stdio::piped());
+    }
     detach_background(&mut command);
     let mut child = command
         .spawn()
         .with_context(|| format!("start {} {}", node_runtime.display(), server_path.display()))?;
+    if let (Some(keys), Some(mut stdin)) = (keys, child.stdin.take()) {
+        use std::io::Write;
+        stdin
+            .write_all(keys.stdin_line().as_bytes())
+            .context("hand the bridge its keys")?;
+    }
     let pid = child.id();
     // The desktop shell (and later the daemon) outlives this bridge. Dropping
     // Child without wait leaves a zombie on Unix; kill(pid, 0) then makes the
@@ -2304,6 +2438,55 @@ mod tests {
             "autohand-squad-cli-test-{}-{nonce}",
             std::process::id()
         )))
+    }
+
+    /// The bridge reads its keys from stdin; nothing a member can read holds
+    /// them: not the record file, not the bridge's environment (ADR-0305).
+    #[cfg(target_family = "unix")]
+    #[test]
+    fn the_bridge_gets_its_keys_on_stdin_and_nowhere_else() {
+        let paths = temp_state_paths();
+        paths.ensure().unwrap();
+        let server = paths.root.join("read-keys.mjs");
+        let seen = paths.root.join("seen.json");
+        std::fs::write(
+            &server,
+            format!(
+                "import {{ writeFileSync }} from 'node:fs';\nlet text = '';\nprocess.stdin.setEncoding('utf8');\nprocess.stdin.on('data', chunk => {{ text += chunk; }});\nprocess.stdin.on('end', () => {{ writeFileSync({}, JSON.stringify({{ line: text.split('\\n')[0], flag: process.env.AUTOHAND_SQUAD_OWNER_KEYS_STDIN || '', env: Object.values(process.env).join(' ') }})); process.exit(0); }});\n",
+                serde_json::to_string(&seen).unwrap()
+            ),
+        )
+        .unwrap();
+        std::env::set_var("AUTOHAND_AGENT_SDK_ENTRY", "/tmp/planted-sdk.mjs");
+        let keys = crate::owner_keys::OwnerKeys::mint().unwrap();
+        spawn_web_server_with_keys(
+            &paths,
+            &SquadConfig::defaults(),
+            &server,
+            false,
+            0,
+            Some(&keys),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !seen.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let observed: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&seen).expect("the bridge fixture ran")).unwrap();
+        let line: crate::owner_keys::OwnerKeys =
+            serde_json::from_str(observed["line"].as_str().unwrap()).unwrap();
+        assert_eq!(line, keys);
+        std::env::remove_var("AUTOHAND_AGENT_SDK_ENTRY");
+        assert!(
+            !observed["env"].as_str().unwrap().contains("planted-sdk"),
+            "the starter's environment reached the bridge"
+        );
+        assert_eq!(observed["flag"], "1");
+        assert!(!observed["env"].as_str().unwrap().contains(&keys.owner_key));
+        let record = std::fs::read_to_string(&paths.web_server_json).unwrap();
+        assert!(!record.contains(&keys.owner_key) && !record.contains(&keys.native_key));
+        let _ = std::fs::remove_dir_all(&paths.root);
     }
 
     #[cfg(target_family = "unix")]

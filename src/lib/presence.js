@@ -28,7 +28,11 @@ export function presenceSentence(names, verb, copy = {}) {
 // that died, not someone working.
 export const PRESENCE_STALE_MS = 30 * 60 * 1000;
 
-export function presenceFromMessages(messages = [], agents = [], now = Date.now()) {
+// With the bridge unreachable nobody is shown typing: the members' dots read
+// Unknown then (presenceFor), and a line built from message status alone
+// stayed up for as long as 30 minutes beside them.
+export function presenceFromMessages(messages = [], agents = [], now = Date.now(), { bridgeReachable = true } = {}) {
+  if (!bridgeReachable) return [];
   const byAgent = new Map();
   for (const message of messages) {
     if (message.role !== "agent" || message.status !== "loading") continue;

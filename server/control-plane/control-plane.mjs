@@ -4,6 +4,7 @@
 // without a bridge. The stdio entry point is mcp-server.mjs.
 
 import { MANAGEMENT_TOOLS } from './management.mjs';
+import { isLiveRunStatus } from '../../src/lib/run-status.js';
 import { OWNERSHIP_TOOLS } from './ownership-tools.mjs';
 
 export const SERVER_NAME = 'autohand-squad-control-plane';
@@ -71,7 +72,7 @@ export function redactedTail(logs, lines = 20) {
 /** Map a bridge run summary to a wait outcome, or null while it is still live. */
 export function runOutcome(run) {
   const status = String(run?.status || '');
-  if (['queued', 'launching', 'running'].includes(status)) return null;
+  if (isLiveRunStatus(status)) return null;
   const actions = Array.isArray(run?.channelActions) ? run.channelActions : [];
   if (actions.some((action) => action?.status === 'proposed')) {
     return { outcome: 'needs-you', reason: 'The member proposed a channel action that is waiting for your approval in the app.' };

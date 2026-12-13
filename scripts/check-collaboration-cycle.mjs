@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fakeAutohand } from './lib/hermetic.mjs';
+import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
 
+// Members, tasks and messages live in the signed-in owner's storage (da55919a);
+// unscoped keys are never read back. Set per case, once its bridge is ready.
+let ownedKey=key=>key;
 const failures=[];let checks=0;
 const selected=process.argv.find(arg=>arg.startsWith('--case='))?.slice(7);
 async function prepare(directory) {
@@ -10,6 +15,7 @@ async function prepare(directory) {
   const entry=join(directory,'collaboration-sdk.mjs');
   await writeFile(entry,`
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 export class AutohandSDK {
   constructor(options) {this.options=options;}
   async start() {} async close() {} async interrupt() {this.interrupted=true;}
@@ -17,7 +23,10 @@ export class AutohandSDK {
     const profile=JSON.parse(readFileSync(join(this.options.envVars.AUTOHAND_HOME,'profile.json'),'utf8'));
     const scenario=readFileSync(${JSON.stringify(join(directory,'scenario'))},'utf8');
     appendFileSync(${JSON.stringify(join(directory,'turns.jsonl'))},JSON.stringify({id:profile.id,name:profile.name,prompt,system:this.options.appendSystemPrompt})+'\\n');
-    if(prompt.includes('RECEIPT_PURPOSE_MARKER')) {yield {type:'message_end',content:'CHANNEL_PURPOSE_EXECUTED_ONCE'};return;}
+    // What was asked of this member, without the bridge's own context: recall
+    // (ADR-0115) also quotes what other members said.
+    const asked=prompt.replace(/<squad_turn_context>[\\s\\S]*?<\\/squad_turn_context>/,'');
+    if(asked.includes('RECEIPT_PURPOSE_MARKER')) {yield {type:'message_end',content:'CHANNEL_PURPOSE_EXECUTED_ONCE'};return;}
     if(profile.name==='Implementer') {yield {type:'message_end',content:scenario==='root-parallel'?'IMPLEMENTATION_EVIDENCE: @Tester check implementation. @Security inspect risks.':'IMPLEMENTATION_EVIDENCE: ready for testing. @Tester test this evidence and ask Reviewer to review it.'};return;}
     if(profile.name==='Tester') {
       if(prompt.includes('BUSY_MARKER')) {while(!existsSync(${JSON.stringify(join(directory,'release-qa'))}) && !this.interrupted) await new Promise(resolve=>setTimeout(resolve,50));if(!this.interrupted) yield {type:'message_end',content:'BUSY_REQUEST_FINISHED'};return;}
@@ -35,7 +44,8 @@ export class AutohandSDK {
   }
 }
 `);
-  return {AUTOHAND_AGENT_SDK_ENTRY:entry,AUTOHAND_AGENT_SDK_DIR:directory};
+  // The controlled SDK answers the turns; Squad still needs an installed CLI.
+  return {AUTOHAND_SQUAD_AUTOHAND_BIN:await fakeAutohand(directory),AUTOHAND_AGENT_SDK_ENTRY:entry,AUTOHAND_AGENT_SDK_DIR:directory};
 }
 async function check(label,scenario,run) {
   if(selected && !label.includes(selected)) return;
@@ -44,14 +54,16 @@ async function check(label,scenario,run) {
   try {bridge=await startBridge({prepare});await writeFile(join(bridge.directory,'scenario'),scenario);browser=await startBrowser();await run(bridge,browser);checks++;console.log('PASS '+label);}
   catch(error) {
     failures.push({label,error:error.message});console.error('FAIL '+label+': '+error.message);
-    if(browser) await writeFile('.codex-artifacts/reliability/collaboration-cycle-failure-state.json',JSON.stringify({label,ui:await browser.evaluate(`({path:location.href,main:document.querySelector('main')?.innerText.slice(0,1500),messages:Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('autohandSquad.v1.messages')||'{}')).filter(([id])=>id.startsWith('asq_cycle_'))),tasks:JSON.parse(localStorage.getItem('autohandSquad.v1.tasks')||'[]').filter(task=>[task.originAgentId,task.currentOwnerId,task.agentId].some(id=>id?.startsWith('asq_cycle_')))})`).catch(()=>null),bridge:bridge.logs.slice(-2500)},null,2));
+    if(browser) await writeFile('.codex-artifacts/reliability/collaboration-cycle-failure-state.json',JSON.stringify({label,ui:await browser.evaluate(`({path:location.href,main:document.querySelector('main')?.innerText.slice(0,1500),messages:Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(${JSON.stringify(ownedKey('autohandSquad.v1.messages'))})||'{}')).filter(([id])=>id.startsWith('asq_cycle_'))),tasks:JSON.parse(localStorage.getItem(${JSON.stringify(ownedKey('autohandSquad.v1.tasks'))})||'[]').filter(task=>[task.originAgentId,task.currentOwnerId,task.agentId].some(id=>id?.startsWith('asq_cycle_')))})`).catch(()=>null),bridge:bridge.logs.slice(-2500)},null,2));
   }
   finally {await browser?.close();await bridge?.close();}
 }
 async function enter(bridge,browser,{onBreak=false,member='asq_cycle_noah',prompt='Implement the scoped check, delegate QA to Tester and review to Reviewer, then return the final reviewed evidence here.'}={}) {
   const workspace=join(process.cwd(),'.codex-artifacts','reliability','collaboration-project');
   const agents=[['noah','Implementer','Frontend Developer'],['eva','Tester','QA Engineer'],['iris','Reviewer','Code Reviewer'],['security','Security','Security Engineer']].map(([key,name,role])=>({id:'asq_cycle_'+key,name,role,status:onBreak && key==='eva'?'paused':'online',...(onBreak && key==='eva'?{onBreak:true}:{}),workspace,skills:[],projects:[{path:workspace}],permissions:{builtInPolicies:{squad_create_channel:'allow'}},instructions:'Use only the assigned disposable project and report evidence.'}));
-  await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.protocol==='http:' && !localStorage.getItem('cycle.seeded')) {localStorage.setItem('autohandSquad.v1.onboarding',JSON.stringify({version:1,status:'skipped'}));localStorage.setItem('autohandSquad.v1.agents',JSON.stringify(${JSON.stringify(agents)}));localStorage.setItem('autohandSquad.v1.messages',JSON.stringify({}));localStorage.setItem('autohandSquad.v1.tasks',JSON.stringify([]));localStorage.setItem('autohandSquad.v1.improvement',JSON.stringify({enabled:false}));localStorage.setItem('cycle.seeded','true');}`});
+  const context=await seedOwnedBrowserFixture(bridge,browser,{members:agents,messages:{}});
+  ownedKey=key=>`autohandSquad.owner.v1.${context.storageKey}.${encodeURIComponent(key)}`;
+  await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.protocol==='http:' && !localStorage.getItem('cycle.seeded')) {localStorage.setItem(${JSON.stringify(ownedKey('autohandSquad.v1.tasks'))},'[]');localStorage.setItem(${JSON.stringify(ownedKey('autohandSquad.v1.improvement'))},JSON.stringify({enabled:false}));localStorage.setItem('cycle.seeded','true');}`});
   await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.protocol==='http:'){const actual=window.fetch.bind(window);window.fetch=(input,options)=>{if(String(input).endsWith('/api/chat/stream') && options?.body){const body=JSON.parse(options.body);const records=JSON.parse(localStorage.getItem('cycle.requests')||'[]');records.push({agentId:body.agentId,requestId:body.requestId,handoffId:body.collaboration?.handoff?.id});localStorage.setItem('cycle.requests',JSON.stringify(records));}return actual(input,options);};}`});
   await reopen(bridge,browser,'/conversations/new?member='+member);
   await until(()=>browser.evaluate(`!!document.querySelector('main textarea')`),'source conversation',60000);
@@ -60,8 +72,8 @@ async function enter(bridge,browser,{onBreak=false,member='asq_cycle_noah',promp
   await browser.click('Send chat message');
 }
 async function reopen(bridge,browser,path) {await browser.navigate(bridge.origin+path);await until(()=>browser.evaluate(`!!document.querySelector('main textarea')`),'conversation ready after cold navigation',60000);}
-const tasks=browser=>browser.evaluate(`JSON.parse(localStorage.getItem('autohandSquad.v1.tasks')||'[]').filter(task=>[task.originAgentId,task.currentOwnerId,task.agentId].some(id=>id?.startsWith('asq_cycle_')))`);
-const messages=browser=>browser.evaluate(`JSON.parse(localStorage.getItem('autohandSquad.v1.messages')||'{}')`);
+const tasks=browser=>browser.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(ownedKey('autohandSquad.v1.tasks'))})||'[]').filter(task=>[task.originAgentId,task.currentOwnerId,task.agentId].some(id=>id?.startsWith('asq_cycle_')))`);
+const messages=browser=>browser.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(ownedKey('autohandSquad.v1.messages'))})||'{}')`);
 const turns=async bridge=>(await readFile(join(bridge.directory,'turns.jsonl'),'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
 
 await check('delegated review stays on one parent task and returns final evidence to the original conversation','chain',async(bridge,browser)=>{

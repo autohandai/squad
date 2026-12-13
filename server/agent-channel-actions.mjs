@@ -2,9 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { channelError } from './channels-store.mjs';
 import { resolveMentions, resolveResponderRecipients } from '../src/lib/channel-responders.js';
-import { withoutHereMentions } from '../src/lib/channel-mentions.js';
+import { channelRelayTargets, channelRelayPrompt, CHANNEL_RELAY_MAX_HOPS as RELAY_MAX_HOPS } from '../src/lib/channel-mentions.js';
 import { MEMBER_PROFILE_FIELDS, memberProfileRevision, mergeMemberProfile, withLaunchForLevel } from '../src/lib/member-shaping.js';
 import { normalizeModelRouting } from '../src/lib/model-routing.js';
+import { MODEL_SECURITY_CODE, applyModelSecurityToSave } from '../src/lib/model-security.js';
 import { uniqueName } from '../src/lib/teams.js';
 import { stampOwnedProfile } from './ownership/profile.mjs';
 import { birdFromAvatar } from '../src/lib/bird-cast.js';
@@ -19,17 +20,6 @@ const workspaceModes = agent => Object.fromEntries(Object.entries(agent?.channel
 const paths = agent => [...new Set([...(agent?.projects || []).map(p => p.path), agent?.workspace].filter(Boolean))];
 const memberFields = ['id', 'name', 'formerNames', 'profileRevision', 'role', 'employeeType', 'avatar', 'avatarVersion', 'voice', 'createdAt', 'updatedAt', 'conversationStartedAt', 'lastConversationAt', 'stats', 'tools', 'description', 'instructions', 'brainCard', 'memory', 'skills', 'permissions', 'modelAssignment', 'modelRouting', 'harness', 'projects', 'workspace', 'launch', 'status', 'staffId', 'profileFiles', 'profileDocs', 'skillSource', 'skillInstall'];
 const memberCopy = (agent, id) => Object.fromEntries(memberFields.filter(key => key in agent).map(key => [key, key === 'id' ? id : structuredClone(agent[key]) ]));
-
-// Same bound and wording as the browser's channel relay (src/App.jsx,
-// CHANNEL_RELAY_MAX_HOPS and buildRelayPrompt).
-const RELAY_MAX_HOPS = 3;
-const relayPrompt = (from, to, reply, channel) => [
-  `${from.name}${from.role ? ` (${from.role})` : ''} wrote in #${channel.name} and mentioned you, ${to.name}:`,
-  '',
-  String(reply || '').trim().slice(0, 8000),
-  '',
-  `Reply to ${from.name} in the thread. Answer what was asked of you, add only what your role contributes, and do not restate their message. If you need another teammate, @mention them by name once.`,
-].join('\n');
 
 function parseReply(reply) {
   const actions = [];
@@ -75,7 +65,9 @@ export function createAgentChannelActions({ store, availability, sanitizeId, run
     const destination = channelId ? { channelId, threadId: String(payload.threadId || nested.threadId || ''), parentMessageId: String(payload.parentMessageId || nested.parentMessageId || '') } : null;
     return { actorId, identityValid, requestId: String(payload.requestId || randomUUID()).slice(0, 200), workspace: String(payload.workspace || ''), depth: Number(payload._channelActionDepth) || 0, schedulePolicy, automationDraft: payload.automationDraft === true, destination };
   }
-  async function setAccess(id, input) {
+  // `person`: the member's settings saved from a Squad window (the
+  // channel-access route). Never read from the request body.
+  async function setAccess(id, input, { person = false } = {}) {
     id = sanitizeId(id);
     if (input.creation && (typeof input.creation !== 'object' || !/^[a-f0-9]{64}$/.test(input.creation.requestHash || ''))) throw channelError('Invalid member creation fingerprint.');
     let renamed = null;
@@ -87,7 +79,11 @@ export function createAgentChannelActions({ store, availability, sanitizeId, run
         return { memberId: id, created: false, profileRevision: memberProfileRevision(previous.agent) };
       }
       if (input.creation && Object.values(state.agentChannelAccess).filter(access => !access.removed).length >= 200) throw channelError('This Squad has reached its 200-member limit.', 409);
-      if (input.expectedProfileRevision !== undefined && (!previous?.agent || previous.removed || !Number.isSafeInteger(input.expectedProfileRevision) || input.expectedProfileRevision !== memberProfileRevision(previous.agent))) throw channelError('Member profile changed. Read it again before applying this edit.', 409);
+      // null: "this member was not saved here when I read it" (a member on
+      // another computer, ADR-0299).
+      const changedSince = () => { throw channelError('Member profile changed. Read it again before applying this edit.', 409); };
+      if (input.expectedProfileRevision === null && previous?.agent && !previous.removed) changedSince();
+      if (input.expectedProfileRevision !== undefined && input.expectedProfileRevision !== null && (!previous?.agent || previous.removed || !Number.isSafeInteger(input.expectedProfileRevision) || input.expectedProfileRevision !== memberProfileRevision(previous.agent))) changedSince();
       const before = String(previous?.agent?.name || '').trim();
       if (input.removed === true) {
         state.agentChannelAccess[id] = { ...previous, removed: true, mode: 'block', updatedAt: at() };
@@ -108,9 +104,38 @@ export function createAgentChannelActions({ store, availability, sanitizeId, run
         // Catalog discovery is asynchronous. Rebase managed/revision-checked
         // patches on the latest member, including any primary/permission edits
         // made by the person while that discovery was running.
-        const incoming = agentRouting || agentAvatar || input.expectedProfileRevision !== undefined ? previous.agent : input.agent;
+        // A launch snapshot can omit the workspace, or carry permissions for
+        // just one folder. A patch only owns the fields the editor changed.
+        const previousAgent = previous?.removed ? null : previous?.agent;
+        const changedFields = previousAgent && Array.isArray(input.changed)
+          ? Object.fromEntries(input.changed.filter(key => typeof key === 'string' && memberFields.includes(key) && Object.hasOwn(input.agent, key))
+            .map(key => [key, input.agent[key]]))
+          : null;
+        const incoming = agentRouting || agentAvatar || Number.isSafeInteger(input.expectedProfileRevision)
+          ? previousAgent
+          : { ...previousAgent, ...(changedFields || input.agent), profileRevision: memberProfileRevision(input.agent) };
         // A level saved here also sets the policy runs launch with (ADR-0317).
-        const agent = withLaunchForLevel({ ...mergeMemberProfile(copyMember(incoming, id), previous?.agent), ...(input.profilePatch || {}) }, previous?.agent);
+        let agent = { ...mergeMemberProfile(copyMember(incoming, id), previousAgent), ...(input.profilePatch || {}) };
+        // Older imports sometimes supplied only projects. Bind the first
+        // project they supplied, without inferring any new folder or authority.
+        if (!agent.workspace && agent.projects?.[0]?.path && (!previousAgent || !Object.hasOwn(input.profilePatch || {}, 'workspace'))) {
+          agent.workspace = agent.projects[0].path;
+        }
+        // Model Security (ADR-0299): every save of a member, whoever sends it,
+        // passes here. What it means to change is what the window says it
+        // changed, else the patch, else the whole member.
+        if (previous?.agent && !previous.removed) {
+          const patched = Object.keys(input.profilePatch || {});
+          const changed = Array.isArray(input.changed) ? [...new Set([...input.changed.map(String), ...patched])] : patched.length ? patched : null;
+          // A window describes the member with the permissions of one folder
+          // (its base and that folder's merged). A save about something else
+          // must not store that as the base, or one folder's hold spreads.
+          if (Array.isArray(input.changed) && !changed.includes('permissions') && previous.agent.permissions) agent.permissions = previous.agent.permissions;
+          const secured = applyModelSecurityToSave(previous.agent, agent, changed, { person });
+          if (secured.refusal) throw Object.assign(channelError(secured.refusal, 409), { code: MODEL_SECURITY_CODE });
+          agent = secured.agent;
+        }
+        agent = withLaunchForLevel(agent, previousAgent);
         if (agent.modelRouting) agent.modelRouting = normalizeModelRouting(agent.modelRouting, { strict: Boolean(input.profilePatch?.modelRouting) });
         if (input.profilePatch?.name && input.profilePatch.name !== before) {
           agent.name = uniqueName(input.profilePatch.name, Object.entries(state.agentChannelAccess).filter(([otherId, access]) => otherId !== id && !access.removed).map(([, access]) => access.agent?.name));
@@ -129,7 +154,7 @@ export function createAgentChannelActions({ store, availability, sanitizeId, run
         if (formerNames.length) state.agentChannelAccess[id].agent.formerNames = formerNames.slice(-10);
       }
       const current = state.agentChannelAccess[id];
-      return { memberId: id, ...(input.creation ? { created: true } : {}), mode: current.mode, removed: current.removed, updatedAt: current.updatedAt, profileRevision: memberProfileRevision(current.agent), profile: Object.fromEntries(MEMBER_PROFILE_FIELDS.filter(key => key in (current.agent || {})).map(key => [key, current.agent[key]])) };
+      return { memberId: id, ...(input.creation ? { created: true } : {}), mode: current.mode, removed: current.removed, updatedAt: current.updatedAt, profileRevision: memberProfileRevision(current.agent), revisionChecked: input.expectedProfileRevision !== undefined, profile: Object.fromEntries(MEMBER_PROFILE_FIELDS.filter(key => key in (current.agent || {})).map(key => [key, current.agent[key]])) };
     });
     if (profileChanged) await Promise.resolve(onProfileChanged(id)).catch(error => reportError(error));
     // Every rename passes here: a member's own (squad_set_profile, or the
@@ -315,13 +340,11 @@ export function createAgentChannelActions({ store, availability, sanitizeId, run
     const from = state.agentChannelAccess[delivery.memberId]?.agent;
     if (hop >= RELAY_MAX_HOPS || !channel || !from) return;
     const roster = channel.memberIds.filter(id => state.agentChannelAccess[id] && !state.agentChannelAccess[id].removed).map(id => ({ id, name: state.agentChannelAccess[id].agent?.name || id, formerNames: state.agentChannelAccess[id].agent?.formerNames || [] }));
-    const mentions = resolveMentions(withoutHereMentions(reply), roster, { projects: channel.projects });
-    for (const memberId of mentions.targetMemberIds) {
-      if (memberId === delivery.memberId || memberId === delivery.relayFromId) continue;
+    for (const { id: memberId } of channelRelayTargets(reply, channel, roster, delivery.memberId, hop)) {
       const id = `${delivery.id}-to-${memberId}`;
       if (record.deliveries.some(d => d.id === id)) continue;
       const to = state.agentChannelAccess[memberId].agent;
-      record.deliveries.push({ id, memberId, status: 'queued', hop: hop + 1, relayFromId: delivery.memberId, relayFromName: from.name, prompt: relayPrompt(from, to, reply, channel), updatedAt: at() });
+      record.deliveries.push({ id, memberId, status: 'queued', hop: hop + 1, relayFromId: delivery.memberId, relayFromName: from.name, prompt: channelRelayPrompt(from, to, reply, channel, roster), updatedAt: at() });
     }
   }
   async function recover() {

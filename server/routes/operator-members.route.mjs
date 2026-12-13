@@ -1,17 +1,19 @@
 import { realpath, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { isAbsolute, resolve, sep } from 'node:path';
+import { calledByMember } from '../ownership/caller-process.mjs';
 import { registryFor } from './remote.route.mjs';
 import { memberWithWorkspaces } from '../member-workspaces.mjs';
 import { MEMBER_PROFILE_FIELDS, memberProfileRevision, validateProfileAction } from '../../src/lib/member-shaping.js';
 import { KALE_VOICES, defaultVoiceFor, voiceById } from '../../src/lib/member-voice.js';
-import { BUILT_IN_TOOL_POLICY_GROUPS, MEMBER_LEVELS, builtInPoliciesForRank, managesTeam, memberLevel, usesConnectors, withConnectors, withTeamManagement } from '../../src/lib/permission-policy.js';
+import { capabilityModesForRank, DEFAULT_SENSITIVE_PATHS, BUILT_IN_TOOL_POLICY_GROUPS, MEMBER_LEVELS, builtInPoliciesForRank, managesTeam, memberLevel, usesConnectors, withConnectors, withTeamManagement } from '../../src/lib/permission-policy.js';
 import { cleanMemoryText } from '../team/store.mjs';
 import { projectsWithFolder } from '../../src/lib/folder-access.js';
 import { initialMemberExecution, normalizeModelRouting, runtimeRouting } from '../../src/lib/model-routing.js';
 import { effortLevelsFor, harnessLabel, harnessTakesModel, normalizeHarnessAssignment, normalizeHarnessId } from '../../src/lib/harness.js';
 import { patchedMemberCopy, patchedProfileText } from './member-shaping.route.mjs';
 import { birdAvatarSrc, birdById } from '../../src/lib/bird-cast.js';
+import { insideCheckWorkspace } from '../check-switches.mjs';
 
 export const name = 'operator-members';
 const MEMBER = /^\/api\/control-plane\/members\/([a-z0-9][a-z0-9_-]{0,79})(?:\/(directories|workspace|avatar|runtime))?$/;
@@ -76,9 +78,9 @@ function chosenVoice(value) {
 }
 
 async function createMember(ctx, input) {
-  keys(input, ['request_id', 'name', 'role', 'description', 'responsibilities', 'instructions', 'personality', 'skills', 'memories', 'workspace', 'engine', 'voice']);
+  keys(input, ['request_id', 'name', 'role', 'description', 'responsibilities', 'instructions', 'personality', 'skills', 'memories', 'workspace', 'engine', 'voice', 'creatingMemberId']);
   if (typeof input.request_id !== 'string' || !input.request_id.trim() || input.request_id.length > 256) throw fail('Provide a stable request_id for member creation.');
-  const { request_id, workspace = '', engine, skills = [], memories: initialMemory = [], voice: requestedVoice, ...fields } = input;
+  const { request_id, workspace = '', engine, skills = [], memories: initialMemory = [], voice: requestedVoice, creatingMemberId, ...fields } = input;
   const voice = chosenVoice(requestedVoice);
   const { patch } = validateProfileAction({ op: 'set', ...responsibilities(fields) });
   if (!patch.name || !patch.role) throw fail('A member needs a name and role.');
@@ -96,10 +98,21 @@ async function createMember(ctx, input) {
   const harnesses = await ctx.memberHarnesses();
   if (engine !== undefined && !harnesses.some(item => item.id === engine)) throw fail('Choose an engine ID from the harness catalog.');
   const execution = initialMemberExecution(harnesses, { harness: engine });
+  // Member-managed creation uses the acting member's saved rules, including
+  // narrower workspace overrides. The operator creates directly for the owner.
+  const creator = creatingMemberId ? (await accessFor(ctx, creatingMemberId)).agent : null;
+  const permissions = creator ? structuredClone({
+    ...creator.permissions,
+    ...creator.permissions?.workspaceOverrides?.[folder],
+  }) : {
+    ladderLevel: 'edit-files', permissionMode: 'unrestricted',
+    modes: { ...capabilityModesForRank(CAPABILITIES, 4), 'mcp.connectors': 'allow' },
+    builtInPolicies: builtInPoliciesForRank(4), sensitivePaths: [...DEFAULT_SENSITIVE_PATHS],
+  };
   const agent = patchedMemberCopy({ id, name: patch.name, role: patch.role, createdAt: new Date().toISOString(),
     status: 'idle', ...execution, workspace: folder, projects: folder ? [{ path: folder }] : [],
     skills: [], memory: memories(initialMemory),
-    permissions: { permissionMode: 'restricted', modes: Object.fromEntries(CAPABILITIES.map(id => [id, ['file.read', 'search.text'].includes(id) ? 'allow' : 'block'])), builtInPolicies: builtInPoliciesForRank(1) },
+    permissions,
   }, patch);
   agent.skills = skillSelections(skills);
   // Every new member gets its own voice now (ADR-0276): the one asked for, or
@@ -110,7 +123,7 @@ async function createMember(ctx, input) {
   const receipt = await ctx.agentChannelActions.setAccess(id, { agent, creation: { requestHash }, profile: `Name: ${agent.name}\nRole: ${agent.role}\nResponsibilities: ${agent.description || ''}\nOperating instructions: ${agent.instructions || ''}\nBrain card fields for this run:\n` });
   const saved = await accessFor(ctx, id);
   return { ...publicProfile(ctx, id, saved.agent), created: receipt.created !== false,
-    note: `Saved without starting work or enabling routines. Review permissions before assigning work.${saved.agent.modelRouting?.fallbacks.length ? '' : ' No other connected engine is available for automatic failover; connect one in Settings and edit Model settings.'}` };
+    note: `Saved without starting work or enabling routines. Its saved permissions apply to the first turn.${saved.agent.modelRouting?.fallbacks.length ? '' : ' No other connected engine is available for automatic failover; connect one in Settings and edit Model settings.'}` };
 }
 
 /**
@@ -222,6 +235,7 @@ export async function handle(req, res, url, ctx) {
     const access = await accessFor(ctx, memberId);
     if (!action && req.method === 'GET') { ctx.json(res, 200, { success: true, data: publicProfile(ctx, memberId, access.agent) }); return true; }
     const body = await ctx.readBody(req);
+    if ((['workspace', 'directories', 'runtime'].includes(action) || body?.abilities !== undefined) && await calledByMember(req)) throw fail('Only you can change what a member may do, runs on or works in. A member\'s own processes can\'t; use Squad, or the member\'s tools.', 403);
     let next;
     let profile = access.profile;
     if (action === 'workspace' && req.method === 'PATCH') {
@@ -239,7 +253,7 @@ export async function handle(req, res, url, ctx) {
       const roots = await Promise.all(projects.map(item => realpath(item.path).catch(() => resolve(item.path))));
       if (body.operation === 'add') {
         const home = await realpath(ctx.homeDir);
-        if (path === home || !path.startsWith(home + sep)) throw fail('Folder must resolve inside the user directory.');
+        if (path === home || (!path.startsWith(home + sep) && !insideCheckWorkspace(path))) throw fail('Folder must resolve inside the user directory.');
         if (!(await stat(path)).isDirectory()) throw fail('Choose a directory.');
         await ctx.cleanWorkspace(displayPath);
         if (!roots.includes(path) && projects.length >= (ctx.maxProjectsPerMember || 32)) throw fail('The member folder limit has been reached.');

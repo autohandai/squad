@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { roleTemplates } from '../src/data.js';
+import { fakeAutohand } from './lib/hermetic.mjs';
+import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
 
 async function prepare(directory) {
@@ -16,7 +18,7 @@ async function prepare(directory) {
   await writeFile(preload, `const original=globalThis.fetch;globalThis.fetch=(url,options)=>String(url)==='https://skilled.autohand.ai/skills-index.json'?Promise.resolve(new Response(${JSON.stringify(JSON.stringify({skills}))},{headers:{'content-type':'application/json'}})):original(url,options);`);
   const entry=join(directory,'sdk.mjs');
   await writeFile(entry, `export class AutohandSDK {async start(){} async close(){} async interrupt(){} async *streamPrompt(){yield {type:'message_end',content:'Controlled runtime reply.'};}}`);
-  return {AUTOHAND_SKILLS_REPO_DIR:skillsDir,NODE_OPTIONS:`${process.env.NODE_OPTIONS||''} --import=${preload}`.trim(),AUTOHAND_AGENT_SDK_ENTRY:entry,AUTOHAND_AGENT_SDK_DIR:directory};
+  return {AUTOHAND_SQUAD_AUTOHAND_BIN:await fakeAutohand(directory),AUTOHAND_SKILLS_REPO_DIR:skillsDir,NODE_OPTIONS:`${process.env.NODE_OPTIONS||''} --import=${preload}`.trim(),AUTOHAND_AGENT_SDK_ENTRY:entry,AUTOHAND_AGENT_SDK_DIR:directory};
 }
 const failures=[];let count=0;
 const selectedCase=process.argv.find(arg=>arg.startsWith('--case='))?.slice('--case='.length);
@@ -30,11 +32,14 @@ async function check(label,run) {
   }
   finally{await browser?.close();await bridge.close();}
 }
+let ownedKey=key=>key;
 async function enter(bridge,browser,{onboarding=false}={}) {
   if(onboarding) assert.equal((await bridge.api('/api/setup/complete','POST',{paths:[process.cwd()]},60000)).status,200);
+  // Members and setup live in the signed-in owner's storage (da55919a).
+  const context=onboarding?(await bridge.api('/api/ownership/context')).data:await seedOwnedBrowserFixture(bridge,browser);
+  ownedKey=key=>`autohandSquad.owner.v1.${context.storageKey}.${encodeURIComponent(key)}`;
   await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`
     if (!sessionStorage.getItem('creation.seeded')) {
-      if (!${onboarding}) localStorage.setItem('autohandSquad.v1.onboarding',JSON.stringify({version:1,status:'skipped'}));
       sessionStorage.setItem('creation.seeded','true');sessionStorage.setItem('creation.fail','true');sessionStorage.setItem('creation.calls','[]');
     }
     const original=window.fetch.bind(window);window.fetch=async(input,options)=>{
@@ -70,7 +75,7 @@ async function select(browser) {
   await browser.fill('#member-instructions','CUSTOM_INSTRUCTIONS_PRESERVED: report observed facts and ask before editing.');
 }
 const calls=browser=>browser.evaluate(`JSON.parse(sessionStorage.getItem('creation.calls'))`);
-const members=browser=>browser.evaluate(`JSON.parse(localStorage.getItem('autohandSquad.v1.agents'))`);
+const members=browser=>browser.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(ownedKey('autohandSquad.v1.agents'))}))`);
 const submit=browser=>browser.evaluate(`document.querySelector('#member-name').form.requestSubmit()`);
 
 await check('failed member preparation keeps the form and never publishes a phantom member',async(bridge,browser)=>{
@@ -112,11 +117,11 @@ await check('recommended specialist is created only after preparation and preser
   await enter(bridge,browser,{onboarding:true});await select(browser);await submit(browser);
   const coordinator=(await bridge.api('/api/setup')).data.memberId;
   await until(()=>browser.evaluate(`sessionStorage.getItem('creation.failed')==='true'`),'alternate failed preparation');
-  assert.equal((await browser.evaluate(`JSON.parse(localStorage.getItem('autohandSquad.v1.onboarding'))`)).status,'completed');
+  assert.equal((await browser.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(ownedKey('autohandSquad.v1.onboarding'))}))`)).status,'completed');
   assert.equal(await browser.evaluate(`location.pathname`),'/squad-members/new');
   await browser.evaluate(`sessionStorage.setItem('creation.fail','false')`);await submit(browser);
   await until(()=>browser.evaluate(`location.pathname==='/conversations/new'`),'confirmed alternate first member',20000);
-  const saved=await browser.evaluate(`JSON.parse(localStorage.getItem('autohandSquad.v1.onboarding'))`);
+  const saved=await browser.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(ownedKey('autohandSquad.v1.onboarding'))}))`);
   assert.equal(saved.status,'completed');assert.equal(saved.memberId,coordinator);
   assert.notEqual((await calls(browser))[0].agentId,coordinator);
   assert.equal((await members(browser)).length,2,'only the explicitly saved specialist joins the coordinator');

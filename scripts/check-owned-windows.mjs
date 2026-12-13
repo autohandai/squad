@@ -23,6 +23,8 @@ const jobModule=new URL('../server/ownership/native-helper.mjs',import.meta.url)
 const ledgerModule=new URL('../server/ownership/worker-ledger.mjs',import.meta.url).href;
 const fixture=join(directory,'gated.mjs');
 const generation=randomUUID();
+// Use the same synthetic startup message in the regular and crash-recovery fixtures.
+const startMessage={type:'ownership-start',generation,token:'a'.repeat(64)};
 await writeFile(fixture,`import {awaitWorkerStart} from ${JSON.stringify(startModule)};import{spawn}from'node:child_process';await awaitWorkerStart({generation:${JSON.stringify(generation)}});const grandchild=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});process.send({grandchild:grandchild.pid});process.on('message',message=>{if(message==='exit-root')process.exit(0);});setInterval(()=>{},1000);`);
 const gone=pid=>{try{process.kill(pid,0);return false;}catch(error){if(error.code==='ESRCH')return true;throw error;}};
 async function launch(job) {
@@ -30,7 +32,7 @@ async function launch(job) {
   const messages=[];child.on('message',message=>messages.push(message));
   await job.attached(child.pid);
   assert.equal(messages.some(message=>message.grandchild),false,'No workload can start before admission.');
-  child.send({type:'ownership-start',generation});
+  child.send(startMessage);
   const message=await until(()=>messages.find(message=>message.grandchild),'Windows admitted grandchild');
   return {child,grandchild:message.grandchild};
 }
@@ -53,9 +55,30 @@ try {
   await assert.rejects(crashed.terminate(),/supervision stopped/);assert.equal(await drained(crashedName),false,'A missing job name after host loss is not a completed drain receipt.');
 
   const holder=join(directory,'holder.mjs'),ledgerRoot=join(directory,'ledger');
-  await writeFile(holder,`import{createWorkerLedger}from ${JSON.stringify(ledgerModule)};import{createWindowsJob}from ${JSON.stringify(jobModule)};import{fork}from'node:child_process';const ledger=await createWorkerLedger(process.env.FIXTURE_LEDGER,'holder');const intent=await ledger.pending();const job=await createWindowsJob(intent.jobName,{receiptPath:intent.receiptPath,bootUptimeMs:intent.bootUptimeMs});const child=fork(${JSON.stringify(fixture)},[],{env:{...process.env,AUTOHAND_SQUAD_WIN_JOB_PIPE:job.pipe},stdio:['ignore','ignore','ignore','ipc']});child.on('message',message=>{if(message.grandchild)process.send({...message,root:child.pid,host:job.pid,jobName:intent.jobName,receiptPath:intent.receiptPath,bootUptimeMs:intent.bootUptimeMs});});await job.attached(child.pid);await intent.launched(child.pid);child.send({type:'ownership-start',generation:${JSON.stringify(generation)}});setInterval(()=>{},1000);`);
+  await writeFile(holder,`
+    import { createWorkerLedger } from ${JSON.stringify(ledgerModule)};
+    import { createWindowsJob } from ${JSON.stringify(jobModule)};
+    import { fork } from 'node:child_process';
+    const ledger = await createWorkerLedger(process.env.FIXTURE_LEDGER, 'holder');
+    const intent = await ledger.pending();
+    const job = await createWindowsJob(intent.jobName, { receiptPath: intent.receiptPath, bootUptimeMs: intent.bootUptimeMs });
+    const child = fork(${JSON.stringify(fixture)}, [], {
+      env: { ...process.env, AUTOHAND_SQUAD_WIN_JOB_PIPE: job.pipe },
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    child.on('message', message => {
+      if (message.grandchild) process.send({
+        ...message, root: child.pid, host: job.pid, jobName: intent.jobName,
+        receiptPath: intent.receiptPath, bootUptimeMs: intent.bootUptimeMs,
+      });
+    });
+    await job.attached(child.pid);
+    await intent.launched(child.pid);
+    child.send(${JSON.stringify(startMessage)});
+    setInterval(() => {}, 1000);
+  `);
   const broker=fork(holder,[],{env:{...process.env,FIXTURE_LEDGER:ledgerRoot},stdio:['ignore','ignore','pipe','ipc']});children.add(broker);
-  const [held]=await once(broker,'message');
+  const [held]=await once(broker,'message',{signal:AbortSignal.timeout(30_000)});
   await assert.rejects(createWorkerLedger(ledgerRoot,'contender'),/previous private Squad process/);
   const holderExited=once(broker,'exit');broker.kill('SIGKILL');await holderExited;
   await until(async()=>{

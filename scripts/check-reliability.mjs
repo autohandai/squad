@@ -25,6 +25,7 @@ import { INTERRUPTED_REASON, historyRecord, runFromRecord } from '../server/runs
 import { bridgeReturned, bridgeStatusLine, presencePollInterval } from '../src/lib/bridge-status.js';
 import { isErrorReply } from '../src/lib/chief-of-staff.js';
 import { engineGaveUp } from '../server/harness/stop-reason.mjs';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 // ADR-0274: the CLI's narrate-only stop is a failure, an ordinary reply is not.
 assert.match(engineGaveUp('The model kept announcing steps instead of executing them through 2 tool-free recoveries. I stopped without marking the task complete so the narrated plan is not mistaken for a finished result.'), /stopped without doing the work/);
@@ -155,9 +156,9 @@ const resumeIdOnDisk = async (id) => Object.values(JSON.parse(await readFile(ses
 const release = (token) => writeFile(join(directory, `release-${token}`), '');
 const runsOf = async (id) => (await api('/api/runs')).data.filter((run) => run.agentId === id);
 async function startBridge() {
-  bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
+  bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
     cwd: rootDir,
-    env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
+    env: { ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   bridge.stdout.on('data', (d) => { logs += d; }); bridge.stderr.on('data', (d) => { logs += d; });
@@ -260,6 +261,8 @@ if(!wait){finish();}else{
 
   // 5. A missing executable: readiness says so before any spawn (the spawn
   //    ENOENT path is the pure check above); the route answers, not crashes.
+  // The executable is the member's saved one (ADR-0303): a request naming another is not run.
+  assert.equal((await api('/api/members/bob/channel-access', { agent: member('bob', join(directory, 'no-such-claude')), profile: '', profilePatch: {} }, 'PUT')).success, true);
   const missing = streamError(await chat('bob', 'Hello', join(directory, 'no-such-claude')));
   assert.match(missing, /not found on this machine|could not be started/, missing);
 

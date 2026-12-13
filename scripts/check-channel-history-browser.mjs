@@ -44,7 +44,7 @@ try {
     const realFetch = window.fetch.bind(window);
     window.fetch = (input, init = {}) => {
       const url = String(input && input.url || input);
-      if (url.includes('/api/channels/sync')) window.__syncs.push({ at: performance.now(), bytes: (init.body || '').length });
+      if (url.includes('/api/channels/sync')) window.__syncs.push({ at: performance.now(), bytes: new TextEncoder().encode(init.body || '').length });
       return realFetch(input, init);
     };
     try { new PerformanceObserver((list) => { for (const e of list.getEntries()) window.__longTasks.push({ at: e.startTime, ms: e.duration }); }).observe({ type: 'longtask', buffered: true }); } catch {}
@@ -78,6 +78,20 @@ try {
   latencies.sort((a, b) => a - b);
   const median = latencies[Math.floor(latencies.length / 2)], worst = latencies.at(-1);
 
+  // Exercise layout changes with the same loaded history. Sample through the
+  // next paint, including any delay waiting for the main thread.
+  const layoutMs = [];
+  for (const [action, nextAction, width] of [['Collapse sidebar', 'Expand sidebar', 1060], ['Expand sidebar', 'Collapse sidebar', 1280]]) {
+    const started = Date.now();
+    await browser.click(action);
+    await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await until(() => browser.evaluate(`innerWidth === ${width} && !!document.querySelector('button[aria-label="${nextAction}"]')?.getBoundingClientRect().width`), action);
+    await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    layoutMs.push(Date.now() - started);
+    assert.ok(await browser.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'the channel fits after resizing');
+    assert.equal(await browser.evaluate('document.querySelector("textarea").value'), 'quick latency probe', 'changing layout keeps the draft');
+  }
+
   // A channel change after load (a rename made elsewhere reloads the channel state).
   await bridge.api('/api/channels/cst', 'PATCH', { topic: 'Renamed topic' });
   await new Promise((resolve) => setTimeout(resolve, 4000));
@@ -87,7 +101,7 @@ try {
   const text = await browser.evaluate('document.body.innerText');
   const result = {
     historyBytes: total, syncs: syncs.length, largestSyncBytes: Math.max(0, ...syncs.map((s) => s.bytes)), totalSyncBytes: syncs.reduce((n, s) => n + s.bytes, 0),
-    banner: /Channel changes could not be saved/.test(text), keystrokeMedianMs: median, keystrokeWorstMs: worst,
+    banner: /Channel changes could not be saved/.test(text), keystrokeMedianMs: median, keystrokeWorstMs: worst, layoutMs,
     longTasks: longTasks.length, longTaskMs: Math.round(longTasks.reduce((n, t) => n + t.ms, 0)),
   };
   console.log(JSON.stringify(result));

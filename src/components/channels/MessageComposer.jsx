@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, AtSign, Paperclip, Smile, Square, Type } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowUp, AtSign, FileText, Folder, Paperclip, Smile, Square, TerminalSquare, Type, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { foldMention } from "@/lib/channel-responders";
 import { cn } from "@/lib/utils";
 import { VoiceInputButton } from "@/components/chat/VoiceInputButton";
 
@@ -10,9 +11,9 @@ const EMOJI_SET = ["👍", "👀", "✅", "🎉", "🚀", "🐝", "✨", "❤️
 
 function mentionQuery(text, caret) {
   const before = text.slice(0, caret);
-  const match = before.match(/(?:^|\s)@([\w-]*)$/);
+  const match = before.match(/(?:^|\s)@([\p{L}\p{M}\p{N}._:-]*)$/u);
   if (!match) return null;
-  return { query: match[1].toLowerCase(), start: caret - match[1].length - 1 };
+  return { query: foldMention(match[1]), start: caret - match[1].length - 1 };
 }
 
 /**
@@ -29,6 +30,9 @@ export function MessageComposer({
   value,
   onValueChange,
   onSubmit,
+  submitLabel = "Send",
+  submitBlocked = false,
+  command = false,
   onStop,
   onAttach,
   attachLabel = "Attach",
@@ -45,6 +49,7 @@ export function MessageComposer({
     onValueChange?.(next);
   };
   const textareaRef = useRef(null);
+  const listId = useId();
   const fileRef = useRef(null);
   const [mention, setMention] = useState(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -53,12 +58,16 @@ export function MessageComposer({
   const mentionMatches = useMemo(() => {
     if (!mention) return [];
     const items = [{ id: "here", handle: "here", label: "@here", detail: "Everyone in this channel" }, ...mentionItems];
-    return items.filter((item) => `${item.handle} ${item.label}`.toLowerCase().includes(mention.query)).slice(0, 8);
+    return items.filter((item) => foldMention(`${item.handle} ${item.label}`).includes(mention.query)).slice(0, 8);
   }, [mention, mentionItems]);
 
   useEffect(() => {
     setMentionIndex(0);
   }, [mention?.query]);
+
+  useEffect(() => {
+    if (mention) document.getElementById(`${listId}-${mentionIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [listId, mention, mentionIndex]);
 
   useEffect(() => {
     const element = textareaRef.current;
@@ -74,7 +83,7 @@ export function MessageComposer({
   function submit() {
     const body = text.trim();
     if ((!body && !hasAttachments) || busy || disabled || attachmentsPending) return;
-    onSubmit?.(body);
+    if (submitBlocked || onSubmit?.(body) === false) return;
     setText("");
     setMention(null);
   }
@@ -106,6 +115,7 @@ export function MessageComposer({
   }
 
   function onKeyDown(event) {
+    if (event.nativeEvent?.isComposing) return;
     if (mention && mentionMatches.length) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -155,15 +165,18 @@ export function MessageComposer({
     });
   }
 
-  const canSend = (text.trim().length > 0 || hasAttachments) && !busy && !disabled && !attachmentsPending;
+  const pickerOpen = Boolean(mention && mentionMatches.length);
+  const canSend = !submitBlocked && (text.trim().length > 0 || hasAttachments) && !busy && !disabled && !attachmentsPending;
 
   return (
     <div className={cn("relative rounded-md border border-border/80 bg-background transition-colors focus-within:border-foreground/40", disabled && "opacity-60")}>
-      {mention && mentionMatches.length ? (
-        <div role="listbox" aria-label="Mention" className="absolute bottom-full left-2 z-20 mb-1 w-64 rounded-md border border-border/80 bg-popover p-1 shadow-md">
+      {pickerOpen ? (
+        <div id={listId} role="listbox" aria-label="Mention" className="absolute bottom-full left-0 z-20 mb-2 max-h-[min(22rem,48vh)] w-full max-w-sm overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-sm">
           {mentionMatches.map((item, index) => (
             <button
               key={item.id}
+              id={`${listId}-${index}`}
+              tabIndex={-1}
               type="button"
               role="option"
               aria-selected={index === mentionIndex}
@@ -174,8 +187,11 @@ export function MessageComposer({
                 selectMention(item);
               }}
             >
+              <span className="grid size-6 shrink-0 place-items-center text-muted-foreground" aria-hidden="true">
+                {item.avatar || (item.project ? <Folder className="size-4" /> : item.id === "here" ? <Users className="size-4" /> : <FileText className="size-4" />)}
+              </span>
               <span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
-              {item.detail ? <span className="truncate text-xs text-muted-foreground">{item.detail}</span> : null}
+              {item.detail ? <span className="max-w-[50%] truncate text-xs text-muted-foreground" title={item.detail}>{item.detail}</span> : null}
             </button>
           ))}
         </div>
@@ -187,12 +203,15 @@ export function MessageComposer({
         placeholder={placeholder}
         disabled={disabled}
         aria-label={placeholder}
+        aria-autocomplete="list"
+        aria-controls={pickerOpen ? listId : undefined}
+        aria-activedescendant={pickerOpen ? `${listId}-${mentionIndex}` : undefined}
         className="block w-full resize-none bg-transparent px-3 pb-1 pt-3 text-sm leading-6 outline-none placeholder:text-muted-foreground"
         onChange={onChange}
         onKeyDown={onKeyDown}
         onBlur={() => setTimeout(() => setMention(null), 120)}
       />
-      <div className="flex items-center gap-0.5 px-2 pb-2">
+      <div className="flex items-center gap-0.5 px-2 pb-2 text-muted-foreground">
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Mention" disabled={disabled} onClick={() => { insertAtCaret("@"); setMention({ query: "", start: (textareaRef.current?.selectionStart ?? text.length) }); }}>
           <AtSign className="size-4" />
         </Button>
@@ -224,15 +243,15 @@ export function MessageComposer({
           <Type className="size-4" />
         </Button>
         <VoiceInputButton value={text} onValueChange={setText} disabled={disabled} noticeClassName="ml-1 max-w-[14rem]" />
-        {hint ? <span className="ml-2 hidden truncate text-xs text-muted-foreground sm:inline">{hint}</span> : null}
+        {hint ? <span title={hint} className="ml-2 hidden min-w-0 truncate text-xs sm:inline">{hint}</span> : null}
         <span className="flex-1" />
         {busy && onStop ? (
           <Button type="button" variant="outline" size="icon-sm" className="rounded-full" aria-label="Stop" onClick={onStop}>
             <Square className="size-3.5" />
           </Button>
         ) : (
-          <Button type="button" size="icon-sm" className="rounded-full" aria-label="Send" disabled={!canSend} onClick={submit}>
-            <ArrowUp className="size-4" />
+          <Button type="button" size="icon-sm" className="shrink-0 rounded-md" aria-label={submitLabel} title={submitLabel} disabled={!canSend} onClick={submit}>
+            {command ? <TerminalSquare className="size-4" /> : <ArrowUp className="size-4" />}
           </Button>
         )}
       </div>

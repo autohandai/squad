@@ -17,6 +17,7 @@ import { cleanMemoryText, looksSecret, memoryKey } from "../server/team/store.mj
 import { asksForRole, needsShapingInstruction } from "../src/lib/member-shaping.js";
 import { SQUAD_TEAM_TOOLS } from "../src/lib/permission-policy.js";
 import { createOwnedBridgeFixture } from "./lib/owned-bridge-fixture.mjs";
+import { spawnBridge } from './lib/hermetic.mjs';
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const directory = await mkdtemp(join(tmpdir(), "squad-team-"));
@@ -55,11 +56,10 @@ async function until(operation, ms = 20000) {
   }
   throw Error(`Bridge fixture timed out: ${logs.slice(-1500)}`);
 }
-function start() {
-  bridge = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
+async function start() {
+  bridge = await spawnBridge(directory, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
     cwd: root,
     env: {
-      ...process.env,
       AUTOHAND_SQUAD_NATIVE_GRANT_TOKEN: "",
       ...ownedFixture.env,
       AUTOHAND_SQUAD_HOME: serviceRoot,
@@ -243,7 +243,7 @@ try {
   await chmod(harness, 0o700);
 
   ownedFixture=await createOwnedBridgeFixture({serviceRoot,appRoot:app});state=ownedFixture.paths.dataRoot;app=ownedFixture.paths.appRoot;
-  start();
+  await start();
   await until(async () => (await api("/api/team")).success);
   await api("/api/status/snapshot", { members: squadMembers, jobs: [] });
   // The app registers its squad designer like a member; it is not a teammate.
@@ -539,7 +539,7 @@ try {
   await writeFile(join(state, "channels.json"), JSON.stringify(before));
   await mkdir(join(app, "agents", max.id), { recursive: true });
   await writeFile(join(app, "agents", max.id, "profile.json"), JSON.stringify({ id: max.id, name: "Max" }));
-  start();
+  await start();
   await until(async () => (await api('/api/team')).success);
   const migrated = await until(async () => {
     const copy = JSON.parse(await readFile(join(state, "channels.json"), "utf8")).agentChannelAccess[max.id];

@@ -3,8 +3,8 @@ import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { consumeWorkerContext, awaitWorkerStart } from '../../server/ownership/worker-context.mjs';
-const { context, token } = consumeWorkerContext();
-await awaitWorkerStart(context);
+const { context } = consumeWorkerContext();
+const { token } = await awaitWorkerStart(context);
 const mode = (await readFile(join(context.serviceRoot, 'fixture-startup-mode'), 'utf8')).trim();
 await appendFile(join(context.serviceRoot, 'fixture-startup-pids'), `${process.pid}\n`);
 if (mode === 'hang') {

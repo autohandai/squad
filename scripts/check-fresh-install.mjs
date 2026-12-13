@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { requireLiveOptIn } from './lib/live-opt-in.mjs';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
 import { initialAgents, initialChannels } from '../src/data.js';
 
 const packaged = process.argv.find(argument => argument.startsWith('--runtime='))?.slice('--runtime='.length);
+// A packaged runtime brings a real CLI, so this mode is never part of an
+// ordinary run. The guard still refuses that CLI (ADR-0302), so even opted in
+// it needs a machine where it may run.
+if (packaged) requireLiveOptIn('check-fresh-install --runtime');
 const evidence = resolve(packaged ? '.codex-artifacts/fresh-install-staged' : '.codex-artifacts/fresh-install');
 await mkdir(evidence, { recursive: true });
 const fixtures = await mkdtemp(join(evidence, 'repositories-'));
@@ -39,7 +44,7 @@ const reload = async () => {
   await until(() => browser.evaluate(`!window.oldSetupDocument && !!document.querySelector('[data-testid="first-run"]')`), 'new setup document', 30000);
 };
 try {
-  bridge = await startBridge({ ...(packaged ? { cwd:resolve(packaged), development:false } : {}), prepare: async () => ({ GIT_CEILING_DIRECTORIES: fixtures, ...(process.platform === 'darwin' ? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin' } : {}) }) });
+  bridge = await startBridge({ ...(packaged ? { cwd:resolve(packaged), development:false } : {}), prepare: async () => ({ GIT_CEILING_DIRECTORIES: fixtures }) });
   assert.equal((await bridge.api('/api/setup')).data.status, 'new');
   assert.equal((await bridge.api('/api/setup/repositories', 'POST', { paths: [] })).status, 400);
   // Ordinary folders are work folders too (ADR-0186): accepted at their own

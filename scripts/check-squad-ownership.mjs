@@ -10,6 +10,9 @@ import { createIdentityService, ownerKey } from '../server/ownership/identity.mj
 import { createTeamSquadsFlag } from '../server/ownership/team-squads-flag.mjs';
 import { writePersistentJson } from '../server/persistent-json.mjs';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const directory = await mkdtemp(join(tmpdir(), 'squad-ownership-'));
 const serviceRoot = join(directory, 'squad'), configPath = join(directory, 'config.json');
@@ -89,7 +92,7 @@ try {
   assert.equal(refused.response.status, 403); assert.equal(refused.value.code, 'team_squads_off');
   assert.ok(flagQueries.every(query => query.clientType === 'squad' && ['macos', 'windows', 'linux'].includes(query.platform) && query.cliVersion), 'Squad asks as itself, with platform and version');
   assert.equal((await pending).includes('bob'), false, 'a request admitted for Alice cannot complete with Bob data');
-  assert.equal((await fetch(`${origin}/api/team/tools`, { method: 'POST', headers: { 'x-squad-team-token': `turn-${alice.generation}` } })).status, 401, 'old managed MCP tokens cannot reach the new worker');
+  assert.equal((await fetch(`${origin}/api/team/mcp`, { method: 'POST', headers: { 'x-squad-team-token': `turn-${alice.generation}` } })).status, 401, 'old managed MCP tokens cannot reach the new worker');
   const aliceStop = JSON.parse(await readFile(join(alicePaths.dataRoot, 'fixture-stopped.json'), 'utf8'));
   assert.equal(aliceStop.actor.id, 'alice', 'the departing worker was drained into its frozen namespace');
   const ownReceipt = JSON.parse(await readFile(join(serviceRoot, 'ownership-active.json'), 'utf8'));

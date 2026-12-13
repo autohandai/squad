@@ -25,7 +25,7 @@ export function appleSigningConfiguration(env) {
   return { team: value("APPLE_TEAM_ID"), mode: "apple-id" };
 }
 
-function redact(message, env) {
+export function redact(message, env) {
   let text = String(message);
   for (const name of ["APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_API_KEY", "APPLE_PASSWORD"]) {
     if (env[name]) text = text.split(env[name]).join("[redacted]");
@@ -64,15 +64,16 @@ export async function prepareAppleSigning(env = process.env) {
     const listing = await run("security", ["find-identity", "-v", "-p", "codesigning", keychain]);
     const identities = [...listing.matchAll(/"(Developer ID Application: [^"\r\n]+)"/g)].map(match => match[1]).filter(identity => identity.endsWith(`(${configuration.team})`));
     if (identities.length !== 1) throw new Error("The archive must provide one valid Developer ID Application identity for APPLE_TEAM_ID. Publication is blocked.");
+    // Later steps get the identity and where to clean up, never a notary
+    // credential: the step that notarizes takes those from its own secrets.
     const settings = { APPLE_SIGNING_IDENTITY: identities[0], APPLE_TEAM_ID: configuration.team, SQUAD_APPLE_SIGNING_DIR: directory, SQUAD_APPLE_KEYCHAIN_PATH: keychain };
     if (configuration.mode === "api") {
       const path = join(directory, `AuthKey_${env.APPLE_API_KEY_ID}.p8`);
       await writeFile(path, env.APPLE_API_KEY, { mode: 0o600, flag: "wx" });
       await run("xcrun", ["notarytool", "history", "--key", path, "--key-id", env.APPLE_API_KEY_ID, "--issuer", env.APPLE_API_ISSUER, "--output-format", "json"]);
-      Object.assign(settings, { APPLE_API_KEY: env.APPLE_API_KEY_ID, APPLE_API_KEY_PATH: path, APPLE_API_ISSUER: env.APPLE_API_ISSUER });
+      await rm(path, { force: true });
     } else {
       await run("xcrun", ["notarytool", "history", "--apple-id", env.APPLE_ID, "--password", env.APPLE_PASSWORD, "--team-id", configuration.team, "--output-format", "json"]);
-      Object.assign(settings, { APPLE_ID: env.APPLE_ID, APPLE_PASSWORD: env.APPLE_PASSWORD, APPLE_TEAM_ID: configuration.team });
     }
     await appendFile(env.GITHUB_ENV, Object.entries(settings).map(([name, value]) => `${name}=${value}\n`).join(""), { mode: 0o600 });
     console.log(`Verified Developer ID identity for team ${configuration.team} and Apple notarization authentication.`);

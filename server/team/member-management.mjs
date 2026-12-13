@@ -67,7 +67,18 @@ export function createSquadManagement({ actions, request, askPerson, timeoutMs =
           ? [value.workspace, ...value.directories] : [value.workspace];
         const permitted = await Promise.all(folders.map(folder => realpath(folder).catch(() => '')));
         const requested = await Promise.all(requestedFolders.map(folder => realpath(folder)));
-        if (requested.some(folder => !permitted.includes(folder))) throw refused('Choose folders already assigned to the acting member; management does not grant a new folder.');
+        if (requested.some(folder => !permitted.includes(folder))) {
+          // Name the folders the actor may actually use and the remedy, so a
+          // refusal is actionable instead of a dead end. The rule itself is
+          // unchanged: management never grants a folder the actor does not hold.
+          const available = [...new Set(folders.filter((_, index) => permitted[index]))];
+          const remedy = name === 'create_member'
+            ? 'Omit the workspace to inherit an assigned folder, or pass an empty workspace to create the member with no folder.'
+            : 'Choose an assigned folder or ask the person to add it in Squad.';
+          throw refused(`Choose folders already assigned to the acting member; management does not grant a new folder. ${available.length
+            ? `This member may use: ${available.join(', ')}.`
+            : 'No folder is assigned yet.'} ${remedy}`);
+        }
         if (path.endsWith('/workspace')) {
           const targetId = decodeURIComponent(path.split('/')[4]);
           const targetAccess = await actions().memberAccess(targetId);
@@ -80,6 +91,9 @@ export function createSquadManagement({ actions, request, askPerson, timeoutMs =
       const latest = await actor();
       if (latest.policy !== 'allow' && !approved) throw refused('Permissions changed; ask the person before retrying.');
       assertCurrent();
+      if (name === 'create_member' && path === '/api/control-plane/members' && method === 'POST') {
+        value = { ...value, creatingMemberId: session.memberId };
+      }
       const result = await request(path, method, value, { signal });
       signal.throwIfAborted();
       assertCurrent();

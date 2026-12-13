@@ -609,7 +609,7 @@ try {
   const { QueueStore } = await import('../server/queues/store.mjs');
   const ownerTurn = await import('../server/memory/owner-turn.mjs');
   const saved = new Map(); let sent;
-  const stand = { assertTaskNotDeleted() {}, ownerTaskId: () => '', harnessAssignmentFromAgent: () => ({ id: 'claude' }), isExternalHarness: () => true, runLogsDir: '/fixture', join, retryLaunch: () => null, runs: saved, runHistory: { persist() {} }, OWNER_TURN, typedByOwner: ownerTurn.typedByOwner,
+  const stand = { attachmentReferences: (await import('../src/lib/attachments.js')).attachmentReferences, assertTaskNotDeleted() {}, ownerTaskId: () => '', harnessAssignmentFromAgent: () => ({ id: 'claude' }), isExternalHarness: () => true, runLogsDir: '/fixture', join, retryLaunch: () => null, runs: saved, runHistory: { persist() {} }, OWNER_TURN, typedByOwner: ownerTurn.typedByOwner,
     readChannelsState: async () => ({ agentChannelAccess: { eva: { agent: { id: 'eva', name: 'Eva', workspace: '/fixture' } } } }), memberAvailability: { assertCanWork: async () => {} }, normalizeAgentProjects: () => [], mutateChannelsState: async () => {}, teamMessagePrompt, emitBridgeEvent() {}, chatOnce: async payload => { sent = payload; return { reply: 'ok' }; } };
   const api = new Function(...Object.keys(stand), `${['beginChatRun', 'boundedPasted', 'isPersonTurn', 'channelContextFromPayload', 'normalizeChannelVisibility', 'normalizeChannelMemberIds', 'deliverTeamMessage'].map(take).join('\n')}\nreturn { beginChatRun, deliverTeamMessage, isPersonTurn };`)(...Object.values(stand));
   let n = 0;
@@ -714,7 +714,7 @@ try {
         ok(![...route.taskQueue().queue.items.values()].some(item => JSON.stringify(item.launch || {}).includes('Standup')), 'nor is anything about it in the item’s launch, which becomes the turn');
         before = posts();
         await send({ text: 'WORD shared from another app' });
-        eq(posts(), before + 1, 'a phone message without its typed record goes over HTTP as before');
+        eq(posts(), before, 'a shared message uses the same paired delivery queue');
         eq(await reads(await drain(k += 1)), '', 'and teaches nothing (older phone, forwarded or shared text)');
         await assert.rejects(phone.execute('message', { memberID: 'eva', text: 'x', typed: { pasted: [], extra: 1 } }, { ...device, requestID: randomUUID() }), /Unrecognized|unrecognized/); checks++;
         // A retry of the same receipt finds the item; it is not stamped twice.

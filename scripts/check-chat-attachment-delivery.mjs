@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startBridge, until } from "./lib/reliability-browser.mjs";
 import { attachmentFixtures } from "./lib/attachment-fixtures.mjs";
@@ -97,7 +97,11 @@ try {
   assert.equal(threadCall.images.length, 1); assert(threadCall.context.files.includes(records[3].path), "A reply thread retains its root attachment context");
   const savedThread = (await bridge.api(`/api/members/${agent.id}/threads/${root.id}`)).data;
   assert.equal(savedThread.messages[0].attachments[0].id, records[0].id);
-  remoteBridge=await startBridge({development:false,prepare:async()=>({AUTOHAND_AGENT_SDK_ENTRY:join(bridge.directory,'attachment-sdk.mjs'),AUTOHAND_AGENT_SDK_DIR:bridge.directory})});
+  remoteBridge = await startBridge({ development: false, prepare: async directory => {
+    const entry = join(directory, 'attachment-sdk.mjs');
+    await copyFile(join(bridge.directory, 'attachment-sdk.mjs'), entry);
+    return { AUTOHAND_AGENT_SDK_ENTRY: entry, AUTOHAND_AGENT_SDK_DIR: directory };
+  } });
   const remoteAgent={...agent,id:'remote-attachment-fixture'};
   const remoteLaunch={...payload,agentId:remoteAgent.id,agent:remoteAgent};
   assert.equal((await remoteBridge.api('/api/agents/provision','POST',remoteLaunch)).success,true);

@@ -91,3 +91,25 @@ re-render on each keystroke.
 - Not addressed: the first render of a very long channel (the remaining long
   tasks happen at load) and slowness elsewhere if other pages hold a draft
   next to a large list. Windowing the stream would cover the first.
+
+## Update for 0.1.28
+
+The draft was only one source of work. Four action props changed identity
+when App refreshed even if every message was unchanged. The stream's memo
+therefore expired during unrelated background work. Forward those clicks
+through a ref updated at commit time. Keep all display data in the memo
+dependencies. Count serialized sync records in UTF-8 bytes so that names
+and bodies with multibyte characters use the correct budget.
+
+With `CHANNEL_HISTORY_PROFILE` set, `bun run check:channel-history:browser`
+on the same Mac rendered 19,211,229 bytes of history. In isolated development
+runs before and after forwarding the actions, the worst observed keystroke
+went from 404 to 71 ms, the median from 16 to 32 ms, and the two sidebar
+toggles with resizes from 269/376 to 119/93 ms. The observed long tasks
+went from 23 to 6. Each run made two 379-byte writes and kept the full
+trace. The test checks draft survival and that the document fits after each
+resize.
+
+This sample measures the fixture and cannot rule out other late-session stalls.
+First render and actual message changes still require work. Forwarding
+render inputs in the same way would risk displaying stale information.

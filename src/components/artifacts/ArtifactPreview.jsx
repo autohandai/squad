@@ -52,7 +52,7 @@ function ArtifactBody({ artifact, renderMarkdown }) {
   }, [artifact.id, artifact.revision, artifact.kind, artifact.contentUrl]);
   if (error) return <p role="alert" className="p-6 text-sm text-destructive">{error}</p>;
   if (['html', 'text', 'markdown', 'pdf'].includes(artifact.kind) && !loaded) return <p role="status" className="flex items-center gap-2 p-6 text-sm text-muted-foreground"><Spinner className="size-3.5" aria-hidden="true" />Loading saved file…</p>;
-  if (artifact.kind === 'html') return <iframe title={artifact.title} srcDoc={text} sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer" className="h-full min-h-80 w-full bg-white" />;
+  if (artifact.kind === 'html') return <iframe title={artifact.title} src={ownershipUrl(artifact.contentUrl)} sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer" className="h-full min-h-80 w-full bg-white" />;
   if (artifact.kind === 'image') return <div className="flex h-full items-center justify-center overflow-auto p-6"><img src={artifact.contentUrl} alt={artifact.title} className="max-h-full max-w-full object-contain" /></div>;
   if (artifact.kind === 'pdf') return pdf ? <iframe title={artifact.title} src={pdf} sandbox="allow-scripts allow-downloads" className="h-full min-h-80 w-full bg-white" /> : <p role="status" className="p-6 text-sm">Opening PDF…</p>;
   if (['text', 'markdown'].includes(artifact.kind)) return <div className="h-full overflow-auto p-6 sm:px-10">

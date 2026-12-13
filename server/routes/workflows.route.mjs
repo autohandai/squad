@@ -15,6 +15,7 @@
 // The pure logic (normalization, trigger matching, the run state machine and
 // the cron parser) is shared with the browser through src/lib/workflows.js.
 
+import { backgroundWorkAllowed } from "../check-switches.mjs";
 import { join } from "node:path";
 import { noteChange } from "../changes.mjs";
 
@@ -402,7 +403,7 @@ export async function init(ctx, { tickMs = configuredTickMs() } = {}) {
   }
   stop();
   lastTick = schedulerNow();
-  if (tickMs > 0) {
+  if (tickMs > 0 && backgroundWorkAllowed("scheduler")) {
     timer = setInterval(() => {
       tick(bridgeContext).catch((error) => log(bridgeContext, bridgeContext.SEVERITY.ERROR, `workflow scheduler tick failed: ${error?.message || error}`, { "event.name": "workflow.scheduler.failed" }));
     }, tickMs);

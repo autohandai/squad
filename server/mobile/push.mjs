@@ -50,7 +50,7 @@ export const pushRegistration = z.union([
  * pauses pushing for an hour).
  */
 export function createPushNotifier({ service, events, deliver, memberName = async () => '', cards = null, now = Date.now, activeWindowMs = 12_000, log = () => {} }) {
-  const announced = new Set(), awaiting = new Map(), timers = new Set();
+  const announced = new Set(), awaiting = new Map();
   let pausedUntil = 0, closed = false;
   const remember = id => { announced.add(id); if (announced.size > 2000) announced.delete(announced.values().next().value); };
   /** Phones with a token that have not reached this computer just now. */
@@ -88,33 +88,28 @@ export function createPushNotifier({ service, events, deliver, memberName = asyn
       const name = await memberName(event.memberId).catch(() => '') || 'A member';
       await Promise.all(away().map(device => push(device.id, { kind: 'question', memberID: event.memberId, title: name, subtitle: 'Is waiting for you', body: event.question })));
     },
-    // A reply the phone asked for, finished while the phone is away.
-    'chat.finished': event => replied(event, 0),
-    'run.finished': event => replied(event, 1500),
-  };
-  function replied(event, delay) {
-    const waiting = awaiting.get(event.memberId); if (!waiting?.size) return;
-    const finish = async () => {
-      const devices = awaiting.get(event.memberId); if (!devices?.size) return;
-      awaiting.delete(event.memberId);
+    'queue.finished': async event => {
+      const waiting = awaiting.get(event.clientRequestId);
+      if (!waiting || waiting.memberID !== event.memberId) return;
+      awaiting.delete(event.clientRequestId);
+      if (!away(waiting.deviceID).length) return;
       const name = await memberName(event.memberId).catch(() => '') || 'A member';
-      const failed = ['failed', 'error', 'stopped'].includes(event.status);
+      const failed = event.status !== 'done';
       const body = failed ? 'The reply stopped. Open Squad to see why.' : clip(event.preview, 300) || 'Open Squad to read it.';
-      await Promise.all([...devices].filter(id => away(id).length).map(id => push(id, { kind: 'reply', memberID: event.memberId, title: name, subtitle: failed ? 'Reply stopped' : 'Replied', body })));
-    };
-    // run.finished carries no text; give chat.finished a moment to bring it.
-    if (!delay) return finish();
-    const timer = setTimeout(() => { timers.delete(timer); void finish().catch(() => {}); }, delay); timer.unref?.(); timers.add(timer);
-  }
+      await push(waiting.deviceID, { kind: 'reply', memberID: event.memberId, title: name, subtitle: failed ? 'Reply stopped' : 'Replied', body });
+    },
+  };
   const listeners = Object.entries(handlers).map(([name, handler]) => {
     const listener = event => { void Promise.resolve(handler(event)).catch(failure => log(`push for ${name} failed: ${failure.message}`)); };
     events.on(name, listener); return [name, listener];
   });
   return {
     /** The phone sent a message to this member: tell it when the reply is done. */
-    awaitReply(deviceID, memberID) {
-      if (!deviceID || !memberID || !service.pushTarget(deviceID)) return;
-      const set = awaiting.get(memberID) || new Set(); set.add(deviceID); awaiting.set(memberID, set);
+    awaitReply(deviceID, memberID, requestID) {
+      if (!requestID || !memberID || !service.pushTarget(deviceID)) return;
+      const key = `mobile_${deviceID}_${requestID}`;
+      awaiting.set(key, { deviceID, memberID });
+      return () => awaiting.delete(key);
     },
     /**
      * A scheduled job finished (scheduled-jobs lane, ADR-0326,
@@ -131,6 +126,6 @@ export function createPushNotifier({ service, events, deliver, memberName = asyn
     },
     push,
     status: () => ({ paused: now() < pausedUntil }),
-    close() { closed = true; for (const [name, listener] of listeners) events.off(name, listener); for (const timer of timers) clearTimeout(timer); },
+    close() { closed = true; for (const [name, listener] of listeners) events.off(name, listener); awaiting.clear(); },
   };
 }

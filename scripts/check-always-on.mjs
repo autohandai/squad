@@ -30,6 +30,7 @@ import { engineModelSummary, replyModelLabel } from '../src/lib/harness.js';
 import { REPEAT_WORK_MARKER, scheduleActionInstruction } from '../src/lib/routines.js';
 import { automationNudgeLine, detectRecurringWork, detectRepeatRequest, goalIsResumable, nextAgendaItem, repeatedWorkSignal, similarRequest } from '../src/lib/work-plans.js';
 import { DEFAULT_DAILY_CAP, normalizeDailyCap, normalizeSettings } from '../server/agenda/store.mjs';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 let checks = 0;
 const check = (label, ok, detail = '') => { checks += 1; assert.ok(ok, `${label}${detail ? `: ${detail}` : ''}`); };
@@ -117,9 +118,11 @@ async function chat(id, prompt, extra) {
 }
 const agenda = async (id) => (await api(`/api/agenda/${id}`)).data;
 async function startBridge() {
-  bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
+  // This check is about the always-on agenda, so it asks for it by name (ADR-0302).
+  bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
+    background: ['agenda'],
     cwd: rootDir,
-    env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider', AUTOHAND_SQUAD_AGENDA_TICK_MS: '250', AUTOHAND_SQUAD_AGENDA_IDLE_MS: String(IDLE_MS), AUTOHAND_SQUAD_DRAFT_TIMEOUT_MS: '20000', AUTOHAND_SQUAD_NATIVE_NOTIFICATIONS: 'macos' },
+    env: { ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider', AUTOHAND_SQUAD_AGENDA_TICK_MS: '250', AUTOHAND_SQUAD_AGENDA_IDLE_MS: String(IDLE_MS), AUTOHAND_SQUAD_DRAFT_TIMEOUT_MS: '20000', AUTOHAND_SQUAD_NATIVE_NOTIFICATIONS: 'macos' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   bridge.stdout.on('data', (d) => { logs += d; }); bridge.stderr.on('data', (d) => { logs += d; });

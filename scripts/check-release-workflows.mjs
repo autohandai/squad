@@ -46,7 +46,8 @@ for (const [workflow, jobs] of [[releaseWorkflow, ['runtime-artifacts', 'desktop
     const body = workflow.split(`\n  ${job}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0] || '';
     assertIncludes(body, 'bun run computer-use:fetch', `${job} prepares the pinned Computer Use component`);
     const fetchAt = body.indexOf('bun run computer-use:fetch');
-    const stageAt = body.indexOf('bun run desktop:stage');
+    // Compiling first stages only the sidecars; the runtime is staged later (ADR-0307).
+    const stageAt = body.search(/bun run desktop:stage(?! --sidecars-only)/);
     const portableAt = body.indexOf('bun run release:portable');
     if ((stageAt >= 0 && fetchAt > stageAt) || (portableAt >= 0 && fetchAt > portableAt)) throw new Error(`${job} packages Computer Use before preparing it`);
   }
@@ -95,9 +96,16 @@ assertIncludes(shareBuilder, "assertReleaseSignature(readMacSignature(bundle), s
 assertIncludes(shareBuilder, "if (bridgeUrl && signIdentity !== '-')", 'A development bridge URL can never be signed for release');
 if (desktopReleaseJob.indexOf('name: Prepare macOS code signing') > desktopReleaseJob.indexOf('name: Stage runtime and sidecars')) throw new Error('Import the identity before staging signs the share extension');
 // The DMG itself is notarized and stapled, not only the app inside (ADR-0319).
-const dmgNotary = stepOf(desktopReleaseJob, 'Notarize and staple the macOS disk image');
-for (const needle of ['xcrun notarytool submit "$dmg"', 'xcrun stapler staple "$dmg"', 'xcrun stapler validate "$dmg"', '--context context:primary-signature']) assertIncludes(dmgNotary, needle, `The DMG notarization step runs ${needle}`);
-if (desktopReleaseJob.indexOf('name: Notarize and staple the macOS disk image') > desktopReleaseJob.indexOf('name: Package desktop release assets')) throw new Error('Staple the DMG before its checksum is taken');
+const dmgStep = 'Sign, notarize and staple the macOS app and disk image';
+const dmgNotary = stepOf(desktopReleaseJob, dmgStep);
+assertIncludes(dmgNotary, 'node scripts/notarize-macos.mjs desktop --app', 'The release signs and staples the app and its DMG');
+const notaryScript = readFileSync(new URL('./notarize-macos.mjs', import.meta.url), 'utf8');
+const notaryTool = readFileSync(new URL('./lib/notarytool.mjs', import.meta.url), 'utf8');
+for (const file of ['app', 'dmg']) assertIncludes(notaryScript, 'await staple(' + file + ',', 'Both app and DMG carry a ticket');
+assertIncludes(notaryScript, 'await notarize(dmg,', 'Submit the disk image itself');
+for (const pair of ["'notarytool', 'submit'", "'stapler', 'staple'", "'stapler', 'validate'"]) assertIncludes(notaryTool, pair, 'Apple ticket steps');
+assertIncludes(dmgSmoke, '--context context:primary-signature', 'Gatekeeper accepts the disk image');
+if (desktopReleaseJob.indexOf('name: ' + dmgStep) > desktopReleaseJob.indexOf('name: Package desktop release assets')) throw new Error('Staple the DMG before its checksum is taken');
 assertIncludes(dmgSmoke, 'xcrun stapler validate "$installer"', 'The DMG smoke validates the published disk image ticket');
 const signingLibrary = readFileSync(new URL('./lib/macos-signing.mjs', import.meta.url), 'utf8');
 const hostStager = readFileSync(new URL('./stage-computer-use.mjs', import.meta.url), 'utf8');
@@ -295,7 +303,7 @@ assertIncludes(releaseWorkflow, 'smoke_root="${smoke_root//\\\\//}"', 'Windows p
 assertIncludes(releaseWorkflow, "import('@autohandai/agent-sdk')", 'Portable smoke test imports the bundled Agent SDK');
 assertIncludes(releaseWorkflow, 'NODE_VERSION: "22.23.1"', 'Release workflow pins the bundled Node.js runtime');
 assertIncludes(releaseWorkflow, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1', 'Release workflow uses current checkout action');
-assertIncludes(releaseWorkflow, 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0', 'Release workflow uses current setup-node action');
+assertIncludes(releaseWorkflow, 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0', 'Release workflow uses current setup-node action');
 assertIncludes(releaseWorkflow, 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0', 'Release workflow uses current cache action');
 assertIncludes(releaseWorkflow, 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2', 'Release workflow uses current download-artifact action');
 assertIncludes(releaseWorkflow, 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2', 'Release workflow uses current upload-artifact action');

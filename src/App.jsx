@@ -1,5 +1,7 @@
 import { ResearchImage, richFence } from "@/components/chat/RichReply";
 import { ownedLocalStorage } from "@/lib/owned-storage";
+import { anyUnsaved, markUnsaved, reassertUnsaved } from "@/lib/conversation-drafts";
+import { createConversationSaver, createElection } from "@/lib/conversation-saver";
 import { ownershipFetch } from "@/lib/ownership-client";
 import { OwnershipEventSource,ownershipUrl } from "@/lib/ownership-client";
 import { OwnershipBootstrap } from "@/components/account/OwnershipBootstrap";
@@ -7,7 +9,7 @@ import { currentOwnership, ownedBroadcastName, physicalStorageKey } from "@/lib/
 import { QuickChatPanel } from "@/components/chat/QuickChatPanel";
 import { QuickChatPreferences, saveQuickChatSettings } from "@/components/settings/QuickChatPreferences";
 import { BackupSettings } from "@/components/settings/BackupSettings";
-import React, { Fragment, Suspense, createContext, lazy, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Fragment, Suspense, createContext, lazy, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useProjectObserver } from "@/lib/use-project-observer";
 import { onDesktopMenu } from "@/lib/desktop-menu";
 import { isSystemResetPending, pendingSystemReset, allowsPendingResetRequest } from "@/lib/system-reset";
@@ -20,9 +22,9 @@ import { GroupConversionSettings } from "@/components/channels/GroupConversionSe
 import { ConversationComposer } from "@/components/chat/ConversationComposer";
 import { conversationLifecycle, isGroupChat } from "@/lib/group-chats";
 import { AnsweredByTag } from "@/components/channels/ResponderSettings";
-import { mentionTokens, needsResponderPick, normalizeResponder, resolveResponderRecipients, responderTargetHint } from "@/lib/channel-responders";
-import { normalizeChannelReplyMode } from "@/lib/channel-replies";
-import { channelAgentsByIds, channelMembersFor, channelMentionAliases, channelMentionLabel, mentionedSquadMembers, mentionsPerson, normalizeChannelMentionKey, resolveChannelMentionTargets, unreachedMentionNote, withoutHereMentions } from "@/lib/channel-mentions";
+import { foldMention, mentionTokens, needsResponderPick, normalizeResponder, resolveResponderRecipients, responderTargetHint } from "@/lib/channel-responders";
+import { channelMessageTime, normalizeChannelReplyMode } from "@/lib/channel-replies";
+import { CHANNEL_RELAY_MAX_HOPS, channelRelayTargets, channelRelayPrompt, channelAgentsByIds, channelMembersFor, channelMentionHandle, channelMentionLabel, mentionedSquadMembers, mentionsPerson, normalizeChannelMentionKey, resolveChannelMentionTargets, unreachedMentionNote, withoutHereMentions } from "@/lib/channel-mentions";
 import { AgentChannelProposals } from "@/components/channels/AgentChannelProposals";
 import { VaultRequests, useVaultRequests } from "@/components/chat/VaultRequests";
 import { VaultSettings } from "@/components/settings/VaultSettings";
@@ -57,7 +59,7 @@ import { birdFromAvatar, paintedAvatarSrc } from "@/lib/bird-cast";
 import { AVATAR_STYLES, DEFAULT_AVATAR_STYLE, birdBeak, birdFaceSvg, isAvatarStyle } from "@/lib/bird-faces";
 import { followPointer } from "@/lib/face-follow";
 import { REACTION_ACTIONS, reactionFlowDraft, reactionName } from "@/lib/reactions";
-import { presenceFor, presenceMeta } from "@/lib/presence-states";
+import { presenceFor, presenceMeta, sendingPresence } from "@/lib/presence-states";
 import { channelTranscript } from "@/lib/channel-transcript";
 import { PresenceDot, PresenceLabel } from "@/components/members/PresenceDot";
 import { StopMemberButton } from "@/components/members/StopMemberButton";
@@ -375,10 +377,12 @@ import { LOCAL_WORKSPACE_ID, buildWorkspaceList, memberOwnership, ownershipLabel
 import { beginBreak, endBreak, isOnBreak, memberAvailability } from "@/lib/member-availability";
 import { briefingContext, buildBriefing, hasNews } from "@/lib/member-briefing";
 import { applyProposal, normalizeMemoryEntries, proposalSummary, reviewMember } from "@/lib/chief-of-staff";
-import { bridgeStatusLine, presencePollInterval } from "@/lib/bridge-status";
+import { PRESENCE_POLL_MS, bridgeStatusLine, presencePollInterval } from "@/lib/bridge-status";
 import { bridgeBusy, keepIfSame, setPulseBusy, setPulseLive, startPacedPoll, wakePolls } from "@/lib/bridge-pace";
+import { canHold, createHeldMessages, queueWithHeld } from "@/lib/held-messages";
 import { takeTable } from "@/lib/markdown-table";
 import { MEMBER_DESIGNER_ID, editDraftRole } from "@/lib/member-draft";
+import { installOwnerKey } from "@/lib/owner-key";
 import { parseLocalJson, writeLocalJson, compactChannelMessagesCache, isStorageQuotaError } from "@/lib/local-cache";
 import { MemberWorkspacePicker } from "@/components/chat/MemberWorkspacePicker";
 import { activityCalendar } from "@/lib/activity-calendar";
@@ -389,7 +393,7 @@ import { JumpToLatest } from "@/components/chat/JumpToLatest";
 import { KeyboardShortcuts, openKeyboardShortcuts } from "@/components/shell/KeyboardShortcuts";
 import { isHiddenStopped, useHiddenStopped } from "@/lib/hidden-stopped";
 import { LEGACY_SQUAD_MEMBER_ID_PREFIXES, SQUAD_MEMBER_ID_PREFIX, createSquadMemberId, normalizeSquadMemberId, rememberRemovedAgent, removedIdSet, memberIdFromRoute, mergeSeedAgents } from "@/lib/member-roster";
-import { BUILT_IN_TOOL_POLICY_GROUPS, DEFAULT_BUILT_IN_TOOL_POLICIES, MERGE_BLOCKED_TOOLS, SQUAD_UNREACHABLE_TOOLS, builtInPoliciesForRank, managedToolPolicies, withTeamManagement } from "@/lib/permission-policy";
+import { capabilityModesForRank, DEFAULT_SENSITIVE_PATHS, BUILT_IN_TOOL_POLICY_GROUPS, DEFAULT_BUILT_IN_TOOL_POLICIES, MERGE_BLOCKED_TOOLS, SQUAD_UNREACHABLE_TOOLS, builtInPoliciesForRank, managedToolPolicies, withConnectors, withTeamManagement } from "@/lib/permission-policy";
 import { looksLikeCredential } from "@/lib/secret-scan";
 import { suggestionsFor } from "@/lib/member-suggestions";
 import { introductionFor } from "@/lib/member-introduction";
@@ -406,7 +410,9 @@ import { MemberPermissionsMenu } from "@/components/members/MemberPermissionsMen
 import { useEngineInUse } from "@/components/members/useEngineInUse";
 import { MemberEngineQuick } from "@/components/members/MemberEngineQuick";
 import { PairPhoneDialog } from "@/components/shell/PairPhoneDialog";
-import { fallbackLabel, initialMemberExecution, normalizeModelRouting, securedModel } from "@/lib/model-routing";
+import { fallbackLabel, initialMemberExecution, normalizeModelRouting } from "@/lib/model-routing";
+import { memberModelSecurity, modelSecurityElsewhere, modelSecurityEndsWithout, modelSecurityFor } from "@/lib/model-security";
+import { ModelSecurityNote } from "@/components/members/ModelSecurityNote";
 import { ATTACHMENT_COUNT_LIMIT, attachmentOnlyPrompt, attachmentReferences } from "@/lib/attachments";
 import { ReadAloudButton } from "@/components/chat/ReadAloudButton";
 import { ReadAloudSetting } from "@/components/chat/ReadAloudSetting";
@@ -433,6 +439,8 @@ import { SidebarUpdateNotice } from "@/components/account/SidebarUpdateNotice";
 import { UpdateScreen } from "@/components/account/UpdateScreen";
 import { UpdateConsentNotice } from "@/components/account/UpdateConsentNotice";
 import { LegacyImportNotice } from "@/components/account/LegacyImportNotice";
+import { OwnerAccessNotice } from "@/components/account/OwnerAccessNotice";
+import { AccessSettings } from "@/components/settings/AccessSettings";
 import { SquadAnnouncements } from "@/components/account/SquadAnnouncements";
 import { UpdatesSettings } from "@/components/settings/UpdatesSettings";
 import { UPDATE_BUSY_PHASES, updateView } from "@/lib/update-status";
@@ -441,6 +449,7 @@ import { getNativeNotificationClient } from "@/lib/native-notifications";
 import { applySharedConversationEvent, conversationEventForSharing } from "@/lib/shared-conversations";
 import { formatDuration } from "@/lib/duration";
 import { CHAT_STREAM_CEILING_MS } from "@/lib/chat-timing";
+import { dmTurns, withCeiling } from "@/lib/dm-turns";
 import { isSettingsDestination, legacySettingsRedirect, settingsReturnSnapshot, readSettingsReturn, rememberSettingsReturn, settingsPath, settingsSectionFromRoute, DEFAULT_SETTINGS_SECTION } from "@/lib/settings-navigation";
 import { SettingsShell, SettingsSectionHeader } from "@/components/settings/SettingsShell";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
@@ -457,13 +466,14 @@ import { mergeTranscript, transcriptKey } from "@/lib/transcript";
 import { ExecutionPanel } from "@/components/execution/ExecutionPanel";
 import { RunList } from "@/components/execution/RunList";
 import { latestFailedHandoff, latestHandoff, latestPendingHandoff, taskOwner } from "@/lib/handoffs";
-import { markOrphanedTasks, orphanedTaskReason, trimTitle } from "@/lib/execution-panel";
+import { LIVE_RUN_STATUSES, markOrphanedTasks, orphanedTaskReason, trimTitle } from "@/lib/execution-panel";
 import {
   commandsForHarness,
   composerTrigger,
   expandSkillMentions,
   helpText as composerHelpText,
   insertTriggerText,
+  channelShellLine,
   isShellPrompt,
   shellCommandFrom,
   slashCommandFrom,
@@ -529,6 +539,7 @@ const STORAGE_KEYS = {
   removedAgents: "autohandSquad.v1.removedAgents",
   automations: "autohandSquad.v1.automations",
   folderRequests: "autohandSquad.v1.folderRequests",
+  heldMessages: "autohandSquad.v1.heldMessages",
   channels: "autohandSquad.v1.channels",
   channelThreads: "autohandSquad.v1.channelThreads",
   channelMessages: "autohandSquad.v1.channelMessages",
@@ -596,14 +607,15 @@ const DESIGN_WAIT_GATE_MS = 240;
 // legible, never a blink.
 const DESIGN_WAIT_HOLD_MS = 400;
 const DESIGN_WAIT_PROMISE_MS = 18_000;
-const DEFAULT_IMPROVEMENT_SETTINGS = Object.freeze({ enabled: true, applyAutomatically: true, observeAssignedProjects: true });
+const DEFAULT_IMPROVEMENT_SETTINGS = Object.freeze({ enabled: true, applyAutomatically: true });
 
 function normalizeImprovementSettings(value) {
   const source = value && typeof value === "object" ? value : {};
   return {
     enabled: source.enabled !== false,
     applyAutomatically: source.applyAutomatically !== false,
-    observeAssignedProjects: source.observeAssignedProjects !== false,
+    // The server keeps this now; an off from before is sent to it once.
+    ...(source.observeAssignedProjects === false ? { observeAssignedProjects: false } : {}),
   };
 }
 
@@ -650,7 +662,7 @@ const SKILL_ALIASES = {
 };
 
 function normalizeSkillId(skill) {
-  const id = String(skill || "")
+  const id = skillLabel(skill)
     .trim()
     .replace(/^@?skill\//i, "")
     .replace(/^https:\/\/skilled\.autohand\.ai\/skill\//i, "")
@@ -1400,7 +1412,7 @@ function channelSyncBatches(messages) {
   const batches = [[]];
   let size = 0;
   for (const message of messages) {
-    const bytes = JSON.stringify(message).length;
+    const bytes = new TextEncoder().encode(JSON.stringify(message)).byteLength;
     if (size + bytes > CHANNEL_SYNC_BATCH_BYTES && batches.at(-1).length) { batches.push([]); size = 0; }
     batches.at(-1).push(message);
     size += bytes;
@@ -1437,6 +1449,9 @@ function sidebarActiveTarget(route, activeAgent) {
 
 // localStorage can throw (quota, private mode, locked-down webviews). A failed
 // write must never unmount the app; the in-memory state stays authoritative.
+// Which window's conversation save failed (ADR-0309): one id per page load.
+const SAVE_WINDOW_ID = globalThis.crypto?.randomUUID?.() || `w${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 function persistLocal(key, value) {
   try {
     writeLocalJson(ownedLocalStorage, key, value, STORAGE_KEYS.channelMessages);
@@ -1488,7 +1503,6 @@ const RUN_MODES = [
 ];
 
 const SIDEBAR_SHORTCUT_LABEL = "Cmd/Ctrl+B";
-const LIVE_RUN_STATUSES = new Set(["queued", "running", "launching"]);
 const WORKING_TASK_STATUSES = new Set(["running", "launching", "handoff-pending"]);
 const QUEUED_TASK_STATUSES = new Set(["pending", "handoff-pending"]);
 const OFFLINE_MEMBER_STATUSES = new Set(["offline", "archived", "disabled"]);
@@ -1793,20 +1807,6 @@ const SHELL_EVASION_RULES = [
   ["quoted-newline", "Quoted Newline", "Detects quoted newlines followed by commented command fragments."],
 ];
 
-const DEFAULT_SENSITIVE_PATHS = [
-  ".env",
-  ".env.*",
-  ".git/config",
-  ".npmrc",
-  "~/.ssh/*",
-  "~/.aws/*",
-  "~/.kube/config",
-  "~/.docker/config.json",
-  "*.pem",
-  "*.key",
-  ".autohand/secrets/*",
-];
-
 const FILE_GUARD_TARGET_TOOLS = [
   "read_file",
   "write_file",
@@ -1949,18 +1949,12 @@ function normalizeModelAssignment(assignment) {
   };
 }
 
-function modelAssignmentForAgent(agent) {
-  const direct = normalizeModelAssignment(agent?.modelAssignment);
-  if (direct.mode === "override") return direct;
-  const permissions = normalizePermissionState(agent?.permissions);
-  if (permissions.modelSecurityEnabled && permissions.modelSecurity.model) {
-    return {
-      mode: "override",
-      provider: permissions.modelSecurity.provider,
-      model: permissions.modelSecurity.model,
-    };
-  }
-  return { mode: "inherit" };
+function modelAssignmentForAgent(agent, workspace = agent?.workspace) {
+  // Model Security wins over the member's own choice, as on the bridge
+  // (ADR-0299). A blank model holds the provider's own default.
+  const rule = modelSecurityFor(agent, workspace);
+  if (rule) return { mode: "override", provider: rule.provider, model: rule.model };
+  return normalizeModelAssignment(agent?.modelAssignment);
 }
 
 function providerIsConfigured(settings, providerId) {
@@ -1986,12 +1980,12 @@ function effectiveModelForAgent(agent, settings) {
   // page) wins for an Autohand member, as it does in the router's primary
   // route (primaryRoute in model-routing.js).
   const harness = normalizeHarnessAssignmentCopy(agent?.harness);
-  const engineModel = harness.id === "autohand" && !securedModel(agent) ? harness.model : "";
+  const engineModel = harness.id === "autohand" && !modelSecurityFor(agent) ? harness.model : "";
   return {
     source: engineModel || assignment.mode === "override" ? "agent" : "workspace",
     provider: providerId,
     label: definition?.label || providerId,
-    model: engineModel || (assignment.mode === "override" ? assignment.model : provider?.model || definition?.model || ""),
+    model: engineModel || (assignment.mode === "override" && (assignment.model || !modelSecurityFor(agent)) ? assignment.model : provider?.model || definition?.model || ""),
     configured: providerIsConfigured(settings, providerId),
   };
 }
@@ -2271,35 +2265,6 @@ function evaluateRecipeDoneCriteria(task, run) {
   };
 }
 
-function toolModesForAutonomyLadder(levelId) {
-  const rank = autonomyLadderRank(levelId);
-  const modes = Object.fromEntries(CLI_TOOL_PERMISSIONS.map((item) => [item.id, "block"]));
-  const setMode = (toolIds, mode) => {
-    for (const toolId of toolIds) {
-      if (Object.prototype.hasOwnProperty.call(modes, toolId)) {
-        modes[toolId] = mode;
-      }
-    }
-  };
-
-  if (rank >= 3) {
-    setMode(["shell.read", "file.read", "search.text", "browser.local"], "allow");
-    setMode(["shell.dev", "web.fetch", "mcp.connectors"], "ask");
-  }
-
-  if (rank >= 4) {
-    setMode(["shell.dev", "patch.apply"], "allow");
-    setMode(["shell.package", "shell.git_write", "workspace.outside", "web.fetch", "github.remote", "mcp.connectors"], "ask");
-  }
-
-  if (rank >= 5) {
-    setMode(["github.remote", "shell.git_write"], "ask");
-  }
-
-  setMode(["shell.destructive"], "block");
-  return modes;
-}
-
 function permissionPresetForAutonomyLadder(levelId) {
   const level = autonomyLadderLevelMeta(levelId);
   return {
@@ -2315,7 +2280,7 @@ function permissionPresetForAutonomyLadder(levelId) {
     shellEvasionEnabled: true,
     allPathsAllowed: false,
     allUrlsAllowed: false,
-    modes: toolModesForAutonomyLadder(level.id),
+    modes: capabilityModesForRank(CLI_TOOL_PERMISSIONS.map(item => item.id), level.rank),
     builtInPolicies: builtInPoliciesForRank(autonomyLadderRank(level.id)),
   };
 }
@@ -2441,7 +2406,14 @@ function resolveAgentPermissionsForWorkspace(agent, workspace) {
   const base = normalizePermissionState(agent?.permissions);
   const key = permissionWorkspaceKey(workspace || agent?.workspace);
   const override = key ? base.workspaceOverrides[key] : null;
-  if (!override) return base;
+  if (!override) {
+    // A folder with no permissions of its own follows the member's Model
+    // Security (ADR-0301), so its switch reads On and can be turned off here.
+    const rule = modelSecurityFor(agent, key);
+    if (!rule || base.modelSecurityEnabled) return base;
+    const source = base.workspaceOverrides[rule.workspace] || base;
+    return { ...base, modelSecurityEnabled: true, modelSecurity: source.modelSecurity };
+  }
   return normalizePermissionState({
     ...base,
     ...override,
@@ -3397,7 +3369,7 @@ function normalizeChannelMessagesCopy(messagesByChannel) {
       if (!message || typeof message !== "object" || !message.id) continue;
       const messageChannelId = String(message.channelId || channelId || "").trim();
       if (!messageChannelId) continue;
-      next[messageChannelId] = [...(next[messageChannelId] || []), { ...message, channelId: messageChannelId }];
+      (next[messageChannelId] ||= []).push({ ...message, channelId: messageChannelId });
     }
   }
   return next;
@@ -3410,27 +3382,6 @@ function mergeSeedChannelThreads(stored) {
 function mergeSeedChannelMessages(stored) {
   return normalizeChannelMessagesCopy(stored);
 }
-
-const CHANNEL_MENTION_PATTERN = /@([A-Za-z0-9][A-Za-z0-9._-]*)/g;
-
-
-
-function channelMentionHandle(agent) {
-  const name = String(agent?.name || "").trim();
-  const firstName = name.split(/\s+/)[0] || "";
-  const handle = firstName.replace(/[^A-Za-z0-9._-]/g, "");
-  return handle || String(agent?.id || "").replace(/[^A-Za-z0-9._-]/g, "");
-}
-
-
-
-
-
-
-
-
-
-
 
 function formatChannelTargetLabel(resolution) {
   if (!resolution?.targetAgents?.length) return "";
@@ -3489,7 +3440,7 @@ function buildChannelMarkdownLog({ channel, threads = [], messages = [], agents 
     const threadMessages = messages
       .filter((message) => message.threadId === thread.id)
       .sort((a, b) =>
-        String(a.createdAt || a.startedAt || a.updatedAt || "").localeCompare(String(b.createdAt || b.startedAt || b.updatedAt || ""))
+        channelMessageTime(a).localeCompare(channelMessageTime(b))
       );
     const targetAgents = channelAgentsByIds(thread.memberIds, agents);
     lines.push(`## ${thread.title || "Untitled thread"}`);
@@ -3836,6 +3787,14 @@ async function bridgeFetch(path, init) {
   }
 }
 
+/** Whether the bridge answers right now, so a message isn't handed to one that is gone. */
+async function bridgeAnswers() {
+  try {
+    await fetch("/api/health", { cache: "no-store", signal: withCeiling(null, 2000).signal });
+    return true;
+  } catch { return false; }
+}
+
 /** The phones paired with this computer, for the sidebar's Local menu. */
 function loadPairedPhones() {
   return api("/api/mobile/status").then((status) => status?.devices || []);
@@ -4065,7 +4024,7 @@ function skillKey(skill) {
 }
 
 function skillLabel(skill) {
-  return String(skill?.name || skill?.id || skill || "").trim();
+  return String(typeof skill === "string" ? skill : skill?.name || skill?.id || "").trim();
 }
 
 function memoryKey(entry) {
@@ -4553,7 +4512,7 @@ function presenceRecordIsFresh(record, maxAgeMs) {
 }
 
 
-function App() {
+function App({ initialData }) {
   const [route, setRoute] = useState(() => pendingSystemReset() ? "/settings/system" : window.location.pathname + window.location.search);
   // Unsent drafts outlive a reload or a crash: typing a long message and
   // losing it to a restart was the one thing the composer could not recover.
@@ -4602,7 +4561,7 @@ function App() {
   });
   const [messagesByAgent, setMessagesByAgent] = useState(() =>
     normalizeMessageCopy(
-      readStored(storageKeysFor("messages"), {})
+      initialData.current?.browser.messagesByAgent || {}
     )
   );
   // Previous chats (ADR-0113): summaries per member from the bridge; the
@@ -4637,7 +4596,8 @@ function App() {
     sharedConversationChannelRef.current = channel;
     if (channel) channel.onmessage = ({ data }) => {
       if (data?.type === "member.patch" && typeof data.memberId === "string" && data.patch && typeof data.patch === "object") {
-        setAgents((current) => current.map((member) => member.id === data.memberId && memberProfileRevision(data.patch) >= memberProfileRevision(member) ? { ...member, ...data.patch } : member));
+        if (data.remote) remoteProfilesRef.current[data.memberId] = data.remote;
+        setAgents((current) => current.map((member) => member.id === data.memberId && (data.remote || memberProfileRevision(data.patch) >= memberProfileRevision(member)) ? { ...member, ...data.patch } : member));
       } else {
         const member = membersRef.current.find((item) => item.id === data?.memberId);
         setMessagesByAgent((current) => applySharedConversationEvent(current, { ...data, conversationStartedAt: member?.conversationStartedAt }));
@@ -5130,25 +5090,75 @@ function App() {
     persistLocal(STORAGE_KEYS.tasks, tasks);
   }, [tasks]);
 
-  useEffect(() => {
-    persistLocal(STORAGE_KEYS.messages, messagesByAgent);
-  }, [messagesByAgent]);
-
   const browserBackupSync = useRef({ pending: Promise.resolve(), revision: Number(ownedLocalStorage.getItem('autohandSquad.v1.browserRevision') || 0), failed: false,error:null });
   const browserBackupDraft=useRef(null);
   browserBackupDraft.current=Object.fromEntries(agents.filter(member=>!member.removed).map(member=>[member.id,messagesByAgent[member.id]||[]]));
-  const flushBrowserBackup=useCallback(()=>{
-    const sync=browserBackupSync.current,messages=browserBackupDraft.current;
-    const operation=sync.pending.then(async()=>{
-      if(sync.failed)throw sync.error||Error('Current conversations could not be saved. Download this window’s draft before reloading the saved version.');
-      const saved=await api('/api/owned/browser-state',{method:'PUT',body:JSON.stringify({baseRevision:sync.revision,messagesByAgent:messages})});
-      sync.revision=saved.revision;ownedLocalStorage.setItem('autohandSquad.v1.browserRevision',String(saved.revision));
-    });
-    sync.pending=operation.catch(error=>{sync.failed=true;sync.error=error;window.dispatchEvent(new CustomEvent('squad:backup-sync-error',{detail:error.message||'Current conversations could not be saved. Your local draft is kept.'}));});
-    return operation;
+  // One window of this profile saves; the others (Quick Chat is one) hand it
+  // what changed in them (ADR-0310).
+  const conversationSaver=useRef(null);
+  const conversationBase=useRef(messagesByAgent);
+  const conversationSaveFailed=useCallback(error=>{
+    const sync=browserBackupSync.current;
+    sync.failed=true;sync.error=error;
+    // A failed save is the exception to bridge-only history. Preserve the
+    // draft for download even if storage pressure leaves it in memory.
+    try {
+      markUnsaved(ownedLocalStorage, SAVE_WINDOW_ID);
+      persistLocal(STORAGE_KEYS.messages, browserBackupDraft.current);
+    } catch { /* The account changed and storage closed. */ }
+    window.dispatchEvent(new CustomEvent('squad:backup-sync-error',{detail:error.message||'Current conversations could not be saved; your local draft is kept.'}));
   },[]);
+  useEffect(()=>{
+    let name;
+    try{name=ownedBroadcastName('autohand-squad-conversation-saver-v1');}catch{return undefined;}
+    const hidden=()=>document.visibilityState==='hidden';
+    const election=createElection({id:SAVE_WINDOW_ID,locks:navigator.locks,storage:ownedLocalStorage,name,hidden});
+    const saver=createConversationSaver({
+      id:SAVE_WINDOW_ID,election,
+      channel:typeof BroadcastChannel==='function'?new BroadcastChannel(name):null,
+      read:()=>api('/api/owned/browser-state'),
+      save:body=>api('/api/owned/browser-state',{method:'PUT',body:JSON.stringify(body)}),
+      state:()=>browserBackupDraft.current,
+      merge:update=>setMessagesByAgent(update),
+      members:()=>new Set(membersRef.current.filter(member=>!member.removed).map(member=>member.id)),
+      base:conversationBase.current,revision:browserBackupSync.current.revision,
+      onRevision:revision=>{browserBackupSync.current.revision=revision;ownedLocalStorage.setItem('autohandSquad.v1.browserRevision',String(revision));},
+      onFailed:conversationSaveFailed,
+    });
+    conversationSaver.current=saver;
+    const seen = () => election.visibilityChanged();
+    const leaving = () => {
+      election.stop();
+      try {
+        if (browserBackupSync.current.failed || anyUnsaved(ownedLocalStorage)) return;
+        const pending = saver.pendingMessages();
+        if (pending) persistLocal(STORAGE_KEYS.messages, pending);
+      } catch { /* The departing account is already closed. */ }
+    };
+    document.addEventListener('visibilitychange',seen);
+    window.addEventListener('pagehide',leaving);
+    election.start();
+    return()=>{document.removeEventListener('visibilitychange',seen);window.removeEventListener('pagehide',leaving);conversationSaver.current=null;saver.close();};
+  },[conversationSaveFailed]);
+  const flushBrowserBackup=useCallback(()=>{
+    const sync=browserBackupSync.current;
+    if(sync.failed)return Promise.reject(sync.error||Error('Current conversations could not be saved. Download this window’s draft before reloading the saved version.'));
+    if(!conversationSaver.current)return Promise.resolve();
+    const operation=conversationSaver.current.flush();
+    sync.pending=operation.catch(conversationSaveFailed);
+    return operation;
+  },[conversationSaveFailed]);
   useEffect(() => {
-    if (!channelsBridgeReady || browserBackupSync.current.failed) return;
+    const restore = (event) => { if (browserBackupSync.current.failed) reassertUnsaved(ownedLocalStorage, SAVE_WINDOW_ID, event); };
+    window.addEventListener("storage", restore);
+    return () => window.removeEventListener("storage", restore);
+  }, []);
+  useEffect(() => {
+    if (browserBackupSync.current.failed) {
+      persistLocal(STORAGE_KEYS.messages, browserBackupDraft.current);
+      return;
+    }
+    if (!channelsBridgeReady) return;
     const timer = setTimeout(() => {void flushBrowserBackup().catch(()=>{});}, 750);
     return () => clearTimeout(timer);
   }, [messagesByAgent, agents, channelsBridgeReady,flushBrowserBackup]);
@@ -5156,14 +5166,6 @@ function App() {
   useEffect(() => {
     persistLocal(STORAGE_KEYS.channels, channels);
   }, [channels]);
-
-  useEffect(() => {
-    persistLocal(STORAGE_KEYS.channelThreads, channelThreads);
-  }, [channelThreads]);
-
-  useEffect(() => {
-    persistLocal(STORAGE_KEYS.channelMessages, messagesByChannel);
-  }, [messagesByChannel]);
 
   useEffect(() => {
     persistLocal(STORAGE_KEYS.workflowTriggers, firedWorkflowKeys.slice(-WORKFLOW_FIRED_KEYS_KEPT));
@@ -5188,7 +5190,7 @@ function App() {
   // (members, tasks, handoffs, DM messages, optimistic channel posts) from
   // the app. Each state change is diffed against what was last pushed and
   // sent as one batched call; ids that vanish are removed. The first boot
-  // pushes everything held in localStorage once.
+  // pushes the opened snapshot once.
   const searchStateRef = useRef({ agents, tasks, messagesByAgent, messagesByChannel, channels, workflowsByChannel });
   searchStateRef.current = { agents, tasks, messagesByAgent, messagesByChannel, channels, workflowsByChannel };
   const searchSyncRef = useRef({ ready: false, signatures: new Map(), scopes: new Map(), docs: new Map(), removals: new Set(), timer: 0 });
@@ -5395,11 +5397,33 @@ function App() {
     });
   }
 
+  // Old versions kept a whole channel history. Remove only the exact
+  // copies we read at startup, and only once the bridge accepts them.
+  const [oldChannelDrafts] = useState(() => new Map([STORAGE_KEYS.channelThreads, STORAGE_KEYS.channelMessages]
+    .map(key => [key, ownedLocalStorage.getItem(key)]).filter(([, value]) => value !== null)));
   const syncedChannelMessagesRef = useRef(new Map());
   const syncedChannelMetaRef = useRef("");
   const syncedChannelChainRef = useRef(Promise.resolve());
   // Mirror channel/thread state to the local bridge so the daemon can surface
   // the same channels.json in queue/run telemetry across reloads and restarts.
+  const keepPendingChannelChanges = useCallback(() => {
+    const pending = Object.create(null);
+    for (const [id, messages] of Object.entries(messagesByChannel)) {
+      const changed = messages.filter(message => message?.id && syncedChannelMessagesRef.current.get(message.id) !== String(message.updatedAt));
+      if (changed.length) pending[id] = changed;
+    }
+    if (Object.keys(pending).length) {
+      persistLocal(STORAGE_KEYS.channelMessages, pending);
+      const ids = new Set(Object.values(pending).flat().map(message => message.threadId));
+      persistLocal(STORAGE_KEYS.channelThreads, Object.fromEntries(Object.entries(channelThreads).map(([id, rows]) => [id, rows.filter(row => ids.has(row.id))])));
+      for (const key of [STORAGE_KEYS.channelMessages, STORAGE_KEYS.channelThreads]) oldChannelDrafts.set(key, ownedLocalStorage.getItem(key));
+    }
+  }, [messagesByChannel, channelThreads, oldChannelDrafts]);
+  useEffect(() => {
+    window.addEventListener("pagehide", keepPendingChannelChanges);
+    return () => window.removeEventListener("pagehide", keepPendingChannelChanges);
+  }, [keepPendingChannelChanges]);
+
   // Only what changed goes (issues #86, #87): the bridge merges records by id
   // and keeps the newer updatedAt, so a message whose updatedAt it already has
   // is left out. Sending the whole history (with every agent trace) on each
@@ -5421,10 +5445,15 @@ function App() {
             for (const message of batch) synced.set(message.id, String(message.updatedAt));
           }
           syncedChannelMetaRef.current = metaKey;
+          for (const [key, prior] of oldChannelDrafts) {
+            if (ownedLocalStorage.getItem(key) === prior) ownedLocalStorage.removeItem(key);
+          }
+          oldChannelDrafts.clear();
           // A later sync that lands clears the earlier failure; it used to sit
           // over every page, Settings included, until some other channel action.
           setChannelOperationError((current) => (current.startsWith("Channel changes could not be saved") ? "" : current));
         } catch (error) {
+          keepPendingChannelChanges();
           setChannelOperationError(error?.status === 413
             ? "Channel changes could not be saved: one message is too large for the local bridge to store."
             : `Channel changes could not be saved: ${clause(error.message)}. Reconnect and try again.`);
@@ -5432,7 +5461,7 @@ function App() {
       });
     }, CHANNEL_SYNC_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [channels, channelThreads, messagesByChannel, channelsBridgeReady]);
+  }, [channels, channelThreads, messagesByChannel, channelsBridgeReady, keepPendingChannelChanges, oldChannelDrafts]);
 
   useEffect(() => {
     ownedLocalStorage.setItem(STORAGE_KEYS.memoryInbox, JSON.stringify(memoryInbox));
@@ -6140,11 +6169,11 @@ function App() {
   // Pulling the bridge's channel snapshot: run at boot, and again whenever the
   // relay reports that another person's message or channel landed.
   const cancelChannelLoadRef = useRef(false);
-  const reloadChannelsFromBridge = useCallback(async () => {
+  const reloadChannelsFromBridge = useCallback(async (snapshot) => {
     const cancelled = cancelChannelLoadRef.current;
     {
       try {
-        const data = await api("/api/channels");
+        const data = snapshot || await api("/api/channels");
         if (!cancelled && Array.isArray(data?.channels)) {
           setAgentChannelActions(Array.isArray(data.agentChannelActions) ? data.agentChannelActions : []);
           // Names members went by before a rename live on the bridge's copy
@@ -6251,11 +6280,12 @@ function App() {
 
   useEffect(() => {
     cancelChannelLoadRef.current = false;
-    void reloadChannelsFromBridge();
+    void reloadChannelsFromBridge(initialData.current?.snapshot);
+    initialData.current = null;
     return () => {
       cancelChannelLoadRef.current = true;
     };
-  }, [reloadChannelsFromBridge]);
+  }, [reloadChannelsFromBridge, initialData]);
 
   useEffect(() => {
     let cancelled = false;
@@ -6287,6 +6317,31 @@ function App() {
   useEffect(() => {
     remoteByMemberRef.current = remoteByMember;
   }, [remoteByMember]);
+  // A member on another computer is saved there, and its profile revision is
+  // counted there (ADR-0299). What this window has read of it: the address it
+  // came from and the revision (null: not saved there yet). Nothing here means
+  // it couldn't be read: an older Squad, or unreachable.
+  const remoteProfilesRef = useRef({});
+  const readRemoteProfile = useCallback(async (memberId) => {
+    const entry = remoteByMemberRef.current[memberId];
+    if (!entry) return;
+    try {
+      const data = await api(`/api/members/${encodeURIComponent(memberId)}/channel-access`);
+      if (typeof data?.saved !== "boolean") throw new Error("That Squad is older.");
+      remoteProfilesRef.current[memberId] = { url: entry.url, revision: data.saved ? data.profileRevision : null };
+      // A queued save's copy of the member is older than this reading.
+      const queued = memberAccessWritesRef.current.get(memberId);
+      if (queued) queued.member = undefined;
+      if (!data.saved) return {};
+      // Its folders are chosen per computer; everything else shown here is
+      // what that computer has.
+      const fields = Object.fromEntries(MEMBER_PROFILE_FIELDS.filter((key) => key in (data.profile || {}) && !["workspace", "projects"].includes(key)).map((key) => [key, data.profile[key]]));
+      setAgents((current) => current.map((member) => (member.id === memberId && Object.keys(fields).some((key) => JSON.stringify(member[key]) !== JSON.stringify(fields[key])) ? normalizeAgentCopy({ ...member, ...fields }) : member)));
+      return fields;
+    } catch {
+      delete remoteProfilesRef.current[memberId];
+    }
+  }, []);
   const refreshRemoteMembers = useCallback(async () => {
     try {
       // The route answers with the list itself, not a { members } wrapper.
@@ -6295,6 +6350,9 @@ function App() {
       const next = {};
       for (const entry of list) next[String(entry.memberId)] = entry;
       setRemoteByMember(next);
+      remoteByMemberRef.current = next;
+      for (const id of Object.keys(remoteProfilesRef.current)) if (!next[id]) delete remoteProfilesRef.current[id];
+      await Promise.all(Object.keys(next).map((id) => readRemoteProfile(id)));
       return next;
     } catch {
       // The registry is optional; members simply run here.
@@ -6615,6 +6673,34 @@ function App() {
     setMessagesByAgent((current) => reconcileQueueMessages(current, queues, membersRef.current, localeResolution.locale));
     return queues;
   }, [localeResolution.locale]);
+  // Messages written while the bridge was away (ADR-0300): kept in this
+  // window's owned storage, shown with the member's queue and posted to it,
+  // each with its own receipt, once the bridge is back.
+  const [heldItems, setHeldItems] = useState(() => readStored(storageKeysFor("heldMessages"), []));
+  const heldRef = useRef(null);
+  heldRef.current ||= createHeldMessages({
+    read: () => readStored(storageKeysFor("heldMessages"), []),
+    write: (items) => persistLocal(STORAGE_KEYS.heldMessages, items),
+    changed: setHeldItems,
+  });
+  const heldMessages = heldRef.current;
+  useEffect(() => {
+    // Another Squad window sent or changed one.
+    const sync = () => setHeldItems(readStored(storageKeysFor("heldMessages"), []));
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+  const memberQueueView = (memberId) => queueWithHeld(memberQueues[memberId], heldItems.filter((item) => item.agentId === memberId));
+  const sendHeldRef = useRef(null);
+  sendHeldRef.current = (item) => sendChat(item.agentId, { prompt: item.text, workspace: item.workspace, policy: item.policy, model: item.model, effort: item.effort, access: item.access, attachments: item.attachments, queue: true, clientRequestId: item.id });
+  const flushHeld = useCallback(() => heldRef.current.flush((item) => sendHeldRef.current(item), { hasMember: (id) => membersRef.current.some((member) => member.id === id) }), []);
+  useEffect(() => {
+    if (!bridgeReachable || !heldItems.length) return undefined;
+    void flushHeld();
+    const timer = window.setInterval(() => void flushHeld(), PRESENCE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [bridgeReachable, heldItems.length, flushHeld]);
+
   useEffect(() => {
     let cancelled = false;
     let pending = false;
@@ -6659,6 +6745,13 @@ function App() {
   }
   async function controlMemberQueue(memberId, action, body = {}) {
     const member = encodeURIComponent(memberId);
+    // Still in this window, not on the bridge yet (ADR-0300).
+    if (action === "sendHeld") { heldMessages.approve(memberId); await flushHeld(); return true; }
+    if (body.id && heldMessages.forMember(memberId).some((item) => item.id === body.id)) {
+      if (action === "edit") heldMessages.edit(body.id, body.text);
+      else if (action === "cancel") heldMessages.remove(body.id);
+      return true;
+    }
     let result;
     if (action === "edit") result = await api(`/api/queues/items/${encodeURIComponent(body.id)}/update`, { method: "POST", body: JSON.stringify({ text: body.text }) });
     else if (action === "cancel") result = await api(`/api/queues/items/${encodeURIComponent(body.id)}/cancel`, { method: "POST" });
@@ -6851,7 +6944,8 @@ function App() {
   }, [improvementSettings]);
   const observerMembers = useMemo(() => agents.map(agent => ({ ...agentLaunchPayload(agent, agent.workspace), status: agent.status, profile: buildAgentProfile(agent, agent.workspace) })), [agents]);
   const projectObserver = useProjectObserver({
-    api, members: observerMembers, enabled: improvementSettings.observeAssignedProjects,
+    api, members: observerMembers, earlierOff: improvementSettings.observeAssignedProjects === false,
+    onEarlierOffSent: () => setImprovementSettings(({ observeAssignedProjects, ...rest }) => rest),
     ready: bridgeAnswered && !runtime?.bridgeUnavailable, signedIn: runtime?.account?.signedIn === true,
     compact: route.split("?")[0] === "/quick-chat",
     onNotice: notice => {
@@ -7491,18 +7585,31 @@ function App() {
       if (!agent?.id || agent.removed || voiceById(agent.voice) || voicesSaved.current.has(agent.id) || !voices.get(agent.id)) continue;
       voicesSaved.current.add(agent.id);
       const voice = voices.get(agent.id);
-      // Only the voice, through the bridge's revision-checked member edit:
-      // sending the whole member would rewrite fields only the bridge holds.
-      api(`/api/control-plane/members/${encodeURIComponent(agent.id)}`, { method: "PATCH", body: JSON.stringify({ voice, expectedRevision: memberProfileRevision(agent) }) })
-        .then((saved) => setAgents((current) => current.map((item) => (item.id === agent.id && !voiceById(item.voice) ? { ...item, voice, profileRevision: saved?.revision ?? item.profileRevision } : item))))
-        .catch(() => { /* not on the bridge yet, or edited meanwhile: the default still applies, saved next launch */ });
+      // The first voice assignment is also a revisioned edit. Put it on
+      // the same queue as the engine picker. An acknowledgement can arrive
+      // after a click but before React has published the new revision.
+      const previous = memberAccessWritesRef.current.get(agent.id);
+      const entry = { member: previous?.member, promise: null };
+      entry.promise = (previous?.promise || Promise.resolve()).then(async () => {
+        const current = previous?.member || membersRef.current.find(item => item.id === agent.id);
+        if (!current || voiceById(current.voice)) return;
+        const saved = await api(`/api/control-plane/members/${encodeURIComponent(agent.id)}`, {
+          method: "PATCH", body: JSON.stringify({ voice, expectedRevision: memberProfileRevision(current) }),
+        });
+        // Forward just the confirmed revision. Holding a whole profile here
+        // could cover up a later edit received from a second window.
+        entry.voiceRevision = saved.revision;
+        setAgents(items => items.map(item => item.id === agent.id && !voiceById(item.voice) && memberProfileRevision(item) <= saved.revision
+          ? { ...item, voice, profileRevision: saved.revision } : item));
+      }).catch(() => { /* Another edit won. A missing default can be assigned on the next launch. */ });
+      memberAccessWritesRef.current.set(agent.id, entry);
     }
   }, [agents]);
 
   // `checkRevision` (the header's engine menu, ADR-0299) sends the profile
   // revision this window has seen, so the bridge refuses a choice made against
   // an older profile instead of rebasing it. A remote member's revision is
-  // counted on its own computer, so it is not compared with this one's.
+  // counted on its own computer, so it is the one read from there.
   function updateAgent(agentId, patch, { checkRevision = false } = {}) {
     // A rename keeps the old name, so "@Max" still reaches the member now
     // called Robert in a DM or a channel (squad_message already did).
@@ -7510,8 +7617,9 @@ function App() {
     if (patch?.name && renamedFrom?.name && patch.name !== renamedFrom.name) {
       patch = { ...patch, formerNames: [...new Set([...(renamedFrom.formerNames || []), renamedFrom.name])].filter((name) => name !== patch.name) };
     }
+    let savedRemotely = null;
     const publish = () => {
-      sharedConversationChannelRef.current?.postMessage({ type: "member.patch", memberId: agentId, patch, at: new Date().toISOString() });
+      sharedConversationChannelRef.current?.postMessage({ type: "member.patch", memberId: agentId, patch, ...(savedRemotely ? { remote: savedRemotely } : {}), at: new Date().toISOString() });
       setAgents(current => current.map(agent => {
         if (agent.id !== agentId) return agent;
         recordSkillAndMemoryChanges(agent, patch);
@@ -7527,13 +7635,38 @@ function App() {
       if (!current) throw new Error("This teammate is no longer available.");
       const next = { ...current, ...patch };
       const profilePatch = Object.fromEntries(MEMBER_PROFILE_FIELDS.filter(key => key in patch).map(key => [key, patch[key]]));
-      const seen = Math.max(memberProfileRevision(previous?.member), memberProfileRevision(membersRef.current.find(member => member.id === agentId)));
-      const saved = await api(`/api/members/${encodeURIComponent(agentId)}/channel-access`, { method: "PUT", body: JSON.stringify({ agent: channelActionMember(next), profile: buildAgentProfile(next, next.workspace), profilePatch, ...(checkRevision && !remoteByMemberRef.current?.[agentId] ? { expectedProfileRevision: seen } : {}) }) });
-      patch = { ...patch, ...(saved.profile || {}), profileRevision: saved.profileRevision ?? memberProfileRevision(next) };
+      const seen = Math.max(previous?.voiceRevision ?? 0, memberProfileRevision(previous?.member), memberProfileRevision(membersRef.current.find(member => member.id === agentId)));
+      const remote = remoteByMemberRef.current?.[agentId];
+      const readHere = () => (remote && remoteProfilesRef.current[agentId]?.url === remote.url ? remoteProfilesRef.current[agentId] : null);
+      if (checkRevision && remote && !readHere()) {
+        // Chosen before the other computer answered: read it now, and refuse
+        // a choice made over something this window wasn't showing.
+        const fields = await readRemoteProfile(agentId);
+        const shown = normalizeAgentCopy(current), there = normalizeAgentCopy({ ...current, ...fields });
+        if (Object.keys(profilePatch).some((key) => JSON.stringify(shown[key]) !== JSON.stringify(there[key]))) throw Object.assign(new Error("Member profile changed. Read it again before applying this edit."), { status: 409 });
+      }
+      const known = readHere();
+      const expected = remote ? known?.revision : seen;
+      const agent = channelActionMember(next);
+      // The other computer compares this with its own count; this computer's
+      // would let an old copy look newer than what is saved there.
+      if (remote) agent.profileRevision = known?.revision ?? 0;
+      const saved = await api(`/api/members/${encodeURIComponent(agentId)}/channel-access`, { method: "PUT", body: JSON.stringify({ agent, profile: buildAgentProfile(next, next.workspace), profilePatch, changed: Object.keys(patch), ...(checkRevision && expected !== undefined ? { expectedProfileRevision: expected } : {}) }) });
+      patch = { ...patch, ...(saved.profile || {}) };
+      if (remote) {
+        savedRemotely = { url: remote.url, revision: saved.profileRevision };
+        remoteProfilesRef.current[agentId] = savedRemotely;
+        delete patch.profileRevision;
+      } else patch.profileRevision = saved.profileRevision ?? memberProfileRevision(next);
       entry.member = { ...next, ...patch };
       setChannelOperationError("");
       publish();
-    }).catch(error => {
+      // Saved, but without the check this window asked for. Never silent.
+      if (checkRevision && remote && !saved.revisionChecked) return { notice: `Saved on ${remote.label}. Squad there is older and may not check for newer changes, so update it.` };
+    }).catch(async error => {
+      // The newer choice is read from its own computer, so Retry is decided
+      // against it; a local one arrives with the next channels refresh.
+      if (error.status === 409 && remoteByMemberRef.current[agentId]) { await readRemoteProfile(agentId); entry.member = undefined; }
       // A revision-checked save is the caller's to explain, beside the control.
       if (!checkRevision) setChannelOperationError(`Could not save ${membersRef.current.find(member => member.id === agentId)?.name || "teammate"} settings: ${error.message}`);
       return { error: error.message };
@@ -8018,6 +8151,14 @@ function App() {
     const selectedWorkspace = normalizeSquadWorkspacePath(launch.workspace || fallbackWorkspace, runtime);
     if (!prompt) return;
 
+    // With the bridge away (or a message already waiting for it), a plain
+    // message waits here rather than failing (ADR-0300).
+    const hold = () => {
+      if (!heldMessages.hold(agentId, { ...launch, prompt, attachments, workspace: selectedWorkspace })) throw new Error("Squad's local service is away and this could not be kept to send later. Your text is back in the box.");
+      return { queued: true, held: true };
+    };
+    if (!launch.clientRequestId && canHold(launch) && (heldMessages.forMember(agentId).length || !bridgeReachable || !(await bridgeAnswers()))) return hold();
+
     if (launch.collaboration?.role === "receiver" && chatMembersRef.current.get(agentId)) {
       return { declined: "busy", reply: `${agent.name} is already working on another request. Retry this checkpoint after that request finishes.` };
     }
@@ -8028,13 +8169,16 @@ function App() {
     const collaborationContext = buildCollaborationProfileContext(launch.collaboration, agents, workspaces);
     const teamContext = buildTeammateContext(agent, agents, { hop: Number(launch.hop) || 0 });
     const profile = [buildAgentProfile(agent, selectedWorkspace), teamContext, collaborationContext].filter(Boolean).join("\n\n");
+    // The person's own words, which may run after a restart without being
+    // asked again (ADR-0300). A handoff from another member is not.
+    const typed = launch.hop || launch.collaboration ? {} : { typedBy: "person" };
     // A follow-up sent while the member is busy goes to its durable queue on
     // the bridge (ADR-0111); it enters the conversation when the dispatcher
     // runs it, through the same reconciliation goals use.
     if (launch.queue) {
       const item = await api(`/api/queues/${encodeURIComponent(agentId)}/items`, {
         method: "POST",
-        body: JSON.stringify({ requestId, squadMembers: agents.map(member => channelActionMember(member)), agentId, mode: "prompt", text: prompt, personTyped: typeof launch.personTyped === "string" ? launch.personTyped : "", personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [], attachments, workspace: selectedWorkspace, policy: launch.policy, model: launch.model, effort: launch.effort || "", access: launch.access || "", profile, agent: channelActionMember(agent, selectedWorkspace), conversationContext: conversationContextMessages(messagesByAgent[agentId]) }),
+        body: JSON.stringify({ requestId, ...typed, ...(launch.clientRequestId ? { clientRequestId: launch.clientRequestId } : {}), squadMembers: agents.map(member => channelActionMember(member)), agentId, mode: "prompt", text: prompt, personTyped: typeof launch.personTyped === "string" ? launch.personTyped : "", personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [], attachments, workspace: selectedWorkspace, policy: launch.policy, model: launch.model, effort: launch.effort || "", access: launch.access || "", profile, agent: channelActionMember(agent, selectedWorkspace), conversationContext: conversationContextMessages(messagesByAgent[agentId]) }),
       });
       void refreshMemberQueues().catch(() => {});
       return { queued: true, item };
@@ -8080,6 +8224,7 @@ function App() {
     const openingBriefing = (messagesByAgent[agentId] || []).length === 0 ? briefingContext(briefingForActiveMember) : "";
     const payload = {
       requestId,
+      ...typed,
       attachments,
       squadMembers: agents.map(member => channelActionMember(member)),
       agentId,
@@ -8118,6 +8263,10 @@ function App() {
       recordFeatureUsed(launch.mode === "goal" ? "goal" : "dm", launch.mode === "goal" ? "start" : "send");
     };
 
+    // Bounded like a channel stream (ADR-0298): a connection that hangs
+    // without an answer ends with an error instead of sending forever. A goal
+    // runs as long as it needs.
+    const bounded = withCeiling(launch.signal, launch.mode === "goal" ? 0 : CHAT_STREAM_CEILING_MS);
     chatMembersRef.current.set(agentId, (chatMembersRef.current.get(agentId) || 0) + 1);
     try {
       canvasAttachment = await attachCanvasMentions(prompt, launch.canvases);
@@ -8127,7 +8276,7 @@ function App() {
         "/api/chat/stream",
         {
           method: "POST",
-          signal: launch.signal,
+          signal: bounded.signal,
           body: JSON.stringify(payload),
         },
         (event, data) => {
@@ -8300,7 +8449,9 @@ function App() {
       return finalResult;
     } catch (error) {
       const completedAt = new Date().toISOString();
-      const wasStopped = launch.signal?.aborted || isAbortError(error);
+      const timedOut = bounded.timedOut();
+      if (timedOut) error = new Error(`the reply ran past ${Math.round(CHAT_STREAM_CEILING_MS / 60000)} minutes, so Squad stopped waiting. Retry to ask again.`);
+      const wasStopped = !timedOut && (launch.signal?.aborted || isAbortError(error));
       const details = error?.details || {};
       const serverDurationMs = Number(details.durationMs);
       const errorReply = wasStopped
@@ -8327,6 +8478,7 @@ function App() {
         durationMs: Math.round(performance.now() - requestStartedAt),
       };
     } finally {
+      bounded.clear();
       const remaining = (chatMembersRef.current.get(agentId) || 1) - 1;
       if (remaining) chatMembersRef.current.set(agentId, remaining); else chatMembersRef.current.delete(agentId);
       recordObservedEdits(agentId, liveEvents, { messageId: `${id}-a`, workspace: selectedWorkspace });
@@ -8764,15 +8916,12 @@ function App() {
     // capped so two members cannot ping-pong forever, and a member never
     // relays to itself.
     if (finalReplyText && hop < CHANNEL_RELAY_MAX_HOPS) {
-      const mentioned = resolveChannelMentionTargets(finalReplyText, channel, agents);
-      const recipients = mentioned.hasMentions
-        ? mentioned.targetAgents.filter((member) => member.id !== agent.id && member.id !== relayFrom?.id)
-        : [];
+      const recipients = channelRelayTargets(finalReplyText, channel, agents, agent.id, hop);
       if (recipients.length) {
         await Promise.allSettled(
           recipients.map((member) =>
             dispatchChannelMemberReply(channel, member, {
-              prompt: buildRelayPrompt(agent, member, finalReplyText, channel),
+              prompt: channelRelayPrompt(agent, member, finalReplyText, channel, channelMembersFor(channel, agents)),
               threadId,
               parentMessageId,
               autoMode,
@@ -8821,6 +8970,28 @@ function App() {
       if (claimed) await channelGoalProgress({ targetChannelId: channel.id, goalOwner: owner }, "failed", error.message).catch(() => {});
       setChannelOperationError(error.message);
     } finally { channelGoalRequestsRef.current.delete(channel.id); }
+  }
+
+  async function runChannelCommand(channel, { command, workspace, project }, thread) {
+    const id = `shell-${crypto.randomUUID()}`;
+    const createdAt = new Date().toISOString();
+    appendChannelMessage(channel.id, {
+      id, role: "system", authorName: project, shell: true, workspace, createdAt, updatedAt: createdAt,
+      body: `Running in ${project}…`, status: "loading",
+      ...(thread ? { threadId: thread.id, parentMessageId: thread.parentMessageId } : {}),
+    });
+    try {
+      const result = await api("/api/shell", { method: "POST", body: JSON.stringify({ channelId: channel.id, workspace, command }) });
+      const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trimEnd();
+      const status = result.timedOut ? "Timed out" : `Exit ${result.exitCode ?? "?"}`;
+      updateChannelMessage(channel.id, id, {
+        body: `$ ${command}\n${output || "(no output)"}`,
+        shellStatus: `${status} · ${(result.durationMs / 1000).toFixed(1)}s`,
+        status: result.exitCode === 0 ? "complete" : "error", updatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      updateChannelMessage(channel.id, id, { body: `Could not run in ${project}. ${error.message}`, status: "error", updatedAt: new Date().toISOString() });
+    }
   }
 
   async function sendChannelPrompt(channelId, { prompt, autoMode, selfJudge, resumeGoal = false, canvases = [], attachments = [], anchors = [] } = {}) {
@@ -9457,8 +9628,11 @@ function App() {
     const automaticHarness = options.automaticHarness === true || draft.harnessSelection === 'auto';
     const execution = initialMemberExecution(catalog.harnesses, { harness: automaticHarness ? undefined : draft.harness, modelRouting: draft.modelRouting });
     const skills = normalizeSkillList(draft.skills);
-    const workspace = normalizeSquadWorkspacePath(draft.workspace || fallbackWorkspace, runtime);
+    const workspace = normalizeSquadWorkspacePath(draft.workspace || draft.projects?.[0]?.path || fallbackWorkspace, runtime);
     const projects = normalizeAgentProjects([{ path: workspace, addedAt: timestamp }], "", workspaces, configuredProjectLimit(runtime));
+    const basePermissions = options.ladderLevel
+      ? normalizePermissionState({ ...createDefaultPermissionState(), ...permissionPresetForAutonomyLadder(options.ladderLevel) })
+      : withConnectors({ ...createDefaultPermissionState(), permissionMode: "unrestricted" }, true);
     const baseAgent = {
       id,
       ...execution,
@@ -9483,7 +9657,7 @@ function App() {
       launch: { mode: "prompt", policy: "yes", model: "", dryRun: false },
       // An imported member starts where it can only ask (ADR-0106).
       // A Chief of Staff starts with Manage the team on (ADR-0265); it can be turned off.
-      permissions: ((base) => draft.employeeType === "chief-of-staff" ? normalizePermissionState(withTeamManagement(base, true)) : base)(options.ladderLevel ? normalizePermissionState({ ...createDefaultPermissionState(), ...permissionPresetForAutonomyLadder(options.ladderLevel) }) : createDefaultPermissionState()),
+      permissions: draft.employeeType === "chief-of-staff" ? normalizePermissionState(withTeamManagement(basePermissions, true)) : basePermissions,
       modelAssignment: { mode: "inherit" },
       stats: { activeDays: 0, automations: 0, tasks: 0, projects: projects.length },
       memory: ["Created from Autohand Squad.", `Autohand Skills Source: ${AUTOHAND_SKILLS_REGISTRY_URL}`],
@@ -10429,6 +10603,7 @@ function App() {
       <TooltipProvider>
         <QuickChatPanel api={api} member={member} chatPath={member ? memberChatPath(member.id) : "/squad"}>
           <QuickChatMemberPicker members={agents} activeMemberId={member?.id} entryFor={entryFor} copy={localeCopy} onSelect={(id) => navigate(`/quick-chat?member=${encodeURIComponent(id)}`)} renderAvatar={(item, className) => <AgentAvatar agent={item} className={className} />} />
+          <SquadSyncNotice className="shrink-0 px-3 pb-1" />
           {member ? <Conversation
             onRequestDelete={() => setPendingMemberDelete(member)}
             promptByAgent={chatDraftsByAgent} setPromptByAgent={setChatDraftsByAgent}
@@ -10439,7 +10614,7 @@ function App() {
             onFolderRequests={recordFolderRequests} onFolderSettled={settleFolderRequest}
             onOpenPreviousChat={openPreviousChat}
             goals={memberGoals.filter((goal) => goal.agentId === member.id)} goalsError={memberGoalsError} onGoalAction={controlMemberGoal} onMemberBreak={setMemberBreak}
-            queue={memberQueues[member.id]} contextGauge={memberContext[member.id]} onQueueAction={controlMemberQueue}
+            queue={memberQueueView(member.id)} contextGauge={memberContext[member.id]} onQueueAction={controlMemberQueue}
             routineProposals={routineProposals.filter((proposal) => proposal.memberId === member.id)} onRoutineDecision={decideRoutineProposal} onRoutineSync={syncAutomationRoutine} workPlan={workPlanFor(member.id)}
             openTerminal={openTerminal} navigate={quickNavigate} taskPanelOpen={taskPanelOpen} setTaskPanelOpen={setTaskPanelOpen}
             tasks={markOrphanedTasks(tasks.filter((task) => taskBelongsToAgent(task, member.id)), runs)} automations={automations.filter((item) => automationBelongsToAgent(item, member.id))}
@@ -10636,6 +10811,7 @@ function App() {
           <main className="app-main min-w-0">
             <SquadAnnouncements key={runtime?.account?.email || "signed-out"} api={api} enabled={!isOnboarding && runtime?.account?.signedIn === true} busy={agents.some(agent => entryFor(agent).state === "working")} showErrors={routePath === "/settings/updates"} />
             <UpdateConsentNotice updates={updates} operation={updatesUpgradeResult} onReview={() => openSettings("updates")} hidden={isOnboarding || routePath === "/settings/updates"} />
+            <OwnerAccessNotice />
             <LegacyImportNotice api={api} onOpenBackups={() => openSettings("backups")} />
             {updateScreen.open ? <UpdateScreen updates={updates} operation={updatesUpgradeResult} error={updatesError} requested={updateScreen.pending} onRetry={() => void installUpdate()} onDownload={() => { setUpdateScreen({ open: false, pending: false }); void upgradeApp(); }} onOpenReleases={openReleasePage} onClose={() => { setUpdateScreen({ open: false, pending: false }); setUpdatesError(""); }} /> : null}
             {bridgeLine ? <div role="status" aria-live="polite" data-testid="bridge-status" className="px-6 py-2 text-xs text-muted-foreground">{bridgeLine}</div> : null}
@@ -10775,6 +10951,7 @@ function App() {
                 onLoadWorkspaceProfile={loadWorkspaceProfile}
                 channelProposals={channelProposals}
                 onResolveProposal={resolveChannelProposal}
+                onRunCommand={runChannelCommand}
                 onDispatch={sendChannelPrompt}
                 onTeamProposal={decideChannelTeamProposal}
                 goalSetupRunning={channelGoalRequestsRef.current.has(channelIdFromRoute(route)) || teamBuilds.some(build => build.targetChannelId === channelIdFromRoute(route) && ["preparing", "finishing"].includes(build.status))}
@@ -11025,7 +11202,7 @@ function App() {
                 onRoutineSync={syncAutomationRoutine}
                 workPlan={workPlanFor(activeAgent?.id)}
                 onGoalAction={controlMemberGoal}
-                queue={memberQueues[activeAgent?.id]}
+                queue={memberQueueView(activeAgent?.id)}
                 contextGauge={memberContext[activeAgent?.id]}
                 onQueueAction={controlMemberQueue}
                 onMemberBreak={setMemberBreak}
@@ -11212,6 +11389,9 @@ function ChannelUserAvatar({ className }) {
 
 function ChannelMessageAvatar({ message, agents = [], className }) {
   if (message?.role === "user" && !message?.agentId) return <ChannelUserAvatar className={className} />;
+  if (message?.role === "system" && message?.shell) {
+    return <span className={cn("grid size-8 place-items-center text-muted-foreground", className)}><TerminalSquare className="size-5" aria-hidden="true" /></span>;
+  }
   if (message?.role === "system" && message?.workflowRunId) {
     return (
       <Avatar className={cn("size-8 rounded-md border border-border/70 bg-muted", className)}>
@@ -11434,6 +11614,15 @@ function ReactionFlowDialog({ draft, onDraftChange, members = [], copy = getLoca
   );
 }
 
+// App refreshes runtime and account state while a channel is open. Forward
+// clicks to the latest committed handler without rebuilding every message
+// when a poll creates a new function. Use only for actions, never render data.
+function useStreamAction(action) {
+  const latest = useRef(action);
+  useLayoutEffect(() => { latest.current = action; }, [action]);
+  return useCallback((...args) => latest.current?.(...args), []);
+}
+
 function ChannelsPage({
   onExportLog,
   channels = [],
@@ -11451,6 +11640,7 @@ function ChannelsPage({
   onConvertGroup,
   onDeleteChannel,
   onToggleMember,
+  onRunCommand,
   onDispatch,
   onTeamProposal,
   goalSetupRunning = false,
@@ -11659,7 +11849,9 @@ function ChannelsPage({
   }, [initialCanvasId]);
 
   // Presence (ADR-0014): who is thinking, typing, or running tools right now.
-  const presenceItems = useMemo(() => presenceFromMessages(channelMessages, agents), [channelMessages, agents]);
+  // Gated like every dot: with the bridge unreachable nobody is typing.
+  const { bridgeReachable } = usePresence();
+  const presenceItems = useMemo(() => presenceFromMessages(channelMessages, agents, Date.now(), { bridgeReachable }), [channelMessages, agents, bridgeReachable]);
   // Other people on the relay, in the same voice as the member presence line.
   const peopleHereSentence = useMemo(
     () => (relayStatus?.connected ? peopleSentence(relayStatus.peers, relayStatus.self, copy) : ""),
@@ -11732,8 +11924,8 @@ function ChannelsPage({
   const mentionItems = useMemo(
     () => [
       ...members.map((member) => {
-        const handle = channelMentionAliases(member)[0] || member.name;
-        return { id: member.id, handle, label: `@${handle}`, detail: member.role || "" };
+        const handle = channelMentionHandle(member, members);
+        return { id: member.id, handle, label: `@${handle}`, detail: member.role || "", avatar: <AgentAvatar agent={member} className="size-6 rounded" /> };
       }),
       ...channelProjects.map((project) => ({ id: `project:${project.path}`, handle: project.name, label: `@${project.name}`, detail: project.path, project })),
       // Canvases: the composer filters these rows by the typed query, so
@@ -11775,8 +11967,23 @@ function ChannelsPage({
     onExportLog(`${sanitizeMarkdownFilename(channel.name)}-chat-log.md`, markdown);
   }
 
+  const commandLine = !needsGoal && channelShellLine(draft, channelProjects);
+  const commandError = commandLine && (commandLine.error || (pendingAttachments.length || pendingAnchors.length ? "Remove attachments and references before running a command." : ""));
+
+  const draftTargets = useMemo(() => channel && !needsGoal && !commandLine && draft.trim()
+    ? resolveChannelMentionTargets(draft, channel, agents, { byName: true })
+    : null, [agents, channel, commandLine, draft, needsGoal]);
+  const nobody = draftTargets?.hasMentions && !draftTargets.targetAgents.length;
+  const target = draftTargets?.hasMentions ? draftTargets.targetLabel : !replyTo && responderTargetHint(channel, members);
+  const draftWarning = nobody ? unreachedMentionNote(draftTargets, channel, agents) : "";
+
   function submitDraft(text) {
-    if (!channel || attachmentDraft.blocked) return;
+    if (!channel || attachmentDraft.blocked || commandError || nobody) return false;
+    if (commandLine) {
+      onRunCommand(channel, commandLine, replyThread);
+      setReplyTo(null);
+      return;
+    }
     const { prompt: stripped, anchors } = anchorsFromDraft(text);
     const attachments = pendingAttachments;
     // A send with media but no words still needs a body: name the files.
@@ -11792,6 +11999,11 @@ function ChannelsPage({
   }
   void projectDraft;
 
+  const reactToMessage = useStreamAction(onReact);
+  const decideProposal = useStreamAction(onTeamProposal);
+  const approveRun = useStreamAction(onApproveWorkflowRun);
+  const declineRun = useStreamAction(onDeclineWorkflowRun);
+
   // Typing in the composer changes only the draft. Re-rendering every
   // message (and its work details) on each keystroke made a long channel lag
   // by seconds (issue #86), so the stream is rebuilt only when what it shows changes.
@@ -11800,7 +12012,7 @@ function ChannelsPage({
         channel={channel}
         threadedReplies={chatSettings.threadedReplies === true}
         copy={copy}
-        onTeamProposal={(message, decision) => onTeamProposal?.(channel.id, message, decision)}
+        onTeamProposal={(message, decision) => decideProposal(channel.id, message, decision)}
         messages={streamWithGitEvents}
         renderEvent={(event) => (!isGitEvent(event) ? null : (
           <GitEventRow
@@ -11817,11 +12029,19 @@ function ChannelsPage({
         reactionsByMessage={reactionsByMessage}
         renderBody={(message) => {
           const found = message.workflowRunId ? findWorkflowRun(channelWorkflows, message.workflowRunId) : null;
+          if (message.role === "system" && message.shell) {
+            return (
+              <div data-message-id={message.id}>
+                <pre className="my-1 max-h-72 overflow-auto whitespace-pre-wrap break-words border-l-2 border-border pl-3 font-mono text-[13px] leading-5 text-foreground">{message.body}</pre>
+                {message.shellStatus ? <p className={cn("mt-1 text-xs tabular-nums", message.status !== "error" && "text-muted-foreground")}>{message.shellStatus}</p> : null}
+              </div>
+            );
+          }
           if (message.workflowApproval) {
             return (
               <div data-message-id={message.id}>
                 {found ? (
-                  <WorkflowRunMessage run={found.run} workflow={found.workflow} members={agents} showName={message.role !== "system"} onApprove={onApproveWorkflowRun} onDecline={onDeclineWorkflowRun} copy={copy} />
+                  <WorkflowRunMessage run={found.run} workflow={found.workflow} members={agents} showName={message.role !== "system"} onApprove={approveRun} onDecline={declineRun} copy={copy} />
                 ) : (
                   <span className="text-muted-foreground">{message.body}</span>
                 )}
@@ -11851,7 +12071,7 @@ function ChannelsPage({
         onSetUpReactionFlow={() => setReactionFlow({ emoji: "\u{1F680}", action: "prompt", memberId: members[0]?.id || "", prompt: "", url: "", method: "POST" })}
         setUpFlowLabel={copy.setUpReactionFlow || "Make a reaction do something…"}
         authorName={(message) => (message.role === "system" && message.workflowRunId ? message.workflowName || copy.workflow || "Workflow" : channelMessageAuthorName(message, agents, accountProfile.name))}
-        onReact={onReact}
+        onReact={reactToMessage}
         onReply={(message) => setReplyTo(message)}
         renderActions={(message) => {
           const body = String(message.body || "").trim();
@@ -11882,7 +12102,7 @@ function ChannelsPage({
         newLabel={copy.newMessages || "New"}
         typingLabel={copy.isTyping || "is typing…"}
       />
-  ), [channel, chatSettings.threadedReplies, chatSettings.workDetails, copy, onTeamProposal, streamWithGitEvents, agents, accountProfile.name, locale, lastReadAt, reactionsByMessage, channelWorkflows, onApproveWorkflowRun, onDeclineWorkflowRun, channelAnchors, members, needsGoal, onReact]);
+  ), [channel, chatSettings.threadedReplies, chatSettings.workDetails, copy, decideProposal, streamWithGitEvents, agents, accountProfile.name, locale, lastReadAt, reactionsByMessage, channelWorkflows, approveRun, declineRun, channelAnchors, members, needsGoal, reactToMessage]);
 
   const replyThread = replyTo ? threads.find((thread) => thread.id === replyTo.threadId) : null;
   const replyName = replyTo ? channelMessageAuthorName(replyTo, agents, accountProfile.name) : "";
@@ -11893,8 +12113,8 @@ function ChannelsPage({
         <div className="min-h-0 flex-1 overflow-y-auto"><ChannelCreateForm key={activeChannelId || "new"} agents={agents} copy={copy} onCreateChannel={onCreateChannel} onCancel={() => navigate(squadDirectoryPath())} /></div>
       ) : (
         <>
-          <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border/70 px-4 lg:px-6">
-            <h1 className="flex min-w-0 items-center gap-1.5 text-base font-semibold">
+          <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/70 px-3 py-1.5 sm:h-14 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0 lg:px-6">
+            <h1 className="flex min-w-0 max-w-[calc(100%-7rem)] items-center gap-1.5 text-base font-semibold sm:max-w-none" title={channel.name}>
               {isGroupChat(channel) ? <Users className="size-4 text-muted-foreground" aria-hidden="true" /> : channel.visibility === CHANNEL_VISIBILITY_PRIVATE ? (
                 <Lock className="size-4 text-muted-foreground" aria-hidden="true" />
               ) : (
@@ -11902,13 +12122,20 @@ function ChannelsPage({
               )}
               <span className="min-w-0 truncate">{channel.name}</span>
             </h1>
-            <Tabs value={view} onValueChange={setView} className="ml-1">
+            <Tabs value={view} onValueChange={setView} className="order-last w-full shrink-0 sm:order-none sm:ml-1 sm:w-auto">
               <TabsList variant="line" className="h-8">
                 <TabsTrigger value="messages">{copy.messages || "Messages"}</TabsTrigger>
                 <TabsTrigger value="canvas">{copy.canvasTab || "Canvas"}</TabsTrigger>
               </TabsList>
             </Tabs>
             <span className="flex-1" />
+            {channelProjects.length ? (
+              <span className="hidden min-w-0 max-w-[30%] items-center gap-1.5 text-xs text-muted-foreground md:flex" title={channelProjects.map(project => project.path).join("\n")}>
+                <Folder className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{channelProjects[0].name}</span>
+                {channelProjects.length > 1 ? <span>+{channelProjects.length - 1}</span> : null}
+              </span>
+            ) : null}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" aria-label={copy.manageChannelMembers} aria-pressed={manageMembersOpen} onClick={() => setManageMembersOpen((open) => !open)}>
@@ -12129,7 +12356,7 @@ function ChannelsPage({
               />
             </div>
           ) : (
-          <ScrollArea className="min-h-0 flex-1 px-2 lg:px-4">
+          <ScrollArea className="channel-history min-h-0 flex-1 px-2 lg:px-4">
             <div className="mx-auto w-full max-w-5xl py-3">
               {needsGoal ? <div className="mb-5 border-b border-border/70 px-3 pb-4 pt-2" data-testid="channel-goal-setup">
                 <p className="text-sm font-medium">{goalSetup.status === "awaiting" ? `What’s the goal for #${channel.name}?` : goalSetup.status === "designing" ? "Designing a specialized team for your goal…" : goalSetup.status === "preparing" ? "Preparing the team and connecting this channel…" : "Team setup needs another attempt."}</p>
@@ -12184,19 +12411,29 @@ function ChannelsPage({
                 </div>
               ) : null}
               <AttachmentList files={attachmentDraft.entries} onRemove={attachmentDraft.remove} onRetry={attachmentDraft.retry} className="mb-2" />
+              {commandLine ? (
+                <div role="status" className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
+                  <TerminalSquare className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 break-words" title={commandLine.workspace}>{commandError || `Run in ${commandLine.project} · Command and output visible in #${channel.name}`}</span>
+                </div>
+              ) : null}
+              {draftWarning ? <p role="status" className="mb-2 px-1 text-xs text-muted-foreground">{draftWarning}</p> : null}
               <MessageComposer
+                command={Boolean(commandLine)}
+                submitLabel={commandLine ? "Run command" : "Send"}
+                submitBlocked={Boolean(commandError || nobody || (!members.length && !replyTo && !needsGoal && !commandLine))}
                 placeholder={goalSetup?.status === "awaiting" ? `What’s the goal for #${channel.name}?` : formatCopy(copy.messageChannel || "Message #{name}", { name: channel.name })}
                 lastSent={[...(messagesByChannel[channel.id] || [])].reverse().find((message) => message.role === "user" && String(message.body || "").trim())?.body || ""}
                 mentionItems={mentionItems}
                 value={draft}
                 onValueChange={setDraft}
                 busy={goalSetupRunning}
-                disabled={goalSetupRunning || (!members.length && !replyTo && !needsGoal)}
+                disabled={goalSetupRunning || (!members.length && !replyTo && !needsGoal && !channelProjects.length)}
                 onSubmit={submitDraft}
                 onAttach={attachFiles}
                 hasAttachments={Boolean(pendingAttachments.length)}
                 attachmentsPending={attachmentDraft.blocked}
-                hint={needsGoal ? "The goal determines the team; no extra confirmation is needed." : !members.length ? copy.channelNoMembers : ""}
+                hint={needsGoal ? "Describe the outcome for this team" : commandLine ? "" : !members.length ? copy.channelNoMembers : target ? `Target: ${target}` : !draft && channelProjects.length ? "! to run a command" : ""}
               />
               {/* Height is reserved so a member starting or stopping never
                   shifts the composer under the cursor (DESIGN.md, ADR-0014). */}
@@ -12332,6 +12569,9 @@ function localizedAgentInstructions(agent, copy = getLocaleCopy(DEFAULT_LOCALE))
 }
 
 function localizedMessage(message, agent, copy = getLocaleCopy(DEFAULT_LOCALE)) {
+  if (message?.introduction && message.id === `intro-${agent?.id}` && !isBlankMember(agent)) {
+    return { ...message, body: introductionFor(agent, copy) };
+  }
   const readyBody = `${agent?.name || "Squad member"} is online. Pick a workspace and chat normally. This squad member keeps its isolated config for local work.`;
   const legacyRunControlName = "play" + " button";
   const legacyReadyBody = `${agent?.name || "Squad member"} is online. Pick a workspace, chat normally, or use the ${legacyRunControlName} when you want an explicit Autohand run. Both paths use this squad member's isolated config.`;
@@ -12757,7 +12997,7 @@ function registerMentionNames(entries = []) {
 function InlineMarkdown({ text }) {
   const value = String(text || "");
   const parts = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]*\]\((?:https?:\/\/|\/)[^)]+\)|(?:^|(?<=\s|\())@[A-Za-z0-9][A-Za-z0-9._-]*)/g;
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]*\]\((?:https?:\/\/|\/)[^)]+\)|(?:^|(?<=\s|\())@[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]*)/gu;
   let lastIndex = 0;
   let match;
 
@@ -13008,7 +13248,7 @@ function buildAgentProfile(agent, workspace) {
     "Do not open with a greeting or by announcing your own name and role; the channel already shows both. Do not restate the question, do not narrate what you are about to do, and do not close by offering a menu of things you could do instead - ask one direct question or say nothing.",
     "Do not report repository or workspace status that nobody asked for. If it matters to the answer, one clause is enough.",
     "Prose by default; a list only when the content really is a list, a code block only for code.",
-    Array.isArray(agent?.skills) && agent.skills.length ? `Profile skills: ${agent.skills.join(", ")}` : "",
+    Array.isArray(agent?.skills) && agent.skills.length ? `Profile skills: ${normalizeSkillList(agent.skills).join(", ")}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -13079,7 +13319,6 @@ function buildCollaborationProfileContext(collaboration, agents = [], workspaces
 // to a member. Explains the one-prompt fan-out contract and states the channel
 // auto-mode/self-judge runtime default (OFF unless the channel enables it).
 // Maximum number of agent-to-agent relay hops within one channel thread.
-const CHANNEL_RELAY_MAX_HOPS = 3;
 
 function basenameOf(path) {
   const parts = String(path || "").split(/[\\/]/).filter(Boolean);
@@ -13100,8 +13339,8 @@ function normalizeChannelProjects(list) {
 function mentionedChannelProjects(text, channel) {
   const projects = normalizeChannelProjects(channel?.projects);
   if (!projects.length) return [];
-  const tokens = new Set(Array.from(String(text || "").matchAll(CHANNEL_MENTION_PATTERN), (match) => String(match[1] || "").toLowerCase()));
-  return projects.filter((project) => tokens.has(project.name.toLowerCase()));
+  const tokens = new Set(mentionTokens(text).map(foldMention));
+  return projects.filter((project) => tokens.has(foldMention(project.name)));
 }
 
 // Maximum member-to-member delegation depth from a direct chat.
@@ -13142,6 +13381,10 @@ function buildTeammateContext(agent, agents = [], { hop = 0 } = {}) {
 function channelActionMember(agent, workspace = agent.workspace) {
   return {
     ...agentLaunchPayload(agent, workspace),
+    // Registration describes the member, independently of this turn's working directory.
+    workspace: agent.workspace || "",
+    permissions: agent.permissions,
+    launch: agent.launch,
     // The bridge copy is the roster every launch starts from
     // (OwnershipBootstrap), so the member's bird travels with it (ADR-0243).
     // An uploaded picture stays on this device: "" tells the bridge the
@@ -13167,16 +13410,6 @@ function withChannelProjects(launchPayload, channelProjects = []) {
   };
 }
 
-function buildRelayPrompt(fromAgent, toAgent, replyText, channel) {
-  return [
-    `${fromAgent.name}${fromAgent.role ? ` (${fromAgent.role})` : ""} wrote in #${channel.name} and mentioned you, ${toAgent.name}:`,
-    "",
-    replyText.trim(),
-    "",
-    `Reply to ${fromAgent.name} in the thread. Answer what was asked of you, add only what your role contributes, and do not restate their message. If you need another teammate, @mention them by name once.`,
-  ].join("\n");
-}
-
 function buildChannelProfileContext(channel, agent, agents = [], { autoMode, selfJudge, threadId, targetMemberIds = [], targetLabel = "", hop = 0, relayFrom = null } = {}) {
   if (!channel || !agent) return "";
   const roster = (channel.memberIds || [])
@@ -13193,7 +13426,7 @@ function buildChannelProfileContext(channel, agent, agents = [], { autoMode, sel
     CHANNEL_ACTION_INSTRUCTION,
     SCHEDULE_ACTION_INSTRUCTION,
     TASK_ACTION_INSTRUCTION,
-    `Channel: #${channel.name} (${channel.visibility})`,
+    `Channel: #${channel.name} (${channel.visibility}, channel_id ${channel.id})`,
     threadId ? `Thread: ${threadId}` : "",
     roster.length ? `Channel members:\n${roster.join("\n")}` : "",
     normalizeChannelProjects(channel.projects).length
@@ -13256,7 +13489,7 @@ function agentLaunchPayload(agent, workspace) {
     projects: normalizeAgentProjects(agent?.projects, agent?.workspace),
     profileFiles: buildAgentProfileFiles(agent),
     profileDocs: agent?.profileDocs,
-    modelAssignment: modelAssignmentForAgent(agent),
+    modelAssignment: modelAssignmentForAgent(agent, workspace),
     modelRouting: normalizeModelRouting(agent?.modelRouting),
     harness: harnessForAgent(agent),
     permissions,
@@ -14670,6 +14903,16 @@ function Conversation({
     setModel("");
     setEffort(launchAssignment.effort || "");
   }, [agent.id, engineChoice]);
+  // While Model Security holds this folder, the composer offers no model or
+  // effort and sends none of its own (the bridge would not apply it either).
+  const launchRule = modelSecurityFor(agent, workspace);
+  // Choosing a folder that doesn't hold the member says so where it is chosen.
+  const holdElsewhere = workspace ? modelSecurityElsewhere(agent, workspace) : "";
+  useEffect(() => {
+    if (!launchRule) return;
+    setModel("");
+    setEffort(launchRule.effort);
+  }, [agent.id, Boolean(launchRule), launchRule?.effort, model]);
   const [panelTab, setPanelTab] = useState("runs");
   const [focusRunId, setFocusRunId] = useState("");
   useEffect(() => {
@@ -14700,14 +14943,16 @@ function Conversation({
   const [packPreviewOpen, setPackPreviewOpen] = useState(false);
   const [packPreviewLoading, setPackPreviewLoading] = useState(false);
   const [packPreviewError, setPackPreviewError] = useState("");
-  const [chatSendingByAgent, setChatSendingByAgent] = useState({});
+  // Turns in flight live in the window, not in this view (ADR-0298), so a
+  // reply still streaming after you come back keeps Stop and queues Enter.
+  const turnsVersion = useSyncExternalStore(dmTurns.subscribe, dmTurns.version);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const chatSendingByAgent = useMemo(() => dmTurns.sending(), [turnsVersion]);
   const [goalActionBusy, setGoalActionBusy] = useState(false);
   const [goalActionError, setGoalActionError] = useState("");
   const currentGoal = latestMemberGoal(goals, agent.id);
   const [queueActionBusy, setQueueActionBusy] = useState(false);
   const [queueActionError, setQueueActionError] = useState("");
-  const chatSendingRef = useRef({});
-  const activeChatControllerRef = useRef({});
   const promptRef = useRef(null);
   // What the person pasted into the draft, per member: Dreaming quotes only
   // typed words, so each message says which parts were pasted (ADR-0293).
@@ -15201,11 +15446,6 @@ function Conversation({
     };
   }
 
-  function setActiveChatSending(agentId, nextValue) {
-    chatSendingRef.current = { ...chatSendingRef.current, [agentId]: nextValue };
-    setChatSendingByAgent((current) => ({ ...current, [agentId]: nextValue }));
-  }
-
   async function runQueueAction(action, body) {
     if (!onQueueAction || queueActionBusy) return null;
     setQueueActionBusy(true);
@@ -15243,15 +15483,20 @@ function Conversation({
     if (!text) return;
     if (agentId === agent.id && isQueueRunning(queue)) {
       // The running turn is bridge-owned: stop the queue first, then send.
-      void runQueueAction("stop").then(() => sendPromptNow({ ...nextItem, prompt: text }, { agentId, restorePromptOnError: true }));
+      // If Stop didn't go through, the message goes back in the box rather
+      // than running beside the turn it was meant to replace (ADR-0298).
+      void runQueueAction("stop").then((stopped) => {
+        if (stopped !== null) sendPromptNow({ ...nextItem, prompt: text }, { agentId, restorePromptOnError: true });
+        else setPromptByAgent((current) => ({ ...current, [agentId]: current[agentId] || text }));
+      });
       return;
     }
-    if (!chatSendingRef.current[agentId]) {
+    if (!dmTurns.isSending(agentId)) {
       sendPromptNow({ ...nextItem, prompt: text }, { agentId, restorePromptOnError: true });
       return;
     }
     pendingSteerRef.current = { ...pendingSteerRef.current, [agentId]: { ...nextItem, prompt: text } };
-    activeChatControllerRef.current[agentId]?.abort();
+    dmTurns.abort(agentId);
   }
 
   // Send now from the queue: take the item off the bridge first so the
@@ -15263,7 +15508,7 @@ function Conversation({
   }
 
   function sendPendingSteer(agentId = agent.id) {
-    if (chatSendingRef.current[agentId]) return;
+    if (dmTurns.isSending(agentId)) return;
     const steer = pendingSteerRef.current[agentId];
     if (!steer) return;
     pendingSteerRef.current = { ...pendingSteerRef.current, [agentId]: null };
@@ -15277,14 +15522,12 @@ function Conversation({
     // Folders named in plain English (ADR-0120): with Full access they are
     // added to the member before the turn; otherwise the message waits for
     // Allow, here and in Needs you.
-    if (!nextItem.folderChecked && targetAgentId === agent.id && mentionedPaths(submittedPrompt).length) {
+    if (!nextItem.folderChecked && targetAgentId === agent.id && agent.permissions?.permissionMode !== "unrestricted" && mentionedPaths(submittedPrompt).length) {
       void preflightFolders(nextItem, options);
       return;
     }
 
-    const controller = new AbortController();
-    activeChatControllerRef.current = { ...activeChatControllerRef.current, [targetAgentId]: controller };
-    setActiveChatSending(targetAgentId, true);
+    const controller = dmTurns.begin(targetAgentId);
 
     try {
       const handoffResult = nextItem.mode === "goal" || nextItem.retry ? null : createMentionHandoff(submittedPrompt);
@@ -15318,12 +15561,7 @@ function Conversation({
       // failing or slow source must not leave the receiver idle.
       if (handoffResult?.targetAgentId) {
         void Promise.resolve().then(() => {
-          const receiverController = new AbortController();
-          activeChatControllerRef.current = {
-            ...activeChatControllerRef.current,
-            [handoffResult.targetAgentId]: receiverController,
-          };
-          setActiveChatSending(handoffResult.targetAgentId, true);
+          const receiverController = dmTurns.begin(handoffResult.targetAgentId);
           const receiverPrompt = buildCollaborationRecipientPrompt(handoffResult, submittedPrompt, workspaces);
           void Promise.resolve(
             onChat(handoffResult.targetAgentId, {
@@ -15345,23 +15583,14 @@ function Conversation({
               });
             })
             .finally(() => {
-              if (activeChatControllerRef.current[handoffResult.targetAgentId] === receiverController) {
-                activeChatControllerRef.current = {
-                  ...activeChatControllerRef.current,
-                  [handoffResult.targetAgentId]: null,
-                };
-              }
-              setActiveChatSending(handoffResult.targetAgentId, false);
+              dmTurns.end(handoffResult.targetAgentId, receiverController);
             });
         });
       }
       void chatPromise
         .catch(() => {})
         .finally(() => {
-          if (activeChatControllerRef.current[targetAgentId] === controller) {
-            activeChatControllerRef.current = { ...activeChatControllerRef.current, [targetAgentId]: null };
-          }
-          setActiveChatSending(targetAgentId, false);
+          dmTurns.end(targetAgentId, controller);
           // The bridge dispatches queued follow-ups itself once this turn is
           // out of the way; only a steer (Send now / Cmd+Enter) sends here.
           if (pendingSteerRef.current[targetAgentId]) {
@@ -15369,10 +15598,7 @@ function Conversation({
           }
         });
     } catch {
-      if (activeChatControllerRef.current[targetAgentId] === controller) {
-        activeChatControllerRef.current = { ...activeChatControllerRef.current, [targetAgentId]: null };
-      }
-      setActiveChatSending(targetAgentId, false);
+      dmTurns.end(targetAgentId, controller);
       if (options.restorePromptOnError) {
         setPromptByAgent((current) => ({ ...current, [targetAgentId]: submittedPrompt }));
       }
@@ -15395,7 +15621,7 @@ function Conversation({
     if (isGoalRunning(currentGoal)) void runGoalAction("pause", currentGoal);
     // Stop cancels the running follow-up and pauses the queue (ADR-0111).
     if (isQueueRunning(queue)) void runQueueAction("stop");
-    activeChatControllerRef.current[agent.id]?.abort();
+    dmTurns.abort(agent.id);
   }
 
   async function runGoalAction(action, goal = currentGoal) {
@@ -15421,7 +15647,7 @@ function Conversation({
     try {
       await onMemberBreak?.(agent.id, active);
       if (active) {
-        activeChatControllerRef.current[agent.id]?.abort();
+        dmTurns.abort(agent.id);
       }
       recordFeatureUsed("break", active ? "pause" : "resume");
       onLocalMessage?.(agent.id, { id: `break-${Date.now()}`, role: "agent", body: active ? "I'm on my break, so I'm not accepting new work or handoffs. Use /break off when you want me back." : "I'm back and ready for work. Use /goal resume to continue a paused goal.", status: "complete", local: true, time: new Date().toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) });
@@ -15435,7 +15661,7 @@ function Conversation({
   const retryMessageRef = useRef(null);
   const retryMessage = useCallback((message) => retryMessageRef.current?.(message), []);
   retryMessageRef.current = function retryMessageNow(message) {
-    if (chatSendingRef.current[agent.id]) return;
+    if (dmTurns.isSending(agent.id)) return;
     if (message.handoffId) {
       const task = tasks.find(item => item.id === message.taskId);
       const handoff = task?.handoffs?.find(item => item.id === message.handoffId);
@@ -15625,7 +15851,7 @@ function Conversation({
       return;
     }
     attachmentDraft.clear();
-    if (chatSendingRef.current[agent.id] || isQueueRunning(queue)) {
+    if (dmTurns.isSending(agent.id) || isQueueRunning(queue)) {
       queuePrompt(expandedPrompt, attachments, typedPrompt);
       return;
     }
@@ -15836,7 +16062,7 @@ function Conversation({
           </div>
         </ScrollArea>
         <form className="shrink-0 p-3 pt-2" onSubmit={submit} data-testid="quick-chat-composer">
-          <FollowUpQueue compact queue={queue} copy={copy} busy={queueActionBusy} error={queueActionError} onEdit={(id, text) => runQueueAction("edit", { id, text })} onMove={(id, delta) => runQueueAction("move", { id, delta })} onCancel={(id) => runQueueAction("cancel", { id })} onPause={() => runQueueAction("pause")} onResume={() => runQueueAction("resume")} />
+          <FollowUpQueue compact queue={queue} copy={copy} busy={queueActionBusy} error={queueActionError} onEdit={(id, text) => runQueueAction("edit", { id, text })} onMove={(id, delta) => runQueueAction("move", { id, delta })} onCancel={(id) => runQueueAction("cancel", { id })} onSendHeld={() => runQueueAction("sendHeld")} onPause={() => runQueueAction("pause")} onResume={() => runQueueAction("resume")} />
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mb-2" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mb-2" />
           {blockedWorkspace ? <p className="mb-2 text-xs text-destructive">Choose a project folder for {agent.name} in Squad before sending work.</p> : null}
@@ -15898,7 +16124,7 @@ function Conversation({
             </PopoverTrigger>
             <AgentProfilePreview
               agent={agent}
-              presence={chatSending ? { state: "working" } : entryForPresence(agent)}
+              presence={sendingPresence(entryForPresence(agent), chatSending)}
               runtimeAvailable={Boolean(runtime?.available)}
               workspace={workspaceName(workspace) || workspaceLabel(workspace, workspaces)}
               model={memberModelLabel}
@@ -15910,7 +16136,7 @@ function Conversation({
             <div className="chat-header-meta -mt-4 ml-12 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               {runtime?.available ? (
                 <>
-                  <PresenceLabel entry={chatSending ? { state: "working" } : entryForPresence(agent)} copy={copy} className="shrink-0 whitespace-nowrap" />
+                  <PresenceLabel entry={sendingPresence(entryForPresence(agent), chatSending)} copy={copy} className="shrink-0 whitespace-nowrap" />
                   {!chatSending && lastReplyAt && !compact ? (
                     <span className="hidden shrink-0 whitespace-nowrap sm:inline" title={new Date(lastReplyAt).toLocaleString()}>{`· replied ${formatRelativeTime(lastReplyAt, locale)}`}</span>
                   ) : null}
@@ -15962,7 +16188,9 @@ function Conversation({
                     onRefresh={onRefreshHarnesses}
                     provider={modelAssignmentForAgent(agent).mode === "override" ? modelAssignmentForAgent(agent).provider : ""}
                     updateAgent={updateAgent}
+                    workspace={workspace}
                     onSaved={answering.reload}
+                    onOpenPermissions={() => navigate(memberProfilePath(agent.id, "permissions"))}
                   />
                   <MemberFallbacks compact agent={agent} api={api} providerSettings={providerSettings} updateAgent={updateAgent} onChanged={answering.reload} />
                   <KeepWorkingSwitch api={api} memberId={agent.id} memberName={agent.name} copy={copy} className="mt-3 border-t border-border/70 pt-3" />
@@ -16123,6 +16351,7 @@ function Conversation({
               onMove={(id, delta) => runQueueAction("move", { id, delta })}
               onCancel={(id) => runQueueAction("cancel", { id })}
               onSendNow={sendQueuedNow}
+              onSendHeld={() => runQueueAction("sendHeld")}
               onPause={() => runQueueAction("pause")}
               onResume={() => runQueueAction("resume")}
             />
@@ -16155,6 +16384,7 @@ function Conversation({
                   Enter sends · Shift Enter for a new line · ↑ brings back your last message · / for commands
                 </p>
               </div>
+              {holdElsewhere ? <p className="px-3.5 pb-1 text-xs text-muted-foreground" data-testid="composer-hold-elsewhere">{holdElsewhere}</p> : null}
               <div className="flex min-w-0 items-center gap-1.5 px-1 pb-1 sm:gap-2">
               <MemberWorkspacePicker
                 key={agent.id}
@@ -16243,12 +16473,16 @@ function Conversation({
                       </Field>
                     )}
 
-                    <Field className="gap-2">
+                    {launchRule ? (
+                      <Field className="gap-2" data-testid="composer-model-security">
+                        <ModelSecurityNote agent={agent} rule={launchRule} showHeld={!launchRule.hidePicker} />
+                      </Field>
+                    ) : <Field className="gap-2">
                       <FieldLabel>{copy.model}</FieldLabel>
                       <HarnessModelSelect api={api} harness={launchAssignment.id} executablePath={launchAssignment.executablePath} provider={externalEngine ? "" : effectiveModel.provider} workspace={workspace} value={model} label={copy.model || "Model"} onChange={setModel} />
-                    </Field>
+                    </Field>}
 
-                    {effortLevelsFor(launchAssignment.id, engineReadiness, model || engineReadiness?.defaults?.model || "").length ? (
+                    {!launchRule && effortLevelsFor(launchAssignment.id, engineReadiness, model || engineReadiness?.defaults?.model || "").length ? (
                       <Field className="gap-2">
                         <EffortSlider
                           id="launch-effort"
@@ -23069,6 +23303,7 @@ function AgentModelPage({ agent, providerSettings, navigate, updateAgent }) {
 }
 
 function AutohandModelPage({ agent, providerSettings, navigate, updateAgent }) {
+  const securityRule = memberModelSecurity(agent);
   const currentAssignment = modelAssignmentForAgent(agent);
   const [draft, setDraft] = useState(currentAssignment);
   const [saving, setSaving] = useState(false);
@@ -23155,7 +23390,7 @@ function AutohandModelPage({ agent, providerSettings, navigate, updateAgent }) {
           </div>
         </section>
 
-        <section className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
+        {securityRule ? <ModelSecurityNote agent={agent} rule={securityRule} showHeld onOpenPermissions={() => navigate(memberProfilePath(agent.id, "permissions"))} /> : <section className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
           <div>
             <div className="text-sm font-medium">Assignment</div>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">Overrides use provider and model together.</p>
@@ -23232,7 +23467,7 @@ function AutohandModelPage({ agent, providerSettings, navigate, updateAgent }) {
             </div>
             {saveError ? <p role="alert" className="text-sm text-destructive">{saveError}</p> : null}
           </div>
-        </section>
+        </section>}
         <MemberFallbacks agent={agent} api={api} providerSettings={providerSettings} updateAgent={updateAgent} />
         <ComputerUsePermissions key={agent.id} member={agent} api={api} compact onOpenPermissions={() => navigate(memberProfilePath(agent.id, "permissions"))} />
       </div>
@@ -23380,7 +23615,7 @@ function SquadMemberSectionPage({
       label: task.title,
       value: `${task.status} / ${task.updatedAt}`,
     })),
-    skill: agent.skills.map((skill) => {
+    skill: normalizeSkillList(agent.skills).map((skill) => {
       const installed = agent.skillInstall?.installed?.some((item) => item.id === skill) || installedFromMemory.has(skill);
       const failed = agent.skillInstall?.failed?.some((item) => item.id === skill);
       return {
@@ -24008,6 +24243,11 @@ function AgentProjectsPage({ agent, runtime, workspaces = [], navigate, openTerm
                       </span>
                     </div>
                     <code className="mt-0.5 block truncate text-xs text-muted-foreground">{project.path.replace(/^\/(?:Users|home)\/[^/]+/, "~")}</code>
+                    {modelSecurityEndsWithout(agent, project.path)
+                      ? <p className="mt-0.5 text-xs text-muted-foreground" data-testid="model-security-folder">{`Model Security holds ${agent.name} here. Removing this folder ends it.`}</p>
+                      : modelSecurityElsewhere(agent, project.path)
+                        ? <p className="mt-0.5 text-xs text-muted-foreground" data-testid="model-security-folder">{modelSecurityElsewhere(agent, project.path)}</p>
+                        : null}
                   </div>
                   {!isDefault ? (
                     <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setDefaultProject(project.path)}>
@@ -24318,6 +24558,7 @@ function AgentPermissionsPage({ agent, runtime, workspaces = [], navigate, openT
           </TabsContent>
           <TabsContent value="modelSecurity" className="m-0 mt-5">
             <ModelSecurityPanel
+              agent={agent}
               permissions={permissions}
               updatePermissions={updatePermissions}
               updateModelSecurity={updateModelSecurity}
@@ -24706,9 +24947,10 @@ function BuiltInToolsPanel({ permissions, updatePermissions, updateBuiltInPolicy
   );
 }
 
-function ModelSecurityPanel({ permissions, updatePermissions, updateModelSecurity }) {
+function ModelSecurityPanel({ agent, permissions, updatePermissions, updateModelSecurity }) {
   const modelSecurity = permissions.modelSecurity;
   const off = !permissions.modelSecurityEnabled;
+  const externalEngine = harnessForAgent(agent).id !== "autohand";
   // Flat rows. The fields stayed editable with Model Security off, so it
   // looked as if a provider were already required; options were raw values
   // ("autohandai", "normal", "auto"); a "CLI mapping" card printed
@@ -24729,6 +24971,11 @@ function ModelSecurityPanel({ permissions, updatePermissions, updateModelSecurit
         onEnabledChange={(modelSecurityEnabled) => updatePermissions({ modelSecurityEnabled })}
         disabledMessage="Off: the member uses whichever model is chosen for them."
       />
+      {externalEngine ? (
+        <p className="text-sm text-muted-foreground" data-testid="model-security-external">{agent.name} runs with {harnessLabel(harnessForAgent(agent).id)}. Model Security holds members that run with Autohand Code, so it has no effect until {agent.name} does.</p>
+      ) : off ? null : (
+        <p className="text-sm text-muted-foreground" data-testid="model-security-on">While it is on, {agent.name}'s engine, model, thinking level and fallbacks can't be changed, and no fallback answers for them.</p>
+      )}
       <div className="divide-y divide-border/70 border-y border-border/70">
         {row("Provider", (
           <Select value={modelSecurity.provider} onValueChange={(provider) => updateModelSecurity("provider", provider)} disabled={off}>
@@ -25202,6 +25449,7 @@ function ProfileHarnessSummary({ agent, harnesses = [], navigate }) {
 }
 
 function AgentHarnessPage({ agent, harnesses = [], harnessesLoading = false, onRefreshHarnesses, navigate, updateAgent, providerSettings, copy = getLocaleCopy(DEFAULT_LOCALE) }) {
+  const securityRule = memberModelSecurity(agent);
   const { remoteByMember, refreshRemoteMembers } = useRemoteMembers();
   const remote = remoteByMember?.[agent.id] || null;
   const remotePath = `/api/remote/members/${encodeURIComponent(agent.id)}`;
@@ -25250,23 +25498,25 @@ function AgentHarnessPage({ agent, harnesses = [], harnessesLoading = false, onR
             {agent.name} keeps the same brain card, model assignment, and permission ladder whichever engine executes it. If this engine runs out of usage or can’t start, the fallbacks below carry on in the same chat; with none, the work waits.
           </p>
         </div>
-        <HarnessSelect
-          api={api}
-          id="profile-harness"
-          label="Engine"
-          value={assignment}
-          onChange={setAssignment}
-          harnesses={harnesses}
-          loading={harnessesLoading}
-          onRefresh={onRefreshHarnesses}
-          onTest={runTest}
-          testing={testing}
-          testResult={testResult}
-          description=""
-        />
-        {testError ? <p className="text-sm text-destructive">{testError}</p> : null}
+        {securityRule ? <ModelSecurityNote agent={agent} rule={securityRule} showHeld onOpenPermissions={() => navigate(memberProfilePath(agent.id, "permissions"))} /> : <>
+          <HarnessSelect
+            api={api}
+            id="profile-harness"
+            label="Engine"
+            value={assignment}
+            onChange={setAssignment}
+            harnesses={harnesses}
+            loading={harnessesLoading}
+            onRefresh={onRefreshHarnesses}
+            onTest={runTest}
+            testing={testing}
+            testResult={testResult}
+            description=""
+          />
+          {testError ? <p className="text-sm text-destructive">{testError}</p> : null}
+        </>}
         <KeepWorkingSwitch api={api} memberId={agent.id} memberName={agent.name} copy={copy} className="border-t border-border/70 pt-4" />
-        <div className="flex flex-wrap items-center gap-2">
+        {securityRule ? null : <div className="flex flex-wrap items-center gap-2">
           <Button
             disabled={!dirty}
             onClick={() => {
@@ -25278,7 +25528,7 @@ function AgentHarnessPage({ agent, harnesses = [], harnessesLoading = false, onR
           </Button>
           {/* "Close" beside Save went to Home: on a page, not a dialog, there
               was nothing to close and it read as Cancel. The sidebar has Home. */}
-        </div>
+        </div>}
         {/* Fallbacks belong with the engine they stand in for: the chat
             header's engine menu and the Model page already show them, and the
             owner looked for them here first (ADR-0231). */}
@@ -26136,6 +26386,7 @@ function SettingsPage({
     { id: "computers", label: "Computers" },
     { id: "relay", label: copy.relay || "Team relay" },
     { id: "remote-access", label: copy.remoteAccess || "Remote access" },
+    { id: "access", label: "Access" },
     { id: "connectors", label: copy.connectors || "Connectors" },
     { id: "memory", label: "Memory" },
     { id: "analytics", label: copy.analytics || "Analytics" },
@@ -26600,7 +26851,7 @@ function SettingsPage({
                 );
               })()}
             </FieldContent>
-            <Switch id="observe-projects" checked={improvementSettings.observeAssignedProjects} onCheckedChange={checked => onImprovementSettingsChange?.({ ...improvementSettings, observeAssignedProjects: checked === true })} />
+            <Switch id="observe-projects" disabled={!projectObserver?.snapshot} checked={projectObserver?.snapshot?.settings?.observeAssignedProjects === true} onCheckedChange={checked => void projectObserver?.setObserving(checked === true)} />
           </Field>
         </div>
       </>
@@ -26763,6 +27014,7 @@ function SettingsPage({
     ),
     memory: () => (<><SettingsSectionHeader title="Memory" description="Collect and connect what your squad learns." /><Suspense fallback={<p className="text-sm text-muted-foreground">Loading memory settings…</p>}><MemorySettings api={api} onOpenLibrary={() => navigate("/memory")} /></Suspense></>),
     cloud: () => (<><SettingsSectionHeader title="Cloud sync" description="Keep member profiles and shared team memories together." /><ProfileCloudSettings api={api} /><Separator className="my-8 max-w-xl" /><CloudSyncSettings api={api} /></>),
+    access: () => (<><SettingsSectionHeader title="Access" description="What else may change this Squad: MCP clients and paired browsers. Squad's own windows always can."/><AccessSettings api={api}/></>),
     backups: () => (<><SettingsSectionHeader title="Backups" description="Portable data for your personal or team Squad."/><BackupSettings api={api} agents={agents} onFlush={onFlushBackup}/></>),
     "quick-chat": () => (<><SettingsSectionHeader title="Quick Chat" description="A conversation from your macOS menu bar." /><QuickChatPreferences api={api} /></>),
     system: () => (
@@ -28197,6 +28449,8 @@ const rootElement = document.getElementById("root");
   );
 })();
 
+// Squad's own window sends its owner key with every change (ADR-0305).
+installOwnerKey();
 const root = globalThis.__autohandSquadRoot || createRoot(rootElement);
 globalThis.__autohandSquadRoot = root;
 
@@ -28248,7 +28502,7 @@ const informationPage = window.location.pathname.match(/^\/app-info\/(about|poli
 
 root.render(
   <RenderErrorBoundary>
-    {informationPage ? <InformationWindow page={informationPage} /> : <OwnershipBootstrap><App /></OwnershipBootstrap>}
+    {informationPage ? <InformationWindow page={informationPage} /> : <OwnershipBootstrap>{initialData => <App initialData={initialData} />}</OwnershipBootstrap>}
   </RenderErrorBoundary>
 );
 

@@ -14,7 +14,7 @@ const bridge = await startBridge({ prepare: prepareModelRoutingFixture });
 let browser;
 try {
   const members = Array.from({ length: 6 }, (_, i) => ({ id: `asq_full_${i}`, name: `Full Cache ${i}`, role: 'Reviewer', instructions: 'Keep the authored brief. '.repeat(1500), workspace: process.cwd(), projects: [{ path: process.cwd() }], harness: { id: 'autohand' }, modelAssignment: { mode: 'override', provider: 'autohandai', model: 'fixture-moa' }, permissions: {} }));
-  const messages = { [members[0].id]: [{ id: 'm1', role: 'user', content: 'Before the cache filled up', createdAt: new Date().toISOString() }] };
+  const messages = { [members[0].id]: [{ id: 'm1', role: 'user', body: 'Before the cache filled up', createdAt: new Date().toISOString() }] };
   browser = await startBrowser();
   const context = await seedOwnedBrowserFixture(bridge, browser, { members, messages });
   // Fill the owner's message cache until the browser refuses one more byte,
@@ -35,6 +35,9 @@ try {
   const roster = await browser.evaluate(`localStorage.getItem(${JSON.stringify(`autohandSquad.owner.v1.${context.storageKey}.${encodeURIComponent('autohandSquad.v1.agents')}`)})`);
   assert.ok(roster && roster.includes('asq_full_0'), 'the roster reached disk: the old history gave way first');
   assert.ok(!(await browser.evaluate(`(localStorage.getItem(${JSON.stringify(key)})||'').startsWith('xxxx')`)), 'the stale filler history is gone from disk');
+  await until(() => browser.evaluate(`!localStorage.getItem(${JSON.stringify(key)})`), 'no saved history is rewritten to localStorage');
+  await browser.navigate(bridge.origin + '/conversations/new?member=' + members[0].id);
+  await until(async () => (await body()).includes('Before the cache filled up'), 'saved history reopens from the bridge');
   console.log('Storage-full browser check passed: with the window cache filled to the browser quota, Squad opens, shows its members, and keeps the roster on disk.');
 } finally {
   await browser?.close();

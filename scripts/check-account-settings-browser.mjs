@@ -11,7 +11,7 @@ let browser;
 const report = [];
 const part = process.env.ACCOUNT_CHECK_PART || 'all';
 try {
-  const member = memberFixture({ name: 'Alex', workspace: bridge.directory, projects: [{ path: bridge.directory }], skills: [] });
+  const member = memberFixture({ name: 'Alex', workspace: bridge.project, projects: [{ path: bridge.project }], skills: [] });
   browser = await startBrowser();
   // The member comes from the owner's registry and onboarding from owner-scoped
   // storage (ADR-0193); unprefixed keys are never read.

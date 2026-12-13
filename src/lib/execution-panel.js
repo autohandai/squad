@@ -3,8 +3,9 @@
 import { harnessForAgent, harnessLabel } from "@/lib/harness";
 import { dayLabel } from "@/lib/member-history";
 import { latestFailedHandoff, latestPendingHandoff } from "@/lib/handoffs";
+import { LIVE_RUN_STATUSES as LIVE_RUN_LIST } from "@/lib/run-status";
 
-export const LIVE_RUN_STATUSES = new Set(["queued", "running", "launching"]);
+export const LIVE_RUN_STATUSES = new Set(LIVE_RUN_LIST);
 export const OPEN_TASK_STATUSES = new Set(["active", "running", "launching", "blocked", "handoff-pending", "pending", "paused"]);
 
 export function isLiveRun(run) {

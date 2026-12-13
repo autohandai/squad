@@ -13,6 +13,8 @@ export class RemoteError extends Error {
     super(`${remoteLabel(remote)}: ${message}`);
     this.name = "RemoteError";
     this.status = status;
+    // The other computer's own words, without its name.
+    this.reason = message;
     this.remote = { label: remoteLabel(remote), url: remote?.url || "" };
     this.retryable = retryable;
     if (cause) this.cause = cause;

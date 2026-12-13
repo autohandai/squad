@@ -8,6 +8,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -32,7 +33,9 @@ const native = resolve(
   process.env.SQUAD_UPDATE_NATIVE ||
     "src-tauri/target/release/bundle/macos/Autohand Squad.app/Contents/MacOS/autohand-squad",
 );
-const dir = await mkdtemp(join(tmpdir(), "squad-mac-update-"));
+// Node resolves /var to /private/var in process.execPath. Launch every
+// fixture process under the same physical path the updater compares.
+const dir = await realpath(await mkdtemp(join(tmpdir(), "squad-mac-update-")));
 const children = [];
 const foreign = [];
 async function bundle(root, version, marker) {
@@ -180,9 +183,40 @@ try {
   const env = { AUTOHAND_SQUAD_DESKTOP_APP: host };
   const capability = await macUpdateCapability({ env, serviceStateDir: services });
   assert.ok(capability, "an external MCP client must not block Install and restart");
+  // The signed-in app asks for its update from an IPC worker of the public bridge.
+  const workerScript = join(dir, "owned-worker.mjs");
+  const brokerScript = join(runtime, "../server.mjs");
+  await writeFile(workerScript, `
+    import { macUpdateCapability } from ${JSON.stringify(new URL("../server/mac-update.mjs", import.meta.url).href)};
+    process.on("disconnect", () => process.exit(0));
+    process.on("message", async ({ env, services }) => {
+      process.send(await macUpdateCapability({ env, serviceStateDir: services }));
+    });
+  `);
+  await writeFile(brokerScript, `
+    import { fork } from "node:child_process";
+    const worker = fork(${JSON.stringify(workerScript)});
+    worker.on("message", msg => process.send(msg));
+    process.on("message", msg => worker.send(msg));
+    process.on("SIGTERM", () => { worker.once("exit", () => process.exit(0)); worker.kill(); });
+  `);
+  const broker = spawn(join(macos, "node"), [brokerScript], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  children.push(broker);
+  await writeFile(join(services, "web-server.json"), JSON.stringify({ pid: broker.pid, serverPath: brokerScript }));
+  const workerCapability = () => new Promise((resolvePlan, reject) => {
+    const timer = setTimeout(() => reject(Error("The fixture worker did not reply")), 5000);
+    broker.once("message", (plan) => { clearTimeout(timer); resolvePlan(plan); });
+    broker.send({ env, services });
+  });
+  const workerPlan = await workerCapability();
+  assert.ok(workerPlan?.services.some(service => service.pid === broker.pid), "the update helper must stop the public bridge supervising its private worker");
+  await writeFile(join(services, "web-server.json"), JSON.stringify({ pid: client, serverPath: brokerScript }));
+  assert.equal(await workerCapability(), null, "a stale bridge receipt must never target another process");
   // The helper swaps only after the native app has exited.
   process.kill(app, "SIGTERM");
   await gone(app);
+  await stopOwnedUpdateServices(workerPlan);
+  await gone(broker.pid);
   await stopOwnedUpdateServices({ app: host, services: [] });
   process.kill(client, 0);
   await start("autohand-squad", ["-e", idle]);

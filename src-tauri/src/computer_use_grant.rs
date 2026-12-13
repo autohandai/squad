@@ -363,6 +363,7 @@ mod macos {
             client
                 .get(status_url)
                 .header("x-squad-context", &owned.generation)
+                .header("x-squad-owner", crate::owner_key::owner_header())
                 .send()
                 .map_err(|_| "Computer Use did not answer.".to_owned())?,
         )?;
@@ -387,6 +388,7 @@ mod macos {
             client
                 .get(endpoint(bridge, "/api/status/snapshot"))
                 .header("x-squad-context", &owned.generation)
+                .header("x-squad-owner", crate::owner_key::owner_header())
                 .send()
                 .map_err(|_| "Squad's member roster did not answer.".to_owned())?,
         )?;
@@ -509,14 +511,17 @@ mod macos {
                 .delete(url)
                 .json(&serde_json::json!({"memberId":member}))
         };
-        let token = TOKEN
-            .get()
+        // The daemon's native key when it handed one over (ADR-0305); the
+        // pairing key file only for a bridge started without keys.
+        let token = crate::owner_key::native_key()
+            .or_else(|| TOKEN.get().cloned())
             .ok_or("Native Computer Use consent is not initialized.")?;
         // Never return reqwest's request error: it can contain request context.
         let reply = response_json(
             request
-                .header("x-squad-native-grant", token)
+                .header("x-squad-native-grant", &token)
                 .header("x-squad-context", &owned.generation)
+                .header("x-squad-owner", crate::owner_key::owner_header())
                 .send()
                 .map_err(|_| {
                     "The local Computer Use permission request did not complete.".to_owned()

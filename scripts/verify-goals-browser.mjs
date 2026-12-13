@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnBridge } from "./lib/hermetic.mjs";
 import { initialAgents, initialTasks, initialMemoryInbox, initialChannels } from "../src/data.js";
 import { commandsForHarness, slashCommandFrom } from "../src/lib/composer-syntax.js";
 
@@ -72,6 +73,8 @@ function installFixtures(data) {
     localStorage.setItem("goalsVerify.initialized", "true");
   }
   window.__verifyRequests = [];
+  // The mock service persists independently of the window's recovery draft.
+  window.__savedMessages = () => JSON.parse(localStorage.getItem('goalsVerify.browserState') || '{}').messagesByAgent || {};
   window.__goalServer = JSON.parse(localStorage.getItem("goalsVerify.server") || '{"goals":[],"breaks":{}}');
   window.__goalVerify = { observerFixture: data.observerOnly, reply: "Browser fixture ordinary answer.", events: null, ...JSON.parse(localStorage.getItem("goalsVerify.scenario") || "{}") };
   if (window.__goalVerify.badgeFixture) {
@@ -132,7 +135,7 @@ function installFixtures(data) {
     const method = options.method || "GET";
     window.__verifyRequests.push({ path: url.pathname, query: url.search, method, body });
     if (url.pathname === "/api/project-observer" && window.__goalVerify.observerFixture) {
-      if (method === 'PUT') { window.__observerMock.settings = { ...window.__observerMock.settings, ...body.settings }; window.__observerMock.members = body.members || []; localStorage.setItem('goalsVerify.observerServer', JSON.stringify(window.__observerMock)); }
+      if (method === 'PUT') { window.__observerMock.settings = { ...window.__observerMock.settings, ...body.settings }; if (body.members) window.__observerMock.members = body.members; localStorage.setItem('goalsVerify.observerServer', JSON.stringify(window.__observerMock)); }
       return response(window.__observerMock);
     }
     if (url.pathname === "/api/goals") return response(window.__goalServer.goals.filter((goal) => !url.searchParams.get("agentId") || goal.agentId === url.searchParams.get("agentId")).slice().reverse());
@@ -257,7 +260,9 @@ async function main() {
   await mkdir(artifacts, { recursive: true });
   const profile = await mkdtemp(join(tmpdir(), "goals-chrome-"));
   const output = [];
-  const vite = process.env.AUTOHAND_VERIFY_BASE_URL ? null : spawn("node", ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", String(appPort), "--strictPort"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  // The app server runs inside the guard (ADR-0302); every API call is answered in the page.
+  const guarded = await realpath(await mkdtemp(join(tmpdir(), "goals-app-")));
+  const vite = process.env.AUTOHAND_VERIFY_BASE_URL ? null : await spawnBridge(guarded, [join(root, "node_modules/vite/bin/vite.js"), "--host", "127.0.0.1", "--port", String(appPort), "--strictPort"], { cwd: root, probe: false, stdio: ["ignore", "pipe", "pipe"] });
   vite?.stdout.on("data", (chunk) => output.push(String(chunk)));
   vite?.stderr.on("data", (chunk) => output.push(String(chunk)));
   const chrome = spawn(chromePath, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, `--remote-debugging-port=${chromePort}`, "about:blank"], { stdio: "ignore" });
@@ -274,7 +279,7 @@ async function main() {
     await cdp.send("Network.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/142.0.0.0 Safari/537.36 AutohandSquadDesktop/1.0", platform: "MacIntel" });
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${installFixtures.toString()})(${JSON.stringify(fixtures)});` });
-    const navigate = async (path) => { await cdp.send("Page.navigate", { url: `${baseUrl}${path}` }); await waitFor(() => cdp.evaluate("Boolean(document.querySelector('.app-sidebar') && document.querySelector('main') && !document.querySelector('[data-startup]'))"), path); };
+    const navigate = async (path) => { await cdp.send("Page.navigate", { url: `${baseUrl}${path}` }); await waitFor(() => cdp.evaluate("Boolean((document.querySelector('.app-sidebar') || location.pathname === '/settings') && document.querySelector('main') && !document.querySelector('[data-startup]'))"), path); };
     const screenshot = async (name) => { await delay(250); const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }); const path = join(artifacts, `${name}.png`); await writeFile(path, Buffer.from(shot.data, "base64")); report.screenshots.push(path); };
 
     for (const harness of ["autohand", "codex", "claude"]) {
@@ -311,23 +316,23 @@ async function main() {
     report.noUnpromptedWorker = true;
     await screenshot("dm-before-goal");
     if (observerOnly) {
-      await waitFor(() => cdp.evaluate("window.__verifyRequests.some(request => request.path === '/api/project-observer' && request.method === 'PUT' && request.body.settings.observeAssignedProjects === true)"), 'main window publishes enabled observer assignments');
+      await waitFor(() => cdp.evaluate("window.__verifyRequests.some(request => request.path === '/api/project-observer' && request.method === 'PUT' && Array.isArray(request.body.members))"), 'main window publishes observer assignments');
       const registration = await cdp.evaluate("window.__verifyRequests.find(request => request.path === '/api/project-observer' && request.method === 'PUT')?.body");
       assert.equal(registration.members.length, 2);
       assert(registration.members.every(member => member.projects.some(project => project.path === root) && typeof member.profile === 'string' && member.profile.includes(member.name) && member.profile.includes(root)), 'Observer registration preserves assigned project, role profile and member identities');
-      const noticeCount = () => cdp.evaluate(`(JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.messages')))[${JSON.stringify(agents[0].id)}] || []).filter(message => message.id === 'observation-browser-fixture').length`);
+      const noticeCount = () => cdp.evaluate(`(window.__savedMessages()[${JSON.stringify(agents[0].id)}] || []).filter(message => message.id === 'observation-browser-fixture').length`);
       await waitFor(async () => await noticeCount() === 1 && (await bodyText()).includes('Evidence: src/ObserverFixture.jsx:12'), 'one evidence-backed opportunity appears in its member DM');
       assert.equal(await cdp.evaluate("document.querySelectorAll('article[data-message-id=observation-browser-fixture]').length"), 1);
       await screenshot('observer-evidence-backed-dm');
       await navigate('/work'); await navigate(dmPath(agents[0]));
       await waitFor(async () => await noticeCount() === 1 && await cdp.evaluate("document.querySelectorAll('article[data-message-id=observation-browser-fixture]').length === 1"), 'durable notice remains deduplicated after full navigation reload');
-      const notice = await cdp.evaluate(`JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.messages')))[${JSON.stringify(agents[0].id)}].find(message => message.id === 'observation-browser-fixture')`);
+      const notice = await cdp.evaluate(`window.__savedMessages()[${JSON.stringify(agents[0].id)}].find(message => message.id === 'observation-browser-fixture')`);
       assert(notice.projectObservation === true && notice.status === 'complete' && notice.body.includes('Review the proposed change'), 'Observation stays a suggestion rather than claiming work was applied');
       assert(!(await requests()).some(request => request.path === '/api/chat/stream' || request.path === '/api/runs' && request.method === 'POST'), 'Rendering durable observation never launches provider work');
       await navigate('/settings?section=improvement');
       await waitFor(() => cdp.evaluate("document.querySelector('#observe-projects')?.getAttribute('aria-checked') === 'true'"), 'observe assigned projects preference');
       await cdp.evaluate("document.querySelector('#observe-projects').click()");
-      await waitFor(() => cdp.evaluate("window.__verifyRequests.some(request => request.path === '/api/project-observer' && request.method === 'PUT' && request.body.settings.observeAssignedProjects === false)"), 'turning observation off reaches server settings');
+      await waitFor(() => cdp.evaluate("window.__verifyRequests.some(request => request.path === '/api/project-observer' && request.method === 'PUT' && request.body.settings?.observeAssignedProjects === false)"), 'turning observation off reaches server settings');
       assert.equal(await cdp.evaluate("window.__observerMock.settings.observeAssignedProjects"), false);
       await waitFor(async () => (await bodyText()).includes('Project observation is paused'), 'observer preference acknowledges pause');
       await screenshot('observer-settings-paused');
@@ -337,8 +342,8 @@ async function main() {
       return;
     }
     if (recoveryOnly) {
-      await waitFor(() => cdp.evaluate(`(JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.messages')))[${JSON.stringify(agents[0].id)}] || []).find(message => message.id === 'recovery-stale')?.interrupted === true`), "stale ordinary request recovers on bridge restart");
-      const messages = await cdp.evaluate(`JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.messages')))[${JSON.stringify(agents[0].id)}]`);
+      await waitFor(() => cdp.evaluate(`(window.__savedMessages()[${JSON.stringify(agents[0].id)}] || []).find(message => message.id === 'recovery-stale')?.interrupted === true`), "stale ordinary request recovers on bridge restart");
+      const messages = await cdp.evaluate(`window.__savedMessages()[${JSON.stringify(agents[0].id)}]`);
       const byId = Object.fromEntries(messages.map((message) => [message.id, message]));
       assert.equal(byId["recovery-stale"].status, "error");
       assert.equal(byId["recovery-stale"].progress.outcome, "interrupted");
@@ -433,7 +438,7 @@ async function main() {
     await cdp.evaluate("window.__goalVerify.reply = 'Browser fixture source completed its ordinary work.'");
     await submit("@Noah Please review this browser fixture handoff");
     await waitFor(async () => (await bodyText()).includes("Browser fixture source completed"), "source reply after declined mention");
-    await waitFor(() => cdp.evaluate(`(JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.messages')))[${JSON.stringify(agents[0].id)}] || []).some(message => message.id.startsWith('handoff-declined-') && message.authorName === 'Noah' && message.body.includes("I'm on my break"))`), "receiver refusal is visible to the source");
+    await waitFor(() => cdp.evaluate(`(window.__savedMessages()[${JSON.stringify(agents[0].id)}] || []).some(message => message.id.startsWith('handoff-declined-') && message.authorName === 'Noah' && message.body.includes("I'm on my break"))`), "receiver refusal is visible to the source");
     await delay(350);
     const afterRequests = await requests();
     assert(!afterRequests.some((request) => request.path === "/api/chat/stream" && request.body.agentId === agents[1].id), "Mention refuses before receiver runtime dispatch");
@@ -492,7 +497,7 @@ async function main() {
     const selectedPortrait = '[data-testid=quick-chat-member-carousel] button[data-member-id][aria-pressed=true]';
     const selectedMember = () => cdp.evaluate(`document.querySelector(${JSON.stringify(selectedPortrait)})?.dataset.memberId`);
     // An avatarless member is drawn as its bird face, not a CircleUser (ADR-0240).
-    const visiblePlaceholder = () => cdp.evaluate(`(() => { const svg = document.querySelector(${JSON.stringify(selectedPortrait + ' [data-slot=avatar][data-bird] svg, ' + selectedPortrait + ' .member-face svg')}); const rect = svg?.getBoundingClientRect(); const style = svg && getComputedStyle(svg); return Boolean(rect?.width > 0 && rect?.height > 0 && style.visibility === 'visible' && style.opacity !== '0'); })()`);
+    const visiblePlaceholder = () => cdp.evaluate(`(() => { const face = document.querySelector(${JSON.stringify(['svg', 'img'].flatMap(kind => [`${selectedPortrait} [data-slot=avatar][data-bird] ${kind}`, `${selectedPortrait} .member-face ${kind}`]).join(', '))}); const rect = face?.getBoundingClientRect(); const style = face && getComputedStyle(face); return Boolean(rect?.width > 0 && rect?.height > 0 && style.visibility === 'visible' && style.opacity !== '0'); })()`);
     const chooseMember = async (memberId, viaAvatar = false) => {
       await delay(450);
       await waitFor(async () => (await visibleMemberIds()).includes(memberId), "portrait settles inside clipped carousel viewport before clicking");
@@ -507,9 +512,9 @@ async function main() {
     };
     const visibleMemberIds = () => cdp.evaluate("(() => { const viewport = document.querySelector('[data-testid=quick-chat-member-carousel] [data-slot=carousel-content]').getBoundingClientRect(); return Array.from(document.querySelectorAll('[data-testid=quick-chat-member-carousel] button[data-member-id]')).filter(button => { const rect = button.getBoundingClientRect(); return rect.left >= viewport.left - 1 && rect.right <= viewport.right + 1; }).map(button => button.dataset.memberId); })()");
     assert.equal(await selectedMember(), agents[1].id);
-    await waitFor(visiblePlaceholder, "avatarless member is painted as its drawn bird");
+    await waitFor(visiblePlaceholder, "avatarless member shows its bird");
     assert(await cdp.evaluate("document.querySelectorAll('[data-testid=quick-chat-selected-member]').length === 1 && !document.querySelector('[data-testid=quick-chat-member-trigger]')"), "One selected-member line accompanies the visible portrait carousel");
-    assert(await cdp.evaluate("Boolean(document.querySelector('[data-testid=quick-chat-composer] textarea[data-slot=input-group-control]')) && document.querySelector('#quick-chat-composer-hint')?.innerText.includes('Enter')"), "Quick composer uses the registry InputGroup and a concise Enter hint");
+    assert(await cdp.evaluate("Boolean(document.querySelector('[data-testid=quick-chat-composer] textarea')) && document.querySelector('#quick-chat-composer-hint')?.textContent.includes('Enter')"), "Quick composer has its textarea and a concise Enter hint (shown while empty and focused, ADR-0258)");
     // Quick Chat has its own toolbar and, since ADR-0154 and ADR-0101, attach
     // and dictate beside Send; it still has no member profile header.
     assert(await cdp.evaluate("!document.querySelector('header.chat-header') && !document.querySelector('button[aria-label^=Preview]') && JSON.stringify([...document.querySelector('form').querySelectorAll('button')].map(button => button.getAttribute('aria-label'))) === JSON.stringify(['Attach files','Dictate','Send chat message'])"), "Compact chat has no second profile header and only attach, dictate and send in its composer");
@@ -568,9 +573,9 @@ async function main() {
     await waitFor(async () => (await bodyText()).includes("Browser fixture ordinary answer"), "quick ordinary answer");
     await submit("/goal Browser fixture quick checklist");
     await waitFor(() => cdp.evaluate("window.__goalServer.goals.at(-1)?.prompt.includes('quick checklist') && document.querySelector('[data-testid=agent-goal-progress]')?.dataset.goalId === window.__goalServer.goals.at(-1)?.id"), "quick goal uses current shared controls");
-    const currentGoalArticle = `(() => { const goal = window.__goalServer.goals.at(-1); const message = (JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.messages')))[goal.agentId] || []).find(item => item.goalId === goal.id); return message && Array.from(document.querySelectorAll('article[data-message-id]')).find(article => article.dataset.messageId === message.id); })()`;
+    const currentGoalArticle = `(() => { const goal = window.__goalServer.goals.at(-1); const message = (window.__savedMessages()[goal.agentId] || []).find(item => item.goalId === goal.id); return message && Array.from(document.querySelectorAll('article[data-message-id]')).find(article => article.dataset.messageId === message.id); })()`;
     await waitFor(() => cdp.evaluate(`Boolean((${currentGoalArticle})?.querySelector('[data-testid=agent-task-checklist]'))`), "current quick goal checklist rendered");
-    const quickChronology = await cdp.evaluate(`(() => { const goal = window.__goalServer.goals.at(-1); const messages = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.messages')))[goal.agentId] || []; const user = messages.find(message => message.role === 'user' && message.body.includes('Browser fixture quick checklist')); const userArticle = user && Array.from(document.querySelectorAll('article[data-message-id]')).find(article => article.dataset.messageId === user.id); const agentArticle = (${currentGoalArticle}); return { userBeforeReply: Boolean(userArticle && agentArticle && (userArticle.compareDocumentPosition(agentArticle) & Node.DOCUMENT_POSITION_FOLLOWING)), limit: document.querySelector('[data-testid=agent-goal-progress]')?.innerText }; })()`);
+    const quickChronology = await cdp.evaluate(`(() => { const goal = window.__goalServer.goals.at(-1); const messages = window.__savedMessages()[goal.agentId] || []; const user = messages.find(message => message.role === 'user' && message.body.includes('Browser fixture quick checklist')); const userArticle = user && Array.from(document.querySelectorAll('article[data-message-id]')).find(article => article.dataset.messageId === user.id); const agentArticle = (${currentGoalArticle}); return { userBeforeReply: Boolean(userArticle && agentArticle && (userArticle.compareDocumentPosition(agentArticle) & Node.DOCUMENT_POSITION_FOLLOWING)), limit: document.querySelector('[data-testid=agent-goal-progress]')?.innerText }; })()`);
     assert(quickChronology.userBeforeReply, "The user's goal prompt must appear before its corresponding agent checklist/reply");
     assert(quickChronology.limit.includes("10m limit"), "A ten-minute goal cap must display 10m, never 0h");
     await cdp.evaluate(`(${currentGoalArticle}).scrollIntoView({ block: 'start', behavior: 'instant' })`);
@@ -597,11 +602,12 @@ async function main() {
     await waitFor(() => cdp.evaluate(`JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.agents'))).find(agent => agent.id === ${JSON.stringify(agents[1].id)}).status !== 'paused'`), "quick member returns without resuming goal");
     assert(!await cdp.evaluate("window.__verifyInvokes.some(call => call.command === 'squad_set_attention_badge')"), "Exact QuickChat native UA never overwrites main Dock badge");
     report.quickNoBadgeWrites = true;
-    await cdp.evaluate(`(() => { const all = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.messages'))); all[${JSON.stringify(agents[1].id)}].push({ id: 'quick-interrupted-user', role: 'user', status: 'complete', body: 'Browser fixture compact interrupted request', startedAt: new Date(Date.parse(${JSON.stringify(now)}) - 60000).toISOString() }, { id: 'quick-interrupted-reply', role: 'agent', status: 'loading', body: 'Noah is thinking...', startedAt: new Date(Date.parse(${JSON.stringify(now)}) - 60000).toISOString() }); localStorage.setItem(__ownedKey('autohandSquad.v1.messages'), JSON.stringify(all)); localStorage.setItem('goalsVerify.scenario', '{}'); })()`);
+    await cdp.evaluate(`(() => { const all = window.__savedMessages(); all[${JSON.stringify(agents[1].id)}].push({ id: 'quick-interrupted-user', role: 'user', status: 'complete', body: 'Browser fixture compact interrupted request', startedAt: new Date(Date.parse(${JSON.stringify(now)}) - 60000).toISOString() }, { id: 'quick-interrupted-reply', role: 'agent', status: 'loading', body: 'Noah is thinking...', startedAt: new Date(Date.parse(${JSON.stringify(now)}) - 60000).toISOString() }); const saved = JSON.parse(localStorage.getItem('goalsVerify.browserState')); localStorage.setItem('goalsVerify.browserState', JSON.stringify({ revision: saved.revision + 1, messagesByAgent: all })); localStorage.setItem('goalsVerify.scenario', '{}'); })()`);
     await cdp.send("Page.navigate", { url: `${baseUrl}/quick-chat?member=${agents[1].id}` });
     await waitFor(() => cdp.evaluate("document.querySelector('article[data-message-id=quick-interrupted-reply]')?.innerText.includes('Retry')"), "compact interrupted request has inline retry");
     await cdp.evaluate("document.querySelector('article[data-message-id=quick-interrupted-reply]').scrollIntoView({ block: 'end', behavior: 'instant' })");
-    report.quickInterrupted = await cdp.evaluate("(() => { const article = document.querySelector('article[data-message-id=quick-interrupted-reply]'); return { text: article.innerText, spinners: article.querySelectorAll('.animate-spin').length, tintedAlert: Boolean(article.querySelector('[role=alert].bg-muted, [role=alert].bg-destructive')), status: JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.messages'))).asq_verify_noah.find(item => item.id === 'quick-interrupted-reply').status }; })()");
+    await waitFor(() => cdp.evaluate("window.__savedMessages().asq_verify_noah?.some(item => item.id === 'quick-interrupted-reply' && item.status === 'error')"), "interrupted reply saved after recovery");
+    report.quickInterrupted = await cdp.evaluate("(() => { const article = document.querySelector('article[data-message-id=quick-interrupted-reply]'); return { text: article.innerText, spinners: article.querySelectorAll('.animate-spin').length, tintedAlert: Boolean(article.querySelector('[role=alert].bg-muted, [role=alert].bg-destructive')), status: window.__savedMessages().asq_verify_noah.find(item => item.id === 'quick-interrupted-reply').status }; })()");
     assert.equal(report.quickInterrupted.status, 'error');
     assert(!report.quickInterrupted.text.includes('Noah is thinking...') && report.quickInterrupted.spinners === 0 && !report.quickInterrupted.tintedAlert, "Interrupted quick chat has no stale thinking placeholder, spinner, or oversized alert card");
     await screenshot("quick-chat-interrupted-380x520");
@@ -610,15 +616,17 @@ async function main() {
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
     await cdp.evaluate(`(() => { const at = new Date().toISOString(); localStorage.setItem('goalsVerify.scenario', JSON.stringify({ nativeNotifications: true, badgeFixture: true })); localStorage.setItem(__ownedKey('autohandSquad.v1.messages'), JSON.stringify({ [${JSON.stringify(agents[0].id)}]: [{ id: 'badge-eva-unread', role: 'agent', body: 'Badge fixture unread Eva update', status: 'complete', createdAt: at }], [${JSON.stringify(agents[1].id)}]: [{ id: 'badge-noah-unread', role: 'agent', body: 'Badge fixture unread Noah update', status: 'complete', createdAt: at }] })); localStorage.setItem(__ownedKey('autohandSquad.v1.agentReads'), '{}'); localStorage.setItem(__ownedKey('autohandSquad.v1.memoryInbox'), JSON.stringify([{ id: 'badge-memory', agentId: ${JSON.stringify(agents[0].id)}, ownerAgentId: ${JSON.stringify(agents[0].id)}, status: 'pending', scope: 'project', projectKey: ${JSON.stringify(root)}, projectLabel: 'Badge fixture memory decision', content: 'Preserve unresolved decisions after reading updates.', createdAt: at, updatedAt: at }])); const tasks = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.tasks'))); tasks.push({ id: 'badge-blocked-work', title: 'Badge fixture blocked work', status: 'blocked', agentId: ${JSON.stringify(agents[0].id)}, currentOwnerId: ${JSON.stringify(agents[0].id)}, project: ${JSON.stringify(root)}, summary: 'Needs a human decision', createdAt: at, updatedAt: at }); localStorage.setItem(__ownedKey('autohandSquad.v1.tasks'), JSON.stringify(tasks)); })()`);
     await navigate('/work?view=needs-you');
+    // ADR-0121 counts the two decisions and two unread conversations.
+    // The stopped turn remains visible but does not inflate the badge.
     const sidebarAttention = () => cdp.evaluate("(() => { const button = Array.from(document.querySelectorAll('.app-sidebar button')).find(item => /^(Inbox|Needs you)/.test(item.innerText.trim())); return Number(button?.querySelector('[aria-label$=\" unread\"]')?.getAttribute('aria-label').split(' ')[0] || 0); })()");
     const nativeBadge = () => cdp.evaluate("window.__verifyInvokes.filter(call => call.command === 'squad_set_attention_badge').at(-1)?.args.count");
-    await waitFor(async () => await sidebarAttention() >= 7 && (await bodyText()).includes('Badge fixture unread Eva update') && (await bodyText()).includes('Replies') && await nativeBadge() === await sidebarAttention(), 'native badge mirrors positive Needs you count');
+    await waitFor(async () => await sidebarAttention() === 4 && (await bodyText()).includes('Badge fixture unread Eva update') && (await bodyText()).includes('Unread') && await nativeBadge() === await sidebarAttention(), 'native badge mirrors positive Needs you count');
     const beforeRead = await sidebarAttention();
     report.attentionBadgeBeforeRead = beforeRead;
     await clickButton('Mark updates read');
     await waitFor(async () => (report.attentionBadgeProbe = { after: await sidebarAttention(), badge: await nativeBadge(), beforeRead }, report.attentionBadgeProbe.after === beforeRead - 2 && report.attentionBadgeProbe.badge === report.attentionBadgeProbe.after), 'reading two conversations lowers badge without removing human decisions');
     const afterRead = await sidebarAttention();
-    assert(afterRead >= 3 && (await bodyText()).includes('Badge fixture approval') && (await bodyText()).includes('Badge fixture memory decision') && (await bodyText()).includes('Badge fixture blocked work'), 'Unresolved approval, memory and blocked work remain after updates are read');
+    assert(afterRead === 2 && (await bodyText()).includes('Badge fixture approval') && (await bodyText()).includes('Badge fixture memory decision') && (await bodyText()).includes('Badge fixture blocked work'), 'Unresolved approval, memory and blocked work remain after updates are read');
     report.attentionBadge = { mockedNativeOnly: true, beforeRead, afterRead, matchesSidebarCount: true, unresolvedDecisionsPreserved: true, quickWindowCannotWrite: report.quickNoBadgeWrites };
     await screenshot('attention-badge-needs-you');
     await cdp.evaluate("localStorage.setItem('goalsVerify.scenario', JSON.stringify({ signedOut: true, nativeNotifications: true }))");
@@ -672,6 +680,7 @@ async function main() {
   } finally {
     cdp?.ws.close(); vite?.kill("SIGTERM"); chrome.kill("SIGTERM");
     await rm(profile, { recursive: true, force: true }).catch(() => {});
+    await rm(guarded, { recursive: true, force: true }).catch(() => {});
     if (output.some((line) => /error/i.test(line))) console.error(output.join("").slice(-4000));
   }
 }

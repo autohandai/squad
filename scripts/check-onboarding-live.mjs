@@ -3,6 +3,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
+import { requireLiveOptIn } from './lib/live-opt-in.mjs';
+
+requireLiveOptIn('check-onboarding-live');
 
 // Explicit live journey: fresh browser and bridge state, real configured
 // account, normal folder/role/start/send/approve controls, no response fixtures.

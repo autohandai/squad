@@ -46,7 +46,7 @@ try {
   await service.packet(viaRelay, 'relay');
   assert.equal(service.status().devices.find(device => device.id === deviceID).lastSeenVia, 'relay', 'relay requests are marked as reaching it from anywhere');
   // A restart (update, reinstall) keeps when each phone was last seen.
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await service.flush();
   const reopened = await createMobileService({ directory, computerName: 'Fixture Mac', assertCurrent: async () => {}, execute: async () => ({}) });
   const remembered = reopened.status().devices.find(device => device.id === deviceID);
   assert.ok(remembered?.lastSeenAt && Date.parse(remembered.lastSeenAt) > Date.now() - 60000, 'last seen survives a restart');

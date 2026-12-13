@@ -101,8 +101,11 @@ try {
     const expected = structuredClone(access.agent);
     if (clearFallbacks) {
       expected.modelRouting.fallbacks = [];
-      const edited = await bridge.api('/api/members/' + id + '/channel-access', 'PUT', { agent: expected, profile: access.profile });
+      const edited = await bridge.api('/api/members/' + id + '/channel-access', 'PUT', {
+        agent: expected, profile: access.profile, changed: ['modelRouting'], profilePatch: { modelRouting: expected.modelRouting },
+      });
       assert.equal(edited.success, true);
+      assert.deepEqual((await bridge.api('/api/channels')).data.agentChannelAccess[id].agent.modelRouting, expected.modelRouting, 'explicit fallback clearing is stored before retry');
     }
     await browser.evaluate('window.discoveryChanged = true; window.blockRegistryRead = true');
     await browser.evaluate("document.querySelector('#member-name').form.requestSubmit()");

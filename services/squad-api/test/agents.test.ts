@@ -316,17 +316,20 @@ test('the local cloud service saves exact retained snapshots, previews restores,
       personal(value:{actor:{id:string}}){return {owner:{kind:'user',issuer:owner.issuer,id:value.actor.id},label:person,role:'owner',canWrite:true};},
       async authorize(value:{actor:{id:string}},selected:typeof owner){assert.equal(selected.id,value.actor.id);return {owner:selected,label:person,role:'owner',canWrite:true};}};
     const rootDir=fileURLToPath(new URL('../../../',import.meta.url));
-    broker=createOwnershipBroker({rootDir,serviceRoot,configPath:join(serviceRoot,'fixture-only-config'),identity,port:0,workerEntry:join(rootDir,'scripts','fixtures','ownership-worker.mjs'),ownedCloudBaseUrl:'https://owned.example.test',ownedCloudFetch:(url:string,init:RequestInit)=>{
+    const keys = { owner: crypto.randomUUID(), native: crypto.randomUUID() };
+    broker=createOwnershipBroker({keys,rootDir,serviceRoot,configPath:join(serviceRoot,'fixture-only-config'),identity,port:0,workerEntry:join(rootDir,'scripts','fixtures','ownership-worker.mjs'),ownedCloudBaseUrl:'https://owned.example.test',ownedCloudFetch:(url:string,init:RequestInit)=>{
       if(stall&&new URL(url).pathname.endsWith('/exports'))return new Promise<Response>((_resolve,reject)=>{admitted();init.signal?.addEventListener('abort',()=>reject(init.signal?.reason||Error('cancelled')),{once:true});});
       return fetchImpl(url,init);
     }});
     const origin=await broker.listen();
     for(let i=0;i<200&&broker.context().state!=='ready';i++)await new Promise(resolve=>setTimeout(resolve,20));
     assert.equal(broker.context().state,'ready');const generation=broker.context().generation;
-    const localCall=(path:string,method='GET',value?:unknown,gen=broker!.context().generation)=>fetch(origin+path,{method,headers:{'x-squad-context':gen,'content-type':'application/json'},...(value===undefined?{}:{body:JSON.stringify(value)})});
+    const localCall=(path:string,method='GET',value?:unknown,gen=broker!.context().generation)=>fetch(origin+path,{method,headers:{'x-squad-owner':keys.owner,'x-squad-context':gen,'content-type':'application/json'},...(value===undefined?{}:{body:JSON.stringify(value)})});
     let response=await localCall('/api/ownership/cloud/backups');assert.equal(response.status,200,await response.clone().text());assert((await response.json()).data.backups.some((item:{id:string})=>item.id===saved.planId));
     response=await localCall('/api/ownership/cloud/imports','POST',{id:crypto.randomUUID(),planId:saved.planId,format:'json'});assert.equal(response.status,201,await response.clone().text());assert.equal((await response.json()).data.memberCount,1);
-    const mcp=createTools(createBridgeClient(origin));
+    const minted = await localCall('/api/ownership/tokens', 'POST', { kind: 'mcp', label: 'Cloud backup fixture' });
+    assert.equal(minted.status, 201);
+    const mcp=createTools(createBridgeClient(origin, { headers: { 'x-squad-mcp-token': (await minted.json()).data.token } }));
     for(const name of ['list_cloud_backups','save_cloud_backup','get_cloud_backup_operation','download_cloud_backup','prepare_cloud_restore','remove_cloud_backup','reconnect_cloud_backups'])assert(TOOLS.some(tool=>tool.name===name)&&typeof mcp[name]==='function');
     assert((await mcp.list_cloud_backups()).backups.some((item:{id:string})=>item.id===saved.planId));
     const downloaded=await mcp.download_cloud_backup({backup_id:saved.planId,format:'yaml'}),downloadedDocument=await parseBackup(await(await fetch(downloaded.download_url)).text(),'yaml');
@@ -336,7 +339,10 @@ test('the local cloud service saves exact retained snapshots, previews restores,
     const mcpInput={request_id:crypto.randomUUID(),backup_id:second.id,label:'MCP exact snapshot',destination_owner:owner,confirm_upload:true};
     const mcpConflicts=await mcp.save_cloud_backup(mcpInput);assert.equal(mcpConflicts.phase,'conflicts');
     const mcpSaved=await mcp.save_cloud_backup({...mcpInput,confirm_replace_cloud:true,resolutions:mcpConflicts.conflicts.map((item:{key:string;remoteRevision:number})=>({key:item.key,remote_revision:item.remoteRevision}))});assert.equal(mcpSaved.phase,'complete');
-    assert.equal((await mcp.remove_cloud_backup({backup_id:mcpSaved.planId,destination_owner:owner,confirm_remove:true})).removed,true);
+    const remove = {backup_id:mcpSaved.planId,destination_owner:owner,confirm_remove:true};
+    await assert.rejects(mcp.remove_cloud_backup(remove), /owner|Squad|permission/i, 'a client token cannot remove backups');
+    const desktop = createTools(createBridgeClient(origin, { headers: { 'x-squad-owner': keys.owner } }));
+    assert.equal((await desktop.remove_cloud_backup(remove)).removed, true);
     assert.equal((await mcp.reconnect_cloud_backups()).connected,true);
     const admittedPromise=new Promise<void>(resolve=>{admitted=resolve;});stall=true;
     const oldRequest=localCall('/api/ownership/cloud/backups');await admittedPromise;person='bob';

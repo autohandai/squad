@@ -15,6 +15,9 @@ import { verifyShareExtension } from "./verify-share-extension.mjs";
 import { identityTeam } from "./lib/macos-signing.mjs";
 
 const nativeEnv = { ...process.env };
+// Stripping proc-macro dylibs broke them on macOS 27 ("mis-aligned LINKEDIT
+// string pool", unloadable): build scripts and macros stay unstripped; the app still is.
+nativeEnv.CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP ??= "false";
 if (process.platform === "darwin" && !nativeEnv.APPLE_SIGNING_IDENTITY?.trim()) {
   nativeEnv.APPLE_SIGNING_IDENTITY = "-";
 }

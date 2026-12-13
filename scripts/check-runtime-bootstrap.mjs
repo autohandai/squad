@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { startBrowser, stop, until } from './lib/reliability-browser.mjs';
 import { CLI_TARGETS } from '../server/runtime/cli-bootstrap.mjs';
 import { createOwnedBridgeFixture, ownedFixtureHeaders, seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 // The pinned Autohand Code release this check drives (package.json autohand.cliVersion):
 // hardcoding it made the check time out the day the pin moved from 0.9.7 to 0.9.9.
@@ -63,11 +64,11 @@ globalThis.fetch=async(url,options)=>{
   ownership = await createOwnedBridgeFixture({ serviceRoot: join(directory, 'squad'), appRoot: join(directory, 'app') });
   const bridgeOptions = {
     cwd: runtimeRoot,
-    env: { ...process.env, ...ownership.env, HOME: directory, NODE_OPTIONS: `--import=${preload}`, PATH: '/usr/bin:/bin', AUTOHAND_SQUAD_AUTOHAND_BIN: '', AUTOHAND_AGENT_SDK_DIR: '', AUTOHAND_AGENT_SDK_ENTRY: '', AUTOHAND_SQUAD_CLI_DIR: join(directory, 'empty-vendor'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app') },
+    env: { ...ownership.env, NODE_OPTIONS: `--import=${preload}`, PATH: '/usr/bin:/bin', AUTOHAND_SQUAD_AUTOHAND_BIN: '', AUTOHAND_AGENT_SDK_DIR: '', AUTOHAND_AGENT_SDK_ENTRY: '', AUTOHAND_SQUAD_CLI_DIR: join(directory, 'empty-vendor'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app') },
     stdio: ['ignore', 'pipe', 'pipe'],
   };
   async function launch() {
-    bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], bridgeOptions);
+    bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], bridgeOptions);
     bridge.stdout.on('data', data => { logs += data; }); bridge.stderr.on('data', data => { logs += data; });
     await until(async () => (await fetch(origin+'/api/health').catch(() => null))?.ok, 'fresh bridge', 30000);
     await until(async () => (await (await fetch(origin+'/api/ownership/context')).json()).data?.state === 'ready', 'fresh ownership', 30000);
@@ -116,7 +117,11 @@ globalThis.fetch=async(url,options)=>{
     await rm(bad);
     await Promise.all(Array.from({ length: 5 }, setup));
   }
-  const ready = await until(async () => { const data = await snapshot(); return data.available && data; }, 'verified managed CLI');
+  const ready = await until(async () => {
+    const data = await snapshot();
+    if (data.bootstrap?.phase === 'error') throw new Error(data.bootstrap.error || 'Runtime setup failed');
+    return data.available && data;
+  }, 'verified managed CLI');
   assert.equal(ready.autohandPath, installed);
   assert.equal(ready.autohandSource, 'managed');
   assert.equal(ready.version, PINNED_CLI);

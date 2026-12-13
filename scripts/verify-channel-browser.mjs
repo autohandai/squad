@@ -163,8 +163,10 @@ function injectedChannelHarness() {
     ? {
         channels: JSON.parse(window.localStorage.getItem(__ownedKey("autohandSquad.v1.channels")) || "[]"),
         threads: Object.values(JSON.parse(window.localStorage.getItem(__ownedKey("autohandSquad.v1.channelThreads")) || "{}")).flat(),
+        messages: Object.values(JSON.parse(window.localStorage.getItem(__ownedKey("autohandSquad.v1.channelMessages")) || "{}")).flat(),
       }
-    : { channels: [], threads: [] };
+    : { channels: [], threads: [], messages: [] };
+  window.__channelRows = key => Object.groupBy(window.__channelState[key], row => row.channelId);
   const originalFetch = window.fetch.bind(window);
   const jsonResponse = (data, status = 200) =>
     new Response(JSON.stringify({ success: status < 400, data, error: status >= 400 ? String(data?.error || "error") : undefined }), {
@@ -234,7 +236,14 @@ function injectedChannelHarness() {
     if (url.pathname === "/api/memory-inbox") return jsonResponse({ items: [] });
     if (url.pathname === "/api/status/snapshot") return jsonResponse({ ok: true });
     if ((url.pathname === "/api/channels" || url.pathname === "/api/channels/sync") && options.method === "PUT") {
-      window.__channelState = JSON.parse(String(options.body || "{}"));
+      // Match the bridge's upsert contract. A delta can omit every older
+      // message and later batches do not repeat the channel metadata.
+      const patch = JSON.parse(String(options.body || "{}"));
+      for (const key of ['channels', 'threads', 'messages']) {
+        const rows = new Map(window.__channelState[key].map(row => [row.id, row]));
+        for (const row of patch[key] || []) rows.set(row.id, row);
+        window.__channelState[key] = [...rows.values()];
+      }
       return jsonResponse(window.__channelState);
     }
     if (url.pathname === "/api/channels" && options.method === "POST") {
@@ -481,8 +490,8 @@ async function main() {
       (() => {
         const channels = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channels')) || '[]');
         const channel = channels.find((item) => item.name === ${JSON.stringify(verifyChannelName)});
-        const threads = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channelThreads')) || '{}');
-        const messages = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channelMessages')) || '{}');
+        const threads = window.__channelRows('threads');
+        const messages = window.__channelRows('messages');
         const requests = window.__channelRequests || [];
         const channelThreads = channel ? (threads[channel.id] || []) : [];
         const channelMessages = channel ? (messages[channel.id] || []) : [];
@@ -585,8 +594,8 @@ async function main() {
       (() => {
         const channels = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channels')) || '[]');
         const channel = channels.find((item) => item.name === ${JSON.stringify(verifyChannelName)});
-        const threads = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channelThreads')) || '{}');
-        const messages = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channelMessages')) || '{}');
+        const threads = window.__channelRows('threads');
+        const messages = window.__channelRows('messages');
         const requests = window.__channelRequests || [];
         const channelThreads = channel ? (threads[channel.id] || []) : [];
         const channelMessages = channel ? (messages[channel.id] || []) : [];
@@ -669,7 +678,7 @@ async function main() {
     const inlineThreadProbe = await waitFor(() => evaluate(cdp, `
       (() => {
         const main = document.querySelector('main')?.innerText || '';
-        const messages = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channelMessages')) || '{}');
+        const messages = window.__channelRows('messages');
         const replies = (messages[${JSON.stringify(verification.channel.id)}] || []).filter(message => message.role === 'agent');
         const visibleReplies = replies.filter(message => document.querySelector('[data-message-id="' + message.id + '"]')?.closest('[aria-label="Thread replies"]'));
         const avatarCount = document.querySelectorAll('main [data-slot="avatar"]').length;
@@ -723,8 +732,8 @@ async function main() {
       (() => {
         const channels = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channels')) || '[]');
         const channel = channels.find((item) => item.name === ${JSON.stringify(verifyChannelName)});
-        const threads = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channelThreads')) || '{}');
-        const messages = JSON.parse(localStorage.getItem(__ownedKey('autohandSquad.v1.channelMessages')) || '{}');
+        const threads = window.__channelRows('threads');
+        const messages = window.__channelRows('messages');
         const archivedThread = {
           id: 'thread_missing_messages',
           channelId: channel.id,

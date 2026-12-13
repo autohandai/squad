@@ -181,8 +181,14 @@ export class ProjectObserver {
     if(migrated)await this.save();
   }
   save(){const snapshot=structuredClone(this.store);this.writing=this.writing.catch(()=>{}).then(()=>writePersistentJson(this.filename,snapshot));return this.writing;}
-  async update({settings,members}={}) {
-    await this.ready;if(settings)this.store.settings=normalizeObserverSettings(settings,this.store.settings);
+  // `chosen` marks a person's own click (ADR-0314): after one, neither an off
+  // kept by an older window nor an older page's copy changes the setting.
+  async update({settings,members,chosen,earlierOff}={}) {
+    await this.ready;
+    if(chosen===true)this.store.observeChosen=true;
+    const held=this.store.observeChosen===true&&chosen!==true;
+    if(settings)this.store.settings=normalizeObserverSettings({...settings,...(held?{observeAssignedProjects:undefined}:{})},this.store.settings);
+    if(earlierOff===true&&!held)this.store.settings.observeAssignedProjects=false;
     if(Array.isArray(members))this.store.members=members.map(normalizeMember).filter(Boolean).slice(0,40);
     const assigned=new Set(this.store.members.flatMap(member=>member.projects.map(project=>`${member.id}:${project.path}`)));
     if(this.active&&(!this.store.settings.observeAssignedProjects||!assigned.has(this.active.key)))this.active.controller.abort();

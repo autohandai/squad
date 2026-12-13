@@ -59,6 +59,9 @@ try {
   assert.ok((await input.inputValue()).includes(milk.name));
   await reply.frameLocator('iframe').getByRole('button', { name: 'Propose tool' }).click();
   await reply.getByRole('button', { name: 'Use in reply' }).click();
+  assert.equal(await reply.frameLocator('iframe').locator('body').evaluate(() => {
+    try { return window.parent.document.body.innerText; } catch { return 'isolated'; }
+  }), 'isolated', 'preview code cannot read the Squad window');
   assert.ok((await input.inputValue()).includes('Build a store lookup tool'));
   assert.ok((await input.inputValue()).includes(milk.name));
   assert.equal(await page.locator('[data-message-role=user]').count(), 0);

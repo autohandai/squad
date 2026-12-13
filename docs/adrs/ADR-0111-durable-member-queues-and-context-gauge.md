@@ -7,6 +7,14 @@ Status: Accepted
 extends this decision to direct-message admission. The server also queues
 ordinary direct calls when the member is busy or an older follow-up waits;
 browser-local sending state alone cannot enforce order across windows.
+
+2026-12-01: [ADR-0300](ADR-0300-messages-wait-for-the-computer-and-run-once.md)
+lets follow-ups that never started run after a restart. Only an interrupted
+turn, or one that waited over a day, still pauses the member.
+
+2026-11-30: [ADR-0295](ADR-0295-member-queue-items-end-once.md) makes
+done, failed and cancelled final, reports a cancelled item as a stopped chat,
+and prunes finished items after 30 days or past 200 per member.
 Lane: L11 queues (docs/superpowers/specs/2026-10-13-parity-lanes-design.md)
 
 ## Context and evidence
@@ -129,3 +137,8 @@ composer says so. Unknown usage or window shows nothing.
   pointer handler for a list that is rarely longer than three.
 - Presence still does not count an external-harness chat as Working (noted
   above). Changing that is a presence decision, not a queue one.
+
+
+## Fresh phone messages during recovery
+
+ADR-0333 narrows the restart hold to distinguish a newly submitted phone DM from the work present when the bridge restarted. The receipt for a recovered item cannot give it a new admission. An explicit pause keeps its reason through subsequent restarts.

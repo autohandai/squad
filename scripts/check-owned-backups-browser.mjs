@@ -10,6 +10,9 @@ import { ownerKey } from '../server/ownership/identity.mjs';
 import { startBrowser, until } from './lib/reliability-browser.mjs';
 import { createCloudFixture } from './fixtures/ownership-cloud-fixture.mjs';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const directory=await mkdtemp(join(tmpdir(),'squad-backups-browser-')),serviceRoot=join(directory,'squad'),rootDir=fileURLToPath(new URL('..',import.meta.url));
 const issuer='https://identity.example.test',actor={issuer,id:'alice',email:'alice@example.test',name:'Alice'},owner={kind:'user',issuer,id:'alice'},token='fixture-no-provider-credential',fingerprint=createHash('sha256').update(token).digest('hex');
 const configPath=join(directory,'config.json'),home=join(directory,'home'),savedEnvironment={};let broker,browser,fixturePaths,secondPage;
@@ -61,7 +64,7 @@ try {
   await until(()=>browser.evaluate("(()=>{const retry=[...document.querySelectorAll('button')].find(button=>button.innerText==='Retry');if(!retry||!document.body?.innerText.includes('Fixture: the saved channels could not be read.'))return false;sessionStorage.setItem('__fixtureChannelsRecovered','1');retry.click();return true;})()"),'a failed load exits Loading with an actionable Retry',8_000);
   await until(()=>browser.evaluate("Boolean(document.body?.innerText.includes('Free for a new task'))"),'Squad opens with the canonical roster although its message cache is full',30_000);
   assert.equal(await browser.evaluate("sessionStorage.getItem('__fixtureRetried')"),'1','Retry asked the bridge again');
-  assert.equal(await browser.evaluate("sessionStorage.getItem('__fixtureCacheRefused')"),'1','the message cache really was refused');
+  assert.equal(await browser.evaluate("sessionStorage.getItem('__fixtureCacheRefused')"),null,'the window never tries to cache saved messages');
   assert.equal(await browser.evaluate("/local storage is full|cache is full/.test(document.body.innerText)"),false,'a full message cache is never shown as a full device');
   assert.equal(await browser.evaluate("Object.keys(localStorage).some(key=>key.startsWith('autohandSquad.owner.v1.')&&key.endsWith('.autohandSquad.v1.messages'))"),false,'the refused history is not on disk');
   assert.deepEqual(browser.errors,[],'both failures are handled without an unhandled rejection');
@@ -77,7 +80,8 @@ try {
   const initialRealm=await browser.evaluate('performance.timeOrigin');
   await browser.send('Runtime.evaluate',{expression:"[...document.querySelectorAll('a')].find(link=>link.innerText.includes('Download JSON backup')).click()",userGesture:true});
   const savedName=await until(async()=>(await readdir(downloads)).find(name=>name.endsWith('.json')),'clicked backup download reaches the filesystem');
-  const clickedBackup=JSON.parse(await readFile(join(downloads,savedName),'utf8'));
+  // A named download can still be empty while Chrome finishes writing it.
+  const clickedBackup=await until(async()=>JSON.parse(await readFile(join(downloads,savedName),'utf8')),'downloaded backup is complete');
   assert.equal(clickedBackup.agents[0].profile.name,'Eva');
   assert(clickedBackup.files.some(file=>Buffer.from(file.content,'base64').toString()==='Cloud exact file bytes\0'));
   assert.equal(await browser.evaluate('performance.timeOrigin'),initialRealm,'downloading keeps the current Squad page open');
@@ -161,14 +165,13 @@ try {
   const savedInSecond=await evaluate(`(async()=>{const context=(await(await fetch('/api/ownership/context')).json()).data;const headers={'content-type':'application/json','x-squad-context':context.generation};const saved=(await(await fetch('/api/owned/browser-state',{headers})).json()).data;const member=Object.keys(saved.messagesByAgent)[0];saved.messagesByAgent[member][0].body='Edited in the second window.';const response=await fetch('/api/owned/browser-state',{method:'PUT',headers,body:JSON.stringify({baseRevision:saved.revision,messagesByAgent:saved.messagesByAgent})});return {status:response.status,member};})()`);
   assert.equal(savedInSecond.status,200);
   await browser.click('Export backup');
-  await until(()=>browser.evaluate("document.body.innerText.includes('Saved conversations changed in another window')"),'stale first-window export is blocked');
+  // With no edits in this window the elected saver has nothing to
+  // overwrite. The export must read the second window's committed version.
+  await until(()=>browser.evaluate("document.body.innerText.includes('Download JSON backup')"),'latest canonical conversations exported');
   const live=await fetch(`${origin}/api/owned/browser-state`,{headers:{'x-squad-context':broker.context().generation}}).then(response=>response.json());
   assert.equal(live.data.messagesByAgent[savedInSecond.member][0].body,'Edited in the second window.','first window cannot overwrite another saved conversation');
-  assert.equal(await browser.evaluate("[...document.querySelectorAll('button')].some(button=>button.innerText==='Download local conversation draft')"),true);
+  assert.equal(await browser.evaluate("document.body.innerText.includes('Download local conversation draft')"),false,'no conflict without a local edit');
   assert.deepEqual(secondErrors,[]);await secondPage.close();secondPage=null;
-  await browser.click('Reload saved conversations');
-  await until(()=>browser.evaluate("document.body.innerText.includes('Members to include') && document.body.innerText.includes('An earlier local conversation draft was preserved')"),'reload preserves conflicting local draft');
-  await browser.click('Export backup');await until(()=>browser.evaluate("document.body.innerText.includes('Download JSON backup')"),'reloaded canonical conversations export');
   const recoveredDownload=await browser.evaluate("document.querySelector('a[href*=\"/api/backups/\"]').href");
   const recovered=await(await fetch(recoveredDownload)).json();
   assert.equal(recovered.agents[0].conversations.find(chat=>chat.current).messages[0].body,'Edited in the second window.');

@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { roleTemplates } from '../src/data.js';
 import { DEFAULT_BUILT_IN_TOOL_POLICIES } from '../src/lib/permission-policy.js';
 import { startBridge } from './lib/reliability-browser.mjs';
+import { requireLiveOptIn } from './lib/live-opt-in.mjs';
+
+requireLiveOptIn('check-member-profiles-live');
 
 // Explicit live verification. Uses the configured account/provider, an isolated
 // member home and a disposable project. Never print credentials or raw config.

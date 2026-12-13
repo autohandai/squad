@@ -68,7 +68,7 @@ const pass = (label) => { passed += 1; console.log(`PASS ${label}`); };
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const wall = (date) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
 
-const { bridge, member } = await startMobileFixture({ env: { AUTOHAND_SQUAD_SCHEDULER_TICK_MS: '1000' } });
+const { bridge, member } = await startMobileFixture({ background: ['scheduler'], env: { AUTOHAND_SQUAD_SCHEDULER_TICK_MS: '1000' } });
 try {
   assert.equal((await bridge.api('/api/mobile/config', 'PUT', { enabled: true, mode: 'local', endpoint: '', port: 0 })).success, true);
   const offer = JSON.parse(Buffer.from(new URL((await bridge.api('/api/mobile/pair', 'POST', {})).data.link).searchParams.get('data'), 'base64url').toString());

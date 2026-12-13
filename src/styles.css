@@ -842,8 +842,10 @@ html[data-skin] [data-slot="avatar"] {
 }
 
 /* A vertical Quick Chat history must not inherit a wide table's intrinsic width. */
+/* Keep a long path in one message from widening every row on phones. */
+.channel-history > [data-slot="scroll-area-viewport"] > div,
 .quick-chat-history > [data-slot="scroll-area-viewport"] > div { display: block !important; min-width: 0; }
-[data-testid="mac-quick-chat"] { width: 100%; max-width: 100vw; height: 100svh; overflow: hidden; border-radius: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 13px; }
+[data-testid="mac-quick-chat"] { width: 100%; max-width: 100vw; height: 100svh; overflow: hidden; border-radius: 12px; font-family: var(--font-ui); font-size: 13px; }
 [data-testid="mac-quick-chat"] .quick-chat-history { overscroll-behavior: contain; }
 [data-testid="mac-quick-chat"] [data-message-id] { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 [data-testid="mac-quick-chat"] .quick-chat-toolbar { -webkit-user-select: none; user-select: none; }

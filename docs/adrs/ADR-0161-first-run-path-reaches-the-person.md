@@ -400,3 +400,36 @@ through the real importer. It also checks consecutive clicks and unhandled
 rejections. This proves accepted-import handling, not eventual success of
 every member's later preparation work; those outcomes remain in team-build
 progress.
+
+### Amendment, 30 November 2026: a decision leaves only once the engine takes it
+
+From the implicit state machine review (finding D19, top ten #7).
+`PermissionApprovals.decide` deleted the request (and remembered "Allow for
+this reply") before `await sdk.permissionResponse(…)`. When the engine
+refused the call (a closed socket), the route answered 502, the card's retry
+got 410 "no longer waiting", and the engine went on waiting for a decision
+nobody could send. The existing check even asserted the drop ("the request is
+not left hanging"); that assertion encoded the bug.
+
+A request is now waiting, answering, then gone. It is deleted, and an
+`allow_session` remembered, only after the engine accepts. A refusal puts it
+back to waiting, still listed, with no `permission_resolved` sent, so the
+card takes a retry. A second answer while the first is on its way gets 409,
+so two quick taps reach the engine once. `check-permission-approvals.mjs`
+covers both and now runs in `check:state-machines` (it ran in no CI step before).
+
+The engine call is bounded (follow-up, same day): `decide` waits at most
+`PERMISSION_DECISION_MS` (15 s) for `permissionResponse`, through the
+existing `withDeadline`. Past that the route answers 504 ("The engine did
+not answer within 15 s. The request is still waiting; try again."), the
+request goes back to waiting, and a retry is sent. 15 s, not the 3 s cleanup
+bound: this is a decision a person is waiting on, not cleanup, and a slow but
+live engine should still take it. Before the bound, the new check case (an
+engine that never answers) left `decide` pending, and node exited 13 with an
+unsettled await; with it the check passes. If the engine took the first
+answer late, the retry sends it a second answer for the same request; the
+engine is expected to ignore an answer for a request it no longer holds
+(not checked).
+
+Not done: the review's `acknowledged` + `expiresAt` with an "expired" card
+state.

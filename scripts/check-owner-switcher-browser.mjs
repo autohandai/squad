@@ -23,6 +23,9 @@ import { ensureDataset } from '../server/ownership/datasets.mjs';
 import { ownerKey } from '../server/ownership/identity.mjs';
 import { startBrowser, until } from './lib/reliability-browser.mjs';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const issuer = 'https://identity.example.test', actor = { issuer, id: 'alice', email: 'alice@example.test', name: 'Alice' };
 const personal = { kind: 'user', issuer, id: 'alice' }, team = { kind: 'team', issuer, id: 'acme' };

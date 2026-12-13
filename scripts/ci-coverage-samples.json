@@ -1,0 +1,50 @@
+[
+  {
+    "guarded": true,
+    "source": "import { startBridge, until } from './lib/reliability-browser.mjs';\nconst b = await startBridge();"
+  },
+  {
+    "guarded": true,
+    "source": "import { spawnBridge as boot } from './lib/hermetic.mjs';\nawait boot(d, []);"
+  },
+  {
+    "guarded": true,
+    "source": "const { startBridge } = await import('./lib/reliability-browser.mjs');\nawait startBridge();"
+  },
+  {
+    "guarded": true,
+    "source": "if (x) {\n  const { startBridge } = await import('./lib/reliability-browser.mjs');\n  await startBridge();\n}"
+  },
+  {
+    "guarded": false,
+    "source": "import { until } from './lib/reliability-browser.mjs';\nawait until(() => true);"
+  },
+  {
+    "guarded": false,
+    "source": "import { until, startBrowser } from './lib/reliability-browser.mjs';\nawait startBrowser();"
+  },
+  {
+    "guarded": false,
+    "source": "import { startBridge } from './lib/reliability-browser.mjs';\n// startBridge() is not called"
+  },
+  {
+    "guarded": false,
+    "source": "import { spawn } from 'node:child_process';\nasync function startBridge() { spawn('node', ['bridge.mjs']); }\nawait startBridge();"
+  },
+  {
+    "guarded": false,
+    "source": "import { startBridge, until } from './lib/reliability-browser.mjs';\nimport { spawn } from 'node:child_process';\n/* await startBridge() */ spawn('codex');"
+  },
+  {
+    "guarded": false,
+    "source": "import { startBridge } from './somewhere-else.mjs';\nawait startBridge();"
+  },
+  {
+    "guarded": false,
+    "source": "const code = `import { startBridge } from './lib/reliability-browser.mjs';\nawait startBridge();`;"
+  },
+  {
+    "guarded": true,
+    "source": "import { startBridge } from './lib/reliability-browser.mjs';\nconst b = await startBridge({ x: `a${1}` });"
+  }
+]

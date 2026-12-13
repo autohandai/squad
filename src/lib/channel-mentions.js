@@ -2,20 +2,18 @@
 // testable in Node; scripts/check-channel-mentions.mjs). The bridge resolves
 // the same aliases in src/lib/channel-responders.js.
 
-import { addFormerNameBuckets, mentionTokens, namedMemberIds, projectMentionKeys } from "./channel-responders.js";
+import { addFormerNameBuckets, mentionKey as normalizeChannelMentionKey, mentionTokens, namedMemberIds, projectMentionKeys } from "./channel-responders.js";
 
-export function normalizeChannelMentionKey(value) {
-  return String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-}
+export { normalizeChannelMentionKey };
 
-export function channelMentionHandle(agent) {
+export function channelMentionHandle(agent, members = []) {
   const name = String(agent?.name || "").trim();
   const firstName = name.split(/\s+/)[0] || "";
-  const handle = firstName.replace(/[^A-Za-z0-9._-]/g, "");
-  return handle || String(agent?.id || "").replace(/[^A-Za-z0-9._-]/g, "");
+  const handle = firstName.normalize("NFC").replace(/[^\p{L}\p{M}\p{N}._-]/gu, "");
+  if (handle && members.some(member => member.id !== agent.id && channelMentionAliases(member).includes(normalizeChannelMentionKey(handle)))) {
+    return name.normalize("NFC").replace(/[^\p{L}\p{M}\p{N}._-]/gu, "");
+  }
+  return handle || String(agent?.id || "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}._-]/gu, "");
 }
 
 export function channelMentionLabel(agent) {
@@ -141,8 +139,26 @@ export function unreachedMentionNote(resolution, channel, agents = []) {
   return lines.join(" ");
 }
 
+export const CHANNEL_RELAY_MAX_HOPS = 3;
+
+export function channelRelayTargets(text, channel, members, senderId, hop) {
+  if (hop >= CHANNEL_RELAY_MAX_HOPS) return [];
+  const mentions = resolveChannelMentionTargets(withoutHereMentions(text), channel, members);
+  return mentions.hasMentions ? mentions.targetAgents.filter(member => member.id !== senderId) : [];
+}
+
+export function channelRelayPrompt(from, to, reply, channel, members) {
+  return [
+    `${from.name}${from.role ? ` (${from.role})` : ""} wrote in #${channel.name} and mentioned you, ${to.name}:`,
+    "",
+    String(reply || "").trim().slice(0, 8000),
+    "",
+    `Reply to ${from.name} in the thread. Include @${channelMentionHandle(from, members)} to send your answer back to them. Answer what was asked of you and only mention another teammate if you need their work.`,
+  ].join("\n");
+}
+
 export function withoutHereMentions(text) {
-  return String(text || "").replace(/(^|[^A-Za-z0-9._%+-])@here\b/gi, "$1here");
+  return String(text || "").replace(/(^|[^\p{L}\p{M}\p{N}._%+-])@here(?![\p{L}\p{M}\p{N}_-])/giu, "$1here");
 }
 
 // "Kai mentioned you in #general" is for a reply that names the person or
@@ -176,37 +192,19 @@ export function targetChipMemberIds(message, agents = []) {
 // Who a DM message or a member's reply @mentions among the other members
 // (moved from src/App.jsx so it is testable; scripts/check-channel-mentions.mjs).
 export function mentionedSquadMembers(text, agents = [], activeAgentId = "") {
-  const tokens = new Set(
-    Array.from(String(text || "").matchAll(/@([A-Za-z0-9._/-]+)/g))
-      .map((match) => match[1].toLowerCase().replace(/[._/-]+$/, ""))
-      .filter(Boolean)
-  );
+  const tokens = new Set(mentionTokens(text).map(normalizeChannelMentionKey).filter(Boolean));
   if (!tokens.size) return [];
   const candidates = agents.filter((agent) => agent.id !== activeAgentId && agent.status !== "offline");
-  const firstName = (agent) => String(agent.name || "").trim().split(/\s+/)[0].toLowerCase();
-  const firstNameCounts = candidates.reduce((counts, agent) => counts.set(firstName(agent), (counts.get(firstName(agent)) || 0) + 1), new Map());
-  const currentNames = (agent) => [
-    agent.id,
-    agent.employeeId,
-    agent.staffId,
-    String(agent.name || "").trim().replace(/\s+/g, ""),
-    String(agent.name || ""),
-    firstNameCounts.get(firstName(agent)) === 1 ? firstName(agent) : "",
-  ].map((value) => String(value || "").toLowerCase()).filter(Boolean);
-  // A name someone went by before a rename reaches them while nobody has it
-  // now, as squad_message does: "@Max" after Max became Robert reached nobody.
-  const taken = new Set(agents.flatMap((agent) => [String(agent.name || "").toLowerCase(), firstName(agent)]));
-  const formerOwners = new Map();
+  const buckets = new Map();
   for (const agent of candidates) {
-    for (const former of Array.isArray(agent.formerNames) ? agent.formerNames : []) {
-      const value = String(former || "").trim().toLowerCase();
-      for (const name of new Set([value.replace(/\s+/g, ""), value.split(/\s+/)[0]])) {
-        if (name && !taken.has(name)) formerOwners.set(name, new Set([...(formerOwners.get(name) || []), agent.id]));
-      }
-    }
+    const aliases = new Set([...channelMentionAliases(agent), ...[agent.id, agent.employeeId, agent.staffId].map(normalizeChannelMentionKey)]);
+    for (const key of aliases) if (key) buckets.set(key, [...(buckets.get(key) || []), agent]);
   }
-  return candidates.filter((agent) =>
-    currentNames(agent).some((name) => tokens.has(name)) ||
-    [...tokens].some((token) => formerOwners.get(token)?.size === 1 && formerOwners.get(token).has(agent.id))
-  );
+  addFormerNameBuckets(buckets, candidates);
+  const matches = new Set();
+  for (const token of tokens) {
+    const owners = buckets.get(token);
+    if (owners?.length === 1) matches.add(owners[0]);
+  }
+  return candidates.filter(agent => matches.has(agent));
 }

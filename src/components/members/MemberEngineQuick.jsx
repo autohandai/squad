@@ -4,7 +4,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { HarnessSelect } from "./HarnessSelect";
 import { EngineModelEffort } from "./EngineModelEffort";
 import { harnessForAgent, harnessLabel, normalizeHarnessAssignment, readinessFor } from "@/lib/harness";
-import { normalizeModelRouting, primaryRoute, runtimeRouting, securedModel } from "@/lib/model-routing";
+import { normalizeModelRouting, primaryRoute, runtimeRouting } from "@/lib/model-routing";
+import { memberModelSecurity, modelSecurityFor } from "@/lib/model-security";
+import { ModelSecurityNote } from "./ModelSecurityNote";
 
 /**
  * The primary engine, its model and its reasoning effort in the chat
@@ -15,7 +17,7 @@ import { normalizeModelRouting, primaryRoute, runtimeRouting, securedModel } fro
  * its default model, so a model the new engine doesn't offer never carries
  * over.
  */
-export function MemberEngineQuick({ agent, api, harnesses = [], loading = false, onRefresh, provider = "", updateAgent, onSaved }) {
+export function MemberEngineQuick({ agent, api, harnesses = [], loading = false, onRefresh, provider = "", workspace = "", updateAgent, onSaved, onOpenPermissions }) {
   const saved = harnessForAgent(agent);
   const savedKey = JSON.stringify(saved);
   const [draft, setDraft] = useState(saved);
@@ -24,15 +26,20 @@ export function MemberEngineQuick({ agent, api, harnesses = [], loading = false,
   const pending = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { setError(""); }, [agent.id]);
-  useEffect(() => { if (!pending.current) setDraft(JSON.parse(savedKey)); }, [agent.id, savedKey]);
+  // What the save path wants said without failing (an older Squad elsewhere).
+  const [notice, setNotice] = useState("");
+  // A refused choice stays in the controls when the newer profile it was
+  // refused for arrives, until Retry or Discard (ADR-0299).
+  const refused = useRef(false);
+  useEffect(() => { refused.current = false; setError(""); setNotice(""); }, [agent.id]);
+  useEffect(() => { if (!pending.current && !refused.current) setDraft(JSON.parse(savedKey)); }, [agent.id, savedKey]);
   const dirty = JSON.stringify(draft) !== savedKey;
   const readiness = readinessFor(harnesses, draft.id);
   const fallbacks = normalizeModelRouting(agent.modelRouting).fallbacks;
 
   async function save(next) {
     const harness = normalizeHarnessAssignment(next);
-    setDraft(harness); setError(""); setSaving(true); pending.current += 1;
+    setDraft(harness); setError(""); setNotice(""); setSaving(true); pending.current += 1;
     const patch = { harness, updatedAt: new Date().toISOString() };
     // Switching onto an engine a fallback already uses puts the old primary
     // in its place (ADR-0291's rule); an empty list stays empty here, since
@@ -44,12 +51,15 @@ export function MemberEngineQuick({ agent, api, harnesses = [], loading = false,
     try {
       const result = await updateAgent(agent.id, patch, { checkRevision: true });
       if (result?.error) throw new Error(result.error);
+      refused.current = false;
       setError("");
+      setNotice(result?.notice || "");
       onSaved?.();
-    } catch (problem) { setError(problem.message || "Could not save the engine."); } finally { pending.current -= 1; if (!pending.current) setSaving(false); }
+    } catch (problem) { refused.current = true; setError(problem.message || "Could not save the engine."); } finally { pending.current -= 1; if (!pending.current) setSaving(false); }
   }
 
-  const held = securedModel({ ...agent, harness: draft });
+  const rule = modelSecurityFor(agent, workspace || agent.workspace) || memberModelSecurity(agent);
+  if (rule) return <div className="grid gap-2" data-testid="primary-engine"><ModelSecurityNote agent={agent} rule={rule} showHeld={!rule.hidePicker} onOpenPermissions={onOpenPermissions} /></div>;
   const unready = readiness && !["ready", "checking", "unknown"].includes(readiness.status);
   return (
     <div className="grid gap-2" data-testid="primary-engine">
@@ -66,11 +76,7 @@ export function MemberEngineQuick({ agent, api, harnesses = [], loading = false,
         onRefresh={onRefresh}
         description=""
       />
-      {held ? (
-        <p className="text-xs text-muted-foreground">Model Security holds {agent.name || "this member"} to {held}. Change it in Permissions.</p>
-      ) : (
-        <EngineModelEffort api={api} harness={draft} provider={draft.id === "autohand" ? provider : ""} workspace={agent.workspace} readiness={readiness} onChange={(next) => void save(next)} />
-      )}
+      <EngineModelEffort api={api} harness={draft} provider={draft.id === "autohand" ? provider : ""} workspace={agent.workspace} readiness={readiness} onChange={(next) => void save(next)} />
       {saving ? <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status"><Spinner className="size-3" aria-hidden />Saving…</p> : null}
       {error ? (
         <div className="flex items-start justify-between gap-2" role="alert">
@@ -78,11 +84,12 @@ export function MemberEngineQuick({ agent, api, harnesses = [], loading = false,
           {dirty ? (
             <span className="flex shrink-0 gap-1">
               <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={saving} onClick={() => void save(draft)}>Retry</Button>
-              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={saving} onClick={() => { setDraft(saved); setError(""); }}>Discard</Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={saving} onClick={() => { refused.current = false; setDraft(saved); setError(""); }}>Discard</Button>
             </span>
           ) : null}
         </div>
       ) : null}
+      {!saving && !error && notice ? <p className="text-xs text-muted-foreground" role="status">{notice}</p> : null}
       {!saving && !error && unready && !dirty ? (
         <p className="text-xs text-muted-foreground">{fallbacks.length ? `Saved. Until ${harnessLabel(draft.id)} is ready, the fallbacks below answer.` : `Saved. With no fallback, messages wait until ${harnessLabel(draft.id)} is ready.`}</p>
       ) : null}

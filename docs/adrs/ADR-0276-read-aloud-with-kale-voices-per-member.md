@@ -158,3 +158,18 @@ sidebar order.
 - The start screen no longer lists start-up steps. They were never reported
   as progress, so nothing true is lost, but the steps are no longer spelled
   out.
+
+## Order the first voice save with deliberate edits
+
+The engine picker occasionally rejected its first selection after startup.
+`scripts/check-engine-popover-browser.mjs` reproduced the reported profile
+conflict by holding the acknowledgement and refresh of an automatic voice
+assignment. The server had advanced the profile revision while the picker
+still had the previous one.
+
+Submit the default voice patch on the same per-member promise chain as
+edits. Forward the revision confirmed by that write to the next local
+selection. Keep the separate revision check for a remote member. Delaying
+one automatic save can now delay the first edit of that member. Changes
+from another window must still surface a conflict and leave Retry available.
+The browser fixture exercises both orderings.

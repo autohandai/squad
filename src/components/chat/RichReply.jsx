@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import templates from "./live-ui.json";
@@ -56,9 +56,16 @@ function LivePage({ language, code, onDraft }) {
     const slots = { THEME: dark ? "dark" : "light", OPTIONS: JSON.stringify({ dark, disabled: false, state: {} }), FILES: "[]", SOURCE: code };
     return templates[fluid ? "fluid" : language].replace(/%%AUTOHAND_(THEME|OPTIONS|FILES|SOURCE)%%/g, (_, key) => slots[key]);
   }, [code, language, fluid]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    let ready = false;
     function receive(event) {
-      if (!frame.current || event.source !== frame.current.contentWindow || event.data?.channel !== "autohand:fluid-document") return;
+      if (!frame.current || event.source !== frame.current.contentWindow || event.origin !== "null") return;
+      if (!ready && event.data?.channel === "autohand:preview-ready") {
+        ready = true;
+        frame.current.contentWindow.postMessage({ preview: doc }, "*");
+        return;
+      }
+      if (event.data?.channel !== "autohand:fluid-document") return;
       const { type, value } = event.data;
       if (type === "resize" && Number.isFinite(value)) setHeight(Math.min(800, Math.max(100, value + 4)));
       if (type === "follow-up" && typeof value === "string") setDraft(value.trim().slice(0, 4000));
@@ -66,10 +73,10 @@ function LivePage({ language, code, onDraft }) {
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, []);
+  }, [doc, open]);
   return <section className="space-y-2">
     <button type="button" aria-expanded={open} className="text-sm font-medium underline-offset-4 hover:underline" onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} {fluid ? "Interactive answer" : language === "svg" ? "Diagram preview" : "Page preview"}</button>
-    {open && <iframe ref={frame} title={fluid ? "Interactive answer" : "Page preview"} sandbox={language === "svg" ? "" : "allow-scripts"} referrerPolicy="no-referrer" loading="lazy" srcDoc={doc} className="block w-full rounded border-0" style={{ height }} />}
+    {open && <iframe ref={frame} title={fluid ? "Interactive answer" : "Page preview"} sandbox={language === "svg" ? "" : "allow-scripts"} referrerPolicy="no-referrer" loading="lazy" srcDoc={language === "svg" ? doc : undefined} src={language === "svg" ? undefined : "/preview-frame"} className="block w-full rounded border-0" style={{ height }} />}
     {error && <p role="status" className="text-xs">Part of this preview could not be displayed.</p>}
     {draft && <div><p>{draft}</p>{onDraft && <Button variant="outline" size="sm" onClick={() => { onDraft(draft); setDraft(""); }}>Use in reply</Button>}</div>}
     <details><summary className="cursor-pointer text-xs text-muted-foreground">View source</summary><pre className="overflow-x-auto whitespace-pre-wrap break-words text-xs">{code}</pre></details>

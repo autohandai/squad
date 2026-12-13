@@ -68,11 +68,47 @@ import { REPLAY_MAX_CHARS, REPLAY_MAX_TURNS, conversationReplay, replayTurns } f
     await approvals.settleRun("run-3");
   }
 
-  // A failing engine response surfaces as a 502, and the request is not left hanging.
+  // A failing engine response surfaces as a 502 and the request keeps
+  // waiting (ADR-0161 amendment): the engine is still waiting too, so the card must
+  // still take an answer. Before, the request was dropped first and every
+  // retry said "no longer waiting" while the engine hung.
+  let refuse = 1;
+  const flaky = { async permissionResponse(params) { if (refuse-- > 0) throw new Error("socket closed"); calls.push(["respond", params]); } };
+  const brokenSent = [];
   const broken = new PermissionApprovals();
-  broken.request({ requestId: "perm-3", tool: "shell" }, { sdk: { async permissionResponse() { throw new Error("socket closed"); } }, runId: "r", agentId: "a", send() {} });
-  await assert.rejects(broken.decide("perm-3", "deny"), (error) => error.status === 502 && /socket closed/.test(error.message));
-  assert.equal(broken.stats().pending, 0);
+  broken.request({ requestId: "perm-3", tool: "shell" }, { sdk: flaky, runId: "r", agentId: "a", send: (data) => brokenSent.push(data) });
+  await assert.rejects(broken.decide("perm-3", "allow_session"), (error) => error.status === 502 && /socket closed/.test(error.message));
+  assert.equal(broken.stats().pending, 1, "a decision the engine refused leaves the request waiting");
+  assert.equal(broken.list("a")[0]?.requestId, "perm-3", "and the card still lists it");
+  assert.equal(brokenSent.length, 0, "the browser is not told it was resolved");
+  assert.equal(broken.request({ requestId: "perm-3b", tool: "shell" }, { sdk: flaky, runId: "r", agentId: "a", send() {} })?.requestId, "perm-3b", "a refused allow-for-this-reply is not remembered");
+  const retried = await broken.decide("perm-3", "deny");
+  assert.equal(retried.decision, "deny_once", "a retry reaches the engine");
+  assert.equal(broken.list("a").map((item) => item.requestId).join(), "perm-3b");
+
+  // An engine that never answers the decision is bounded (ADR-0161
+  // amendment): the card gets a 504 and keeps waiting, and a retry goes out.
+  {
+    let answer = 0;
+    const hung = { permissionResponse: () => (answer++ === 0 ? new Promise(() => {}) : Promise.resolve()) };
+    const bounded = new PermissionApprovals({ decisionMs: 20 });
+    bounded.request({ requestId: "perm-5", tool: "shell" }, { sdk: hung, runId: "r", agentId: "a", send() {} });
+    await assert.rejects(bounded.decide("perm-5", "allow"), (error) => error.status === 504 && /did not answer/.test(error.message), "a decision the engine never takes ends with 504");
+    assert.equal(bounded.stats().pending, 1, "and the request keeps waiting");
+    assert.equal((await bounded.decide("perm-5", "deny")).decision, "deny_once", "so a second answer can go out");
+  }
+
+  // Two answers at once reach the engine once.
+  let release;
+  const slow = { permissionResponse: (params) => { calls.push(["respond", params]); return new Promise((resolve) => { release = resolve; }); } };
+  const racing = new PermissionApprovals();
+  racing.request({ requestId: "perm-4", tool: "shell" }, { sdk: slow, runId: "r", agentId: "a", send() {} });
+  const first = racing.decide("perm-4", "allow");
+  await assert.rejects(racing.decide("perm-4", "deny"), (error) => error.status === 409, "a second answer while the first is on its way is refused");
+  release();
+  assert.equal((await first).decision, "allow_once");
+  assert.equal(calls.filter(([kind, params]) => kind === "respond" && params.requestId === "perm-4").length, 1);
+  assert.equal(racing.stats().pending, 0);
 
   // Events without an id are ignored rather than registered as unanswerable.
   assert.equal(new PermissionApprovals().request({ tool: "x" }, { sdk, runId: "r", agentId: "a" }), null);

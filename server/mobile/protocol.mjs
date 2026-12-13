@@ -4,7 +4,9 @@ import { z } from 'zod';
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 export const packetSchema = z.object({ version: z.literal(1), kind: z.enum(['pair', 'device']), computerID: id, peerID: id, requestID: id, sealed: z.string().max(2_800_000) }).strict();
-export const commandSchema = z.object({ issuedAt: z.number().finite(), command: z.string().min(1).max(60), parameters: z.record(z.string(), z.unknown()).default({}) }).strict();
+// `deferred`: sealed to be left in the relay's mailbox (ADR-0300), so it may
+// arrive up to a day after it was written.
+export const commandSchema = z.object({ issuedAt: z.number().finite(), command: z.string().min(1).max(60), parameters: z.record(z.string(), z.unknown()).default({}), deferred: z.literal(true).optional() }).strict();
 const aad = (packet, direction) => Buffer.from(`autohand-squad.mobile/1/${direction}/${packet.kind}/${packet.computerID}/${packet.peerID}/${packet.requestID}`);
 
 export function sealPacket(body, key, fields, direction = 'response') {

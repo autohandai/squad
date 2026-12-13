@@ -1,9 +1,13 @@
 use crate::api::{ApiClient, RemoteMetrics, TelemetryFlushSnapshot};
-use crate::cli::{process_is_running, spawn_web_server, terminate_process, web_runtime_is_ready};
+use crate::cli::{
+    locate_web_server, process_is_running, spawn_web_server_with_keys, terminate_process,
+    web_runtime_is_ready,
+};
 use crate::config::{resolve_config, ConfigOverrides, SquadConfig};
 use crate::live_status::{
     read_fresh_live_status_snapshot, LiveStatusAutomation, LiveStatusJob, LiveStatusMember,
 };
+use crate::owner_keys::OwnerKeys;
 use crate::ownership::{read_active_context, still_current, OwnedContext};
 use crate::ownership_activity::{OwnedActivity, OwnershipActivity};
 use crate::state::{
@@ -272,6 +276,112 @@ struct AppState {
     shutdown_tx: Arc<Mutex<Option<oneshot::Sender<()>>>>,
     device_id: String,
     web_restarts: Arc<AtomicU64>,
+    /// Squad's owner and native keys (ADR-0305), when this daemon can hand
+    /// them to Squad's app; None for a dev build and off macOS.
+    owner_keys: Option<OwnerKeys>,
+}
+
+/// Runs, goals and queued items the bridge is still working on, or None when
+/// it can't be asked (ADR-0305): a restart waits for them.
+fn bridge_live_work(paths: &StatePaths, host: &str, port: u16) -> Option<usize> {
+    let context = crate::ownership::read_active_context(paths).ok()??;
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .ok()?;
+    let read = |path: &str| -> Option<serde_json::Value> {
+        client
+            .get(format!("http://{host}:{port}{path}"))
+            .header("x-squad-context", &context.generation)
+            .send()
+            .ok()?
+            .json()
+            .ok()
+    };
+    let runs = read("/api/runs")?;
+    let live = runs["data"]
+        .as_array()?
+        .iter()
+        .filter(|run| {
+            matches!(
+                run["status"].as_str(),
+                Some("running" | "starting" | "queued")
+            )
+        })
+        .count();
+    Some(live)
+}
+
+/// Stop the bridge at `port` (it has no keys and no running work) and start
+/// this daemon's own with them.
+fn start_keyed_bridge(state: &AppState, dev: bool, port: u16) -> Result<()> {
+    if let Ok(Some(record)) = crate::state::read_web_server_record(&state.paths) {
+        if record.port == port
+            && process_is_running(record.pid)
+            && web_runtime_is_ready(&state.config.host, port)
+        {
+            terminate_process(record.pid);
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while web_runtime_is_ready(&state.config.host, port)
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    let server = locate_web_server(&state.paths, None)?;
+    spawn_web_server_with_keys(
+        &state.paths,
+        &state.config,
+        &server,
+        dev,
+        port,
+        own_bridge_keys(state, &server),
+    )
+}
+
+/// The bridge this daemon starts with its keys: its own runtime, never a path
+/// from a file another process could write.
+fn own_bridge_keys<'a>(state: &'a AppState, server_path: &Path) -> Option<&'a OwnerKeys> {
+    // A bundle whose files changed since it was signed gets no keys: the
+    // bridge's own JavaScript is among them (ADR-0305).
+    if let Some(problem) = crate::owner_keys::check_own_seal() {
+        append_server_log(&state.paths, &format!("owner key withheld: {problem}"));
+        return None;
+    }
+    let own = locate_web_server(&state.paths, None).ok()?;
+    let named = dunce::canonicalize(server_path).ok()?;
+    // AUTOHAND_SQUAD_WEB_SERVER can name any script: from a bundle, only its own.
+    if let Some(bundle) =
+        crate::owner_keys::own_bundle().and_then(|path| dunce::canonicalize(path).ok())
+    {
+        if !named.starts_with(&bundle) {
+            return None;
+        }
+    }
+    (own == named)
+        .then_some(state.owner_keys.as_ref())
+        .flatten()
+}
+
+/// Mint the keys when Squad's app can be told them (ADR-0305): on macOS,
+/// when this daemon has a requirement to hold the app to.
+fn start_owner_keys(paths: &StatePaths) -> Option<OwnerKeys> {
+    let _ = std::fs::remove_file(crate::owner_keys::handover_path(&paths.root));
+    if let Some(problem) = crate::owner_keys::check_own_seal() {
+        append_server_log(paths, &format!("owner key withheld: {problem}"));
+    }
+    if !cfg!(target_os = "macos") || crate::owner_keys::peer_requirement().is_none() {
+        let _ = std::fs::remove_file(crate::owner_keys::socket_path(&paths.root));
+        return None;
+    }
+    match OwnerKeys::mint() {
+        Ok(keys) => Some(keys),
+        Err(error) => {
+            append_server_log(paths, &format!("owner keys unavailable: {error:#}"));
+            None
+        }
+    }
 }
 
 pub async fn run_daemon(overrides: ConfigOverrides) -> Result<()> {
@@ -342,7 +452,71 @@ pub async fn run_daemon_with_paths(paths: StatePaths, overrides: ConfigOverrides
         shutdown_tx: Arc::new(Mutex::new(Some(shutdown_tx))),
         device_id,
         web_restarts: Arc::new(AtomicU64::new(0)),
+        owner_keys: start_owner_keys(&paths),
     });
+    #[cfg(unix)]
+    if let Some(keys) = state.owner_keys.clone() {
+        let starter_state = state.clone();
+        let starter: crate::owner_keys::BridgeStarter = Arc::new(move |dev| {
+            let port = crate::cli::web_port_for(&starter_state.config);
+            let host = starter_state.config.host.clone();
+            if !web_runtime_is_ready(&host, port) {
+                return start_keyed_bridge(&starter_state, dev, port);
+            }
+            if crate::cli::web_gate(&host, port).as_deref() == Some("enforce") {
+                return Ok(());
+            }
+            // A bridge without the keys (started by an older daemon, or by
+            // `squad serve` before this daemon listened) can't let Squad's
+            // window save, so it is restarted with them (ADR-0305 upgrades),
+            // but never under running work: that waits until it finishes,
+            // and the window says so.
+            if bridge_live_work(&starter_state.paths, &host, port) == Some(0) {
+                return start_keyed_bridge(&starter_state, dev, port);
+            }
+            append_server_log(
+                &starter_state.paths,
+                "web server without its key: restarting it once its running work finishes",
+            );
+            let waiting = starter_state.clone();
+            std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(2 * 60 * 60);
+                while std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_secs(5));
+                    if crate::cli::web_gate(&waiting.config.host, port).as_deref()
+                        == Some("enforce")
+                    {
+                        return;
+                    }
+                    if bridge_live_work(&waiting.paths, &waiting.config.host, port) == Some(0) {
+                        if let Err(error) = start_keyed_bridge(&waiting, dev, port) {
+                            append_server_log(
+                                &waiting.paths,
+                                &format!("web server restart with its key failed: {error:#}"),
+                            );
+                        }
+                        return;
+                    }
+                }
+                append_server_log(&waiting.paths, "web server without its key: work still running after two hours; restart Squad to finish the update");
+            });
+            Ok(())
+        });
+        let requirement = crate::owner_keys::peer_requirement();
+        if let Err(error) = crate::owner_keys::serve(
+            &paths.root,
+            keys,
+            format!(
+                "http://{}:{}",
+                state.config.host,
+                crate::cli::web_port_for(&state.config)
+            ),
+            requirement,
+            Some(starter),
+        ) {
+            append_server_log(&paths, &format!("owner key socket unavailable: {error:#}"));
+        }
+    }
     record_daemon_event(
         &state,
         "daemon.started",
@@ -1579,6 +1753,7 @@ fn spawn_bridge_supervisor(state: Arc<AppState>) {
                     let paths = state.paths.clone();
                     let config = state.config.clone();
                     let server_path = record.server_path.clone();
+                    let keys = own_bridge_keys(&state, Path::new(&server_path)).cloned();
                     let dev = record.dev;
                     let admission = state.update_admission.clone();
                     let accepting = state.accepting_work.clone();
@@ -1593,7 +1768,14 @@ fn spawn_bridge_supervisor(state: Arc<AppState>) {
                         if process_is_running(pid) {
                             terminate_process(pid);
                         }
-                        spawn_web_server(&paths, &config, Path::new(&server_path), dev, port)
+                        spawn_web_server_with_keys(
+                            &paths,
+                            &config,
+                            Path::new(&server_path),
+                            dev,
+                            port,
+                            keys.as_ref(),
+                        )
                     })
                     .await
                     .unwrap_or_else(|error| Err(anyhow!("restart task failed: {error}")));
@@ -1855,6 +2037,14 @@ async fn channels_sync_response(
             .build()?
             .put(origin.join("/api/channels/sync")?)
             .header("x-squad-context", &owned.generation)
+            .header(
+                "x-squad-owner",
+                state
+                    .owner_keys
+                    .as_ref()
+                    .map(|keys| keys.owner_key.as_str())
+                    .unwrap_or(""),
+            )
             .json(&input)
             .send()
             .await?;
@@ -2133,8 +2323,14 @@ fn active_run_count(state: &AppState, paths: &StatePaths) -> usize {
         .unwrap_or(0)
 }
 
+/// A member run that is still going (ADR-0296). Must equal
+/// `LIVE_RUN_STATUSES` in src/lib/run-status.js; scripts/check-run-status.mjs
+/// compares them. `launching` was missing here, so a launching run was idle
+/// to the daemon while the bridge counted it as working.
+pub const LIVE_RUN_STATUSES: [&str; 3] = ["queued", "launching", "running"];
+
 fn run_is_active(run: &RunRecord) -> bool {
-    run.status == "queued" || run.status == "running"
+    LIVE_RUN_STATUSES.contains(&run.status.as_str())
 }
 
 pub fn read_queue_items(paths: &StatePaths) -> Result<Vec<QueueItem>> {
@@ -2456,7 +2652,8 @@ fn spawn_run_worker(
             let mut options = fs::OpenOptions::new(); options.write(true).create_new(true);
             #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600).custom_flags(libc::O_NOFOLLOW); }
             let log = options.open(&log_path)?;
-            let mut intent = crate::native_work_intents::NativeWorkIntent::create(&service_paths, &record.id, &instance_id, gate.clone())?;
+            let intent = crate::native_work_intents::NativeWorkIntent::create(&service_paths, &record.id, &instance_id, gate.clone())?;
+            #[cfg(windows)] let mut intent = intent;
             #[cfg(windows)] let mut windows_job=crate::owned_windows::JobWatchdog::start(&crate::cli::locate_daemon_binary(&service_paths)?,intent.job_name(),&intent.receipt_path()).await?;
             #[cfg(unix)]
             let mut command = Command::new("/bin/sh");
@@ -2820,6 +3017,7 @@ mod tests {
             shutdown_tx: Arc::new(Mutex::new(None)),
             device_id: "fixture".into(),
             web_restarts: Arc::new(AtomicU64::new(0)),
+            owner_keys: None,
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -3074,6 +3272,7 @@ mod tests {
             shutdown_tx: Arc::new(Mutex::new(None)),
             device_id: "optional-api-fixture".into(),
             web_restarts: Arc::new(AtomicU64::new(0)),
+            owner_keys: None,
         };
         for _ in 0..3 {
             run_observability_cycle(&state).await;
@@ -3143,6 +3342,7 @@ mod tests {
             shutdown_tx: Arc::new(Mutex::new(None)),
             device_id: "fixture".into(),
             web_restarts: Arc::new(AtomicU64::new(0)),
+            owner_keys: None,
         };
         let token = "01234567-0123-0123-0123-012345678901";
         assert_eq!(update_admission_response(&state, token, true).0, 200);
@@ -3343,6 +3543,7 @@ mod tests {
             shutdown_tx: Arc::new(Mutex::new(None)),
             device_id: "device-1".to_string(),
             web_restarts: Arc::new(AtomicU64::new(0)),
+            owner_keys: None,
         };
         let status = status_payload(&state);
 
@@ -3451,6 +3652,7 @@ mod tests {
             shutdown_tx: Arc::new(Mutex::new(None)),
             device_id: "device-1".to_string(),
             web_restarts: Arc::new(AtomicU64::new(0)),
+            owner_keys: None,
         };
         let locked = status_payload(&state);
         assert!(
@@ -3515,6 +3717,7 @@ mod tests {
             shutdown_tx: Arc::new(Mutex::new(None)),
             device_id: "device-1".to_string(),
             web_restarts: Arc::new(AtomicU64::new(0)),
+            owner_keys: None,
         };
 
         let (status, login) = login_response(

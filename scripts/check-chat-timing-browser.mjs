@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { initialAgents } from '../src/data.js';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
+import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 
 const artifact = '.codex-artifacts/local-0.1.6/timeout-review';
 await mkdir(artifact, { recursive: true });
@@ -10,13 +11,11 @@ let browser;
 try {
   const member = { ...initialAgents[0], id: 'chat-timing-fixture', name: 'Alex', role: 'Assistant', workspace: process.cwd(), projects: [{ path: process.cwd() }], skills: [] };
   browser = await startBrowser();
+  // Members and settings live in the signed-in owner's storage (da55919a); an
+  // unscoped key is never read back, so the member is registered with the bridge.
+  const context = await seedOwnedBrowserFixture(bridge, browser, { members: [member] });
+  const ownedKey = name => `autohandSquad.owner.v1.${context.storageKey}.${encodeURIComponent(`autohandSquad.v1.${name}`)}`;
   await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
-    if (!sessionStorage.getItem('timing.seeded')) {
-      localStorage.setItem('autohandSquad.v1.agents', ${JSON.stringify(JSON.stringify([member]))});
-      localStorage.setItem('autohandSquad.v1.removedAgents', ${JSON.stringify(JSON.stringify(initialAgents.slice(1).map(agent => agent.id)))});
-      localStorage.setItem('autohandSquad.v1.onboarding', '{"version":1,"status":"skipped"}');
-      sessionStorage.setItem('timing.seeded','true');
-    }
     const original = window.fetch.bind(window);
     window.fetch = async (input, options) => {
       const path = new URL(typeof input === 'string' ? input : input.url, location.origin).pathname;
@@ -51,7 +50,7 @@ try {
   await until(() => browser.evaluate(`!!document.querySelector('textarea')`), 'chat composer');
   await browser.fill('textarea', 'Write the plan');
   await browser.evaluate(`document.querySelector('textarea').closest('form').requestSubmit()`);
-  const readMessages = () => browser.evaluate(`JSON.parse(localStorage.getItem('autohandSquad.v1.messages') || '{}')[${JSON.stringify(member.id)}] || []`);
+  const readMessages = () => browser.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(ownedKey('messages'))}) || '{}')[${JSON.stringify(member.id)}] || []`);
   await until(async () => (await readMessages()).some(message => message.status === 'error'), 'large error result saved as terminal');
   const failed = (await readMessages()).find(message => message.status === 'error');
   assert.equal(failed.durationMs, 300000);

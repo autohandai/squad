@@ -49,12 +49,19 @@ try {
   for (const words of ['Manage the team', 'Connectors', 'Computer Use']) assert.ok(quick.includes(words), `quick settings show ${words}`);
   assert.ok(!quick.includes('Email'), 'an account outside autohand.ai never sees the email row');
   await shoot('execution-permissions');
-  const saved = async () => (await bridge.api('/api/channels')).data.agentChannelAccess[eva.id]?.agent?.permissions?.builtInPolicies || {};
-  await browser.evaluate("document.querySelector('[data-testid=manage-team-switch]').click()");
-  await until(async () => MANAGE_TEAM_TOOLS.every(async () => true) && (await saved()).squad_create_member === 'allow', 'Manage the team on reaches the bridge');
-  for (const tool of MANAGE_TEAM_TOOLS) assert.equal((await saved())[tool], 'allow', `${tool} allowed`);
-  await browser.evaluate("document.querySelector('[data-testid=manage-team-switch]').click()");
-  await until(async () => (await saved()).squad_create_member === 'ask', 'Manage the team off asks again');
+  // A bridge read can see the write before the controlled switch redraws.
+  // Exercise each direction once and require both views to agree.
+  const teamChecked = () => browser.evaluate("document.querySelector('[data-testid=manage-team-switch]')?.getAttribute('aria-checked')");
+  assert.equal(await teamChecked(), 'false');
+  for (const [policy, checked] of [['allow', 'true'], ['ask', 'false']]) {
+    await browser.evaluate("document.querySelector('[data-testid=manage-team-switch]').click()");
+    await until(async () => {
+      const access = (await bridge.api('/api/channels')).data.agentChannelAccess[eva.id];
+      const policies = access?.agent?.permissions?.builtInPolicies;
+      return MANAGE_TEAM_TOOLS.every(tool => policies?.[tool] === policy);
+    }, `Manage the team saves ${policy} for all team tools`);
+    await until(async () => (await teamChecked()) === checked, `Manage the team shows aria-checked=${checked}`);
+  }
 
   // ADR-0274: Manage in the Permissions tab opens the member's connectors in a
   // side sheet, without leaving the conversation.

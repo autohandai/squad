@@ -114,7 +114,7 @@ jobs:
         env:
           VERSION: ${{ needs.setup.outputs.version }}
         run: scripts/verify-release-ref.sh v "$VERSION"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Validate the actual signing identity and Apple authentication
@@ -240,7 +240,7 @@ jobs:
   runtime-artifacts:
     name: Runtime artifacts (${{ matrix.id }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.id == 'macos-x64' && 60 || 35 }}
+    timeout-minutes: ${{ matrix.id == 'macos-x64' && 90 || matrix.id == 'macos-arm64' && 60 || 35 }}
     needs:
       - setup
       - web-bundle
@@ -290,7 +290,7 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
 
       - name: Set up bundled Node.js runtime
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -309,27 +309,6 @@ jobs:
         run: bun run cli:fetch
       - name: Fetch the reading voice (kale-tts-1, ADR-0276)
         run: bun run voice:fetch
-
-      # The macOS portable archive carries the same Autohand Computer Use host
-      # as the DMG. Signed by the release team, a privacy grant given to the
-      # CLI's or Desktop's copy covers it too (ADR-0247, ADR-0248).
-      - name: Prepare macOS code signing
-        if: matrix.os == 'darwin'
-        shell: bash
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: node scripts/prepare-apple-signing.mjs
-
-      - name: Prepare pinned Computer Use component
-        shell: bash
-        run: AUTOHAND_CODESIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" bun run computer-use:fetch
 
       - name: Check Autohand SDK on native target
         run: bun run check:sdk
@@ -373,6 +352,29 @@ jobs:
         env:
           AUTOHAND_SQUAD_RELEASE_VERSION: ${{ needs.setup.outputs.version }}
 
+      # The identity is imported once everything third-party has been compiled
+      # and tested, and removed before the smoke test runs what was built.
+      # The macOS portable archive carries the same Autohand Computer Use host
+      # as the DMG. Signed by the release team, a privacy grant given to the
+      # CLI's or Desktop's copy covers it too (ADR-0247, ADR-0248).
+      - name: Prepare macOS code signing
+        if: matrix.os == 'darwin'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: node scripts/prepare-apple-signing.mjs
+
+      - name: Prepare pinned Computer Use component
+        shell: bash
+        run: AUTOHAND_CODESIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" bun run computer-use:fetch
+
       - name: Package release assets
         shell: bash
         env:
@@ -386,6 +388,32 @@ jobs:
           node scripts/check-memory-library.mjs --release
           bun run release:package
           AUTOHAND_CODESIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" bun run release:portable
+
+      - name: Notarize the macOS commands and portable archive
+        if: matrix.os == 'darwin'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.setup.outputs.version }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: node scripts/notarize-macos.mjs portable --dir "release/darwin-${RELEASE_ARCH}" --version "$RELEASE_VERSION" --os darwin --arch "$RELEASE_ARCH"
+
+      - name: Remove temporary Apple credentials
+        if: always() && matrix.os == 'darwin'
+        run: node scripts/prepare-apple-signing.mjs --cleanup
+
+      - name: Verify the macOS files to publish
+        if: matrix.os == 'darwin'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.setup.outputs.version }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: node scripts/verify-macos-release.mjs portable --dir "release/darwin-${RELEASE_ARCH}" --version "$RELEASE_VERSION" --os darwin --arch "$RELEASE_ARCH" --team "$APPLE_TEAM_ID" --record "release/darwin-${RELEASE_ARCH}/trust-darwin-${RELEASE_ARCH}.json"
 
       - name: Smoke test portable application
         shell: bash
@@ -423,10 +451,6 @@ jobs:
             node scripts/verify-macos-signature.mjs "$bundle_root" --team "$APPLE_TEAM_ID"
           fi
 
-      - name: Remove temporary Apple credentials
-        if: always() && matrix.os == 'darwin'
-        run: node scripts/prepare-apple-signing.mjs --cleanup
-
       - name: Upload runtime artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -437,7 +461,7 @@ jobs:
   desktop:
     name: Desktop app (${{ matrix.id }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.os == 'darwin' && 120 || 60 }}
     needs:
       - setup
       - web-bundle
@@ -487,7 +511,7 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
 
       - name: Set up bundled Node.js runtime
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -543,6 +567,22 @@ jobs:
           cp -R "${WEB_BUNDLE//\\//}/runtime/dist" dist
           test -f dist/index.html
 
+      # Compile everything before the Developer ID is on the runner: no crate's
+      # or Swift package's build code runs beside it (ADR-0307). Tauri needs its
+      # sidecars and one runtime file to compile against; staging replaces both.
+      - name: Compile the macOS executables
+        if: matrix.os == 'darwin'
+        shell: bash
+        env:
+          AUTOHAND_SQUAD_RELEASE_VERSION: ${{ needs.setup.outputs.version }}
+        run: |
+          set -euo pipefail
+          NODE_RUNTIME_PATH="$(node -p 'process.execPath')" bun run desktop:stage --sidecars-only
+          mkdir -p src-tauri/runtime
+          touch src-tauri/runtime/compile-placeholder
+          swift build -c release --package-path native/voice-helper --scratch-path "$PWD/native/voice-helper/.build"
+          bunx tauri build --no-bundle
+
       - name: Prepare Windows code signing
         if: matrix.os == 'win32'
         shell: pwsh
@@ -593,7 +633,8 @@ jobs:
           AUTOHAND_SQUAD_GITHUB_CLIENT_ID: ${{ vars.AUTOHAND_SQUAD_GITHUB_CLIENT_ID }}
           AUTOHAND_SQUAD_POSTHOG_KEY: ${{ vars.AUTOHAND_SQUAD_POSTHOG_KEY }}
           AUTOHAND_SQUAD_POSTHOG_HOST: ${{ vars.AUTOHAND_SQUAD_POSTHOG_HOST }}
-        run: AUTOHAND_CODESIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" NODE_RUNTIME_PATH="$(node -p 'process.execPath')" bun run desktop:stage
+          STAGE_FLAG: ${{ matrix.os == 'darwin' && '--no-cargo' || '' }}
+        run: AUTOHAND_CODESIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" NODE_RUNTIME_PATH="$(node -p 'process.execPath')" bun run desktop:stage ${STAGE_FLAG:+"$STAGE_FLAG"}
 
       - name: Build desktop bundles
         shell: bash
@@ -604,6 +645,14 @@ jobs:
           if [[ "$RUNNER_OS" == "macOS" && ( -z "${APPLE_SIGNING_IDENTITY:-}" || "$APPLE_SIGNING_IDENTITY" == "-" ) ]]; then
             echo "::error::A verified Developer ID identity is required for a public release."
             exit 1
+          fi
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            # Lay out the bundles only. Tauri would give every executable the
+            # same entitlements and leave the disk image unnotarized, so the
+            # next step signs, notarizes and staples both (ADR-0307).
+            rm -rf src-tauri/target/release/bundle
+            bunx tauri bundle --bundles app,dmg --no-sign
+            exit 0
           fi
           args=(build)
           if [[ -n "${TAURI_CONFIG_OVERRIDE:-}" ]]; then
@@ -620,43 +669,30 @@ jobs:
           fi
           bunx tauri "${args[@]}"
 
-      # Tauri notarizes and staples the app, but the DMG people download was
-      # only signed: Gatekeeper reported it "Unnotarized Developer ID" (0.1.26
-      # canaries, both chips). Notarize and staple the disk image itself
-      # before its checksum is taken (ADR-0319).
-      - name: Notarize and staple the macOS disk image
+      - name: Sign, notarize and staple the macOS app and disk image
         if: matrix.os == 'darwin'
         shell: bash
         env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         run: |
           set -euo pipefail
-          dmg=""
-          count=0
-          while IFS= read -r found; do dmg="$found"; count=$((count + 1)); done < <(find "${TAURI_BUNDLE_DIR:-src-tauri/target/release/bundle}/dmg" -name '*.dmg' -type f)
-          if [[ "$count" -ne 1 ]]; then
-            echo "::error::Expected exactly one DMG in the Tauri bundle, found ${count}."
+          bundle="${TAURI_BUNDLE_DIR:-src-tauri/target/release/bundle}"
+          shopt -s nullglob
+          images=("$bundle"/dmg/*.dmg)
+          if [[ "${#images[@]}" -ne 1 ]]; then
+            echo "::error::Expected one disk image, found ${#images[@]}."
             exit 1
           fi
-          if [[ -n "${APPLE_API_KEY_PATH:-}" ]]; then
-            auth=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
-          else
-            auth=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
-          fi
-          result="${RUNNER_TEMP}/dmg-notarization.json"
-          xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 45m --output-format json > "$result" || true
-          cat "$result"
-          status="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).status || ''" "$result" 2>/dev/null || true)"
-          if [[ "$status" != "Accepted" ]]; then
-            id="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).id || ''" "$result" 2>/dev/null || true)"
-            if [[ -n "$id" ]]; then xcrun notarytool log "$id" "${auth[@]}" || true; fi
-            echo "::error::Apple did not accept the DMG for notarization (status: ${status:-none})."
-            exit 1
-          fi
-          xcrun stapler staple "$dmg"
-          xcrun stapler validate "$dmg"
-          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          node scripts/notarize-macos.mjs desktop --app "$bundle/macos/Autohand Squad.app" --dmg "${images[0]}"
+
+      - name: Remove temporary Apple credentials
+        if: always() && matrix.os == 'darwin'
+        run: node scripts/prepare-apple-signing.mjs --cleanup
 
       - name: Package desktop release assets
         shell: bash
@@ -667,6 +703,14 @@ jobs:
           RELEASE_OS: ${{ matrix.os }}
           RELEASE_ARCH: ${{ matrix.arch }}
         run: bun run release:desktop
+
+      - name: Verify the macOS files to publish
+        if: matrix.os == 'darwin'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.setup.outputs.version }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: node scripts/verify-macos-release.mjs desktop --dmg "release/desktop-darwin-${RELEASE_ARCH}/autohand-squad-${RELEASE_VERSION}-macos-${RELEASE_ARCH}.dmg" --arch "$RELEASE_ARCH" --team "$APPLE_TEAM_ID" --record "release/desktop-darwin-${RELEASE_ARCH}/trust-desktop-darwin-${RELEASE_ARCH}.json"
 
       - name: Mount and smoke test the macOS app
         if: matrix.os == 'darwin'
@@ -801,10 +845,6 @@ jobs:
           test -x "$appimage_root/squashfs-root/usr/bin/squad"
           find "$appimage_root/squashfs-root" -name server.mjs | grep -q . || { echo "::error::server.mjs missing from the AppImage"; exit 1; }
 
-      - name: Remove temporary Apple credentials
-        if: always() && matrix.os == 'darwin'
-        run: node scripts/prepare-apple-signing.mjs --cleanup
-
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -873,6 +913,9 @@ jobs:
           cp "release/manifest-${{ needs.setup.outputs.channel }}.json" release/publish/
           cp release/checksums.txt release/publish/
           cp release/release-summary.md release/publish/
+
+      - name: Require notarized macOS files
+        run: node scripts/verify-macos-release.mjs publish --dir release/publish
 
       - name: Compose release notes
         env:
@@ -957,7 +1000,7 @@ jobs:
         env:
           VERSION: ${{ needs.setup.outputs.version }}
         run: scripts/verify-release-ref.sh v "$VERSION"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.0
       - name: Read the published immutable installers

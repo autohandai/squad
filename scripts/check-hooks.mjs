@@ -17,6 +17,7 @@ import { FORWARDER_MARK, hooksInstalled, withSquadHooks, withoutSquadHooks } fro
 import { lastAssistantText } from "../server/hooks/sessions.mjs";
 import { externalRunBelongs, runsForMember } from "../src/lib/external-sessions.js";
 import { createOwnedBridgeFixture } from "./lib/owned-bridge-fixture.mjs";
+import { spawnBridge } from './lib/hermetic.mjs';
 
 // ---------- pure ----------
 const theirs = { model: "fable", hooks: { Stop: [{ hooks: [{ type: "command", command: "/x/notify.sh" }] }], PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "/x/notify.sh" }] }] } };
@@ -53,9 +54,9 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 let logs = "";
 await writeFile(join(directory,'config.json'),JSON.stringify({auth:{token:'fixture-only-no-provider',email:'reliability@example.test',expiresAt:'2099-01-01T00:00:00Z'}}));
 const ownedFixture=await createOwnedBridgeFixture({serviceRoot:join(directory,'squad'),appRoot:join(directory,'app')});
-const bridge = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
+const bridge = await spawnBridge(directory, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
   cwd: rootDir,
-  env: { ...process.env,...ownedFixture.env, AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json"), CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexHome, AUTOHAND_SQUAD_MEMBER: "" },
+  env: { ...ownedFixture.env, AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json"), CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexHome, AUTOHAND_SQUAD_MEMBER: "" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 bridge.stdout.on("data", (d) => { logs += d; }); bridge.stderr.on("data", (d) => { logs += d; });

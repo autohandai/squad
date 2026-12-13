@@ -12,11 +12,13 @@
 // and the launch payload, and the Runs tab offers Retry.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { attachmentReferences } from "../../src/lib/attachments.js";
+import { FINISHED_RUN_STATUSES, LIVE_RUN_STATUSES } from "../../src/lib/run-status.js";
 
 export const RUN_HISTORY_LIMIT = 200;
 export const RUN_HISTORY_LOG_LINES = 120;
-export const FINISHED_STATUSES = new Set(["completed", "failed", "stopped", "interrupted"]);
-export const LIVE_STATUSES = new Set(["queued", "running", "launching"]);
+export const FINISHED_STATUSES = new Set(FINISHED_RUN_STATUSES);
+export const LIVE_STATUSES = new Set(LIVE_RUN_STATUSES);
 export const INTERRUPTED_REASON = "Squad restarted while this reply was running. No final update was received. Retry sends the same request again through the member's queue.";
 
 export function runHistoryPath(appStateDir) {
@@ -70,6 +72,7 @@ export function historyRecord(run) {
     personPrompt: String(run.personPrompt || "").slice(0, 20000),
     typed: typeof run.typed === "string" ? run.typed.slice(0, 20000) : "",
     personPasted: Array.isArray(run.personPasted) ? run.personPasted.filter(item => typeof item === "string").slice(0, 20).map(item => item.slice(0, 20000)) : [],
+    ...(Array.isArray(run.attachments) && run.attachments.length ? { attachments: attachmentReferences(run.attachments) } : {}),
     launch: liveChat || run.status === "interrupted" || run.status === "failed" ? (isPlainObject(run.launch) ? run.launch : null) : null,
     autoRetryAt: String(run.autoRetryAt || ""),
     interrupted: run.interrupted === true,
@@ -96,6 +99,7 @@ export function historyRecord(run) {
     finishedAt: String(run.finishedAt || ""),
     durationMs: Number.isFinite(Number(run.durationMs)) ? Number(run.durationMs) : null,
     channel: isPlainObject(run.channel) ? run.channel : null,
+    teamMessage: run.teamMessage?.fromId ? { fromId: String(run.teamMessage.fromId) } : null,
     requestId: String(run.requestId || ""),
     recipeId: run.recipeId || null,
     canvasId: run.canvasId || null,

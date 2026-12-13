@@ -1,4 +1,5 @@
 import { harnessLabel, normalizeHarnessAssignment, normalizeHarnessId } from './harness.js';
+import { memberModelSecurity, modelSecurityFor } from './model-security.js';
 
 export function fallbackLabel(routing, { model = true } = {}) {
   if (!routing?.fallback || !routing.used?.harness) return '';
@@ -81,14 +82,12 @@ export function normalizeModelRouting(value, { strict = false } = {}) {
 }
 
 /**
- * The model Model Security holds an Autohand member to ("for runs that must
- * not change model"), or ''. No picker, and no engine model, may change it
- * (ADR-0299).
+ * The fallbacks one turn may use. Model Security holds a turn to one model, so
+ * none may answer it (ADR-0299); the saved list is kept for when it is off.
  */
-export function securedModel(agent) {
-  const permissions = agent?.permissions;
-  if (normalizeHarnessId(agent?.harness?.id) !== 'autohand' || permissions?.modelSecurityEnabled !== true) return '';
-  return String(permissions.modelSecurity?.model || '').trim();
+export function turnFallbacks(payload) {
+  if (modelSecurityFor(payload?.agent, payload?.workspace || payload?.agent?.workspace)) return [];
+  return normalizeModelRouting(payload?.agent?.modelRouting).fallbacks;
 }
 
 export function primaryRoute(payload) {
@@ -165,10 +164,12 @@ export function engineInUse({ agent, routing, health = {}, harnesses = [], now =
   const primaryLabel = harnessLabel(primary.harness.id);
   if (!cooling) return { fallback: false, route: primary, label: primaryLabel, model: primary.harness.model || '', primaryLabel, sentence: '' };
   const rows = normalizeModelRouting(routing ?? agent?.modelRouting).fallbacks;
-  const index = rows.findIndex(row => !blocked(row) && ready(row));
+  // Fallbacks don't answer for a member Model Security holds (ADR-0299).
+  const held = memberModelSecurity(agent);
+  const index = held ? -1 : rows.findIndex(row => !blocked(row) && ready(row));
   const phrase = ENGINE_REASONS[cooling.reason] || "can't answer";
   const retryAt = Number(cooling.blockedUntil) || null;
-  if (index < 0) return { fallback: true, route: null, label: '', model: '', primaryLabel, reason: cooling.reason, retryAt, sentence: `${primaryLabel} ${phrase} and no fallback can answer right now` };
+  if (index < 0) return { fallback: true, route: null, label: '', model: '', primaryLabel, reason: cooling.reason, retryAt, sentence: `${primaryLabel} ${phrase} and ${held ? 'Model Security allows no fallback' : 'no fallback can answer right now'}` };
   const route = rows[index];
   const label = harnessLabel(route.harness.id);
   return { fallback: true, index, route, label, model: route.harness.model || '', primaryLabel, reason: cooling.reason, retryAt, sentence: `Using ${label} while ${primaryLabel} ${phrase}` };

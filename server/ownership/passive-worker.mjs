@@ -1,10 +1,12 @@
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { extname, join, relative, resolve } from 'node:path';
+import { extname, join, relative, resolve, sep } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { createOwnedDataService } from './data-service.mjs';
 import { readCredential } from './identity.mjs';
 import { writePersistentJson } from '../persistent-json.mjs';
+import { isBundledRuntime } from './owner-gate.mjs';
+import { loadPageFiles, pageHeaders } from '../page-files.mjs';
 import { isRemoteTransport,bearerTokenFromRequest } from '../remote/auth.mjs';
 
 const json = (res, status, value) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(JSON.stringify(value)); };
@@ -19,6 +21,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 export async function runPassiveWorker({ context, token, rootDir, configPath }) {
   if (!context.owner || !context.actor || context.canWrite) throw Error('A passive worker requires verified read-only ownership.');
   let active = true;
+  const pageFiles = isBundledRuntime(rootDir) ? loadPageFiles(join(rootDir, 'dist')) : null;
   const assertCurrent = () => {
     if (!process.connected || !active || readCredential(configPath)?.fingerprint !== context.credentialFingerprint) throw Object.assign(Error('The signed-in account changed.'), { status: 409, code: 'context_changed' });
   };
@@ -44,8 +47,8 @@ export async function runPassiveWorker({ context, token, rootDir, configPath }) 
       if (part === '..' || part.startsWith('../') || part.startsWith('..\\')) throw Object.assign(Error('Page not found.'), { status: 404 });
       try { if (!(await stat(path)).isFile()) path = join(publicRoot, 'index.html'); }
       catch { if (extname(path)) throw Object.assign(Error('Asset not found.'), { status: 404 }); path = join(publicRoot, 'index.html'); }
-      const bytes = await readFile(path);
-      res.writeHead(200, { 'content-type': types[extname(path)] || 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(bytes);
+      const bytes = pageFiles?.get(relative(publicRoot, path).split(sep).join('/')) || await readFile(path);
+      res.writeHead(200, { 'content-type': types[extname(path)] || 'application/octet-stream', 'cache-control': 'no-store', ...pageHeaders(path, bytes) }); res.end(bytes);
     } catch (error) { if (res.headersSent) res.destroy(); else json(res, error.status || 400, { success: false, error: error.message, code: error.code || 'owned_data_unavailable' }); }
   });
   let finish;

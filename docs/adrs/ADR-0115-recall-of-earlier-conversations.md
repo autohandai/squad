@@ -1,7 +1,7 @@
 # ADR-0115: Every direct-message turn recalls earlier conversations
 
 Date: 2026-10-13
-Status: Accepted
+Status: Accepted; superseded in part by ADR-0316 (what a member may be told about other members)
 
 ## Context and evidence
 

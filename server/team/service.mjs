@@ -11,6 +11,7 @@
 // ADR-0110): one validation path, one receipt shape, which the browser
 // already applies.
 
+import { recipeVisibleTo } from "../recipes/store.mjs";
 import { normalizeEmailPolicy, normalizeUrgency } from "../../src/lib/email-policy.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -167,7 +168,7 @@ const TOOLS = [
   },
   {
     name: "squad_channel_messages",
-    description: "Read recent messages in a channel you belong to, optionally restricted to one thread. Returns persisted pending, failed and completed states without presenting unfinished work as a reply.",
+    description: "Read recent messages in a channel you belong to. Pass its ID, unique name or #name in channel_id and optionally restrict to one thread. Returns persisted pending, failed and completed states without presenting unfinished work as a reply.",
     inputSchema: { type: "object", properties: { channel_id: { type: "string", minLength: 1, maxLength: 200 }, thread_id: { type: "string", maxLength: 200 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, required: ["channel_id"], additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -267,7 +268,7 @@ TOOLS.push({
   }, required: ["name", "prompt"], additionalProperties: false },
 }, {
   name: "squad_list_recipes",
-  description: "List the recipes saved in this Squad (name, member, request, who saved it and why), so you do not save the same one twice.",
+  description: "List the recipes you saved, ones saved for you, and the person's recipes for any member (name, member, request, who saved it and why), so you do not save the same one twice.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 });
 
@@ -631,12 +632,12 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
           if (args.member_id && !roster.some((member) => member.id === args.member_id && !member.removed)) throw new TeamError("That member is not in this Squad. Use an id from squad_team.");
           const savedBy = roster.find((member) => member.id === session.memberId)?.name || "A Squad member";
           const role = String(roster.find((member) => member.id === session.memberId)?.role || "");
-          const recipe = await recipes.save({ name: args.name, prompt: args.prompt, description: args.description, memberId: args.member_id || null, evidence: args.evidence, savedBy, source: /chief of staff/i.test(role) ? "chief-of-staff" : "member" });
+          const recipe = await recipes.save({ name: args.name, prompt: args.prompt, description: args.description, memberId: args.member_id || null, evidence: args.evidence, savedBy, savedById: session.memberId, source: /chief of staff/i.test(role) ? "chief-of-staff" : "member" });
           return text({ recipe, note: "Saved under Recipes. Tell the person in one line." });
         }
         case "squad_list_recipes": {
           if (!recipes) throw new TeamError("Recipes are unavailable in this runtime.");
-          return text({ recipes: (await recipes.list()).map(({ id, name, prompt, memberId, savedBy, evidence }) => ({ id, name, prompt, memberId, savedBy, evidence })) });
+          return text({ recipes: (await recipes.list()).filter((recipe) => recipeVisibleTo(recipe, session.memberId)).map(({ id, name, prompt, memberId, savedBy, evidence }) => ({ id, name, prompt, memberId, savedBy, evidence })) });
         }
         case "squad_report_bug":
         case "squad_give_feedback": {

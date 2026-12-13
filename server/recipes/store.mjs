@@ -10,6 +10,17 @@ const MAX_RECIPES = 100;
 const clean = (value, limit) => String(value ?? '').replace(/\r\n/g, '\n').trim().slice(0, limit);
 const SOURCES = new Set(['chief-of-staff', 'member', 'person', 'spotted']);
 
+/**
+ * Which recipes a member is shown (ADR-0316): ones it saved, ones saved for it,
+ * and the person's for any member. A recipe a member saved before `savedById`
+ * existed is shown only to the member it is for.
+ */
+export function recipeVisibleTo(recipe, memberId) {
+  if (!memberId || !recipe) return false;
+  if (recipe.savedById === memberId || recipe.memberId === memberId) return true;
+  return !recipe.memberId && !recipe.savedById && (recipe.source === 'person' || recipe.source === 'spotted');
+}
+
 export function createRecipeStore(directory) {
   const file = join(directory, RECIPES_FILE);
   let chain = Promise.resolve();
@@ -26,7 +37,9 @@ export function createRecipeStore(directory) {
       if (prompt.length < 8) throw Object.assign(new Error('Say what the member should do when the recipe runs.'), { status: 400 });
       const recipes = await read();
       // Saving the same request again updates it instead of adding a copy.
-      const same = recipes.find(recipe => recipe.prompt === prompt && recipe.memberId === (input.memberId || null));
+      // A member never changes a recipe it can't see (ADR-0316): it gets its own copy.
+      const saver = typeof input.savedById === 'string' ? input.savedById.trim() : '';
+      const same = recipes.find(recipe => recipe.prompt === prompt && recipe.memberId === (input.memberId || null) && (!saver || recipeVisibleTo(recipe, saver)));
       const recipe = {
         id: same?.id || `recipe-${randomUUID()}`,
         name, prompt,
@@ -34,6 +47,7 @@ export function createRecipeStore(directory) {
         memberId: typeof input.memberId === 'string' && input.memberId.trim() ? input.memberId.trim().slice(0, 160) : null,
         source: SOURCES.has(input.source) ? input.source : 'person',
         savedBy: clean(input.savedBy, 80),
+        ...(typeof input.savedById === 'string' && input.savedById.trim() ? { savedById: input.savedById.trim().slice(0, 160) } : {}),
         evidence: clean(input.evidence, 400),
         createdAt: same?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),

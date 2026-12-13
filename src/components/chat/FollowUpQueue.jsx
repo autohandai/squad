@@ -23,6 +23,15 @@ function StatusDot({ status }) {
   );
 }
 
+/** How long ago a waiting message was written, so old words are seen as old. */
+function heldAge(createdAt, now = Date.now()) {
+  const minutes = Math.max(0, Math.round((now - Date.parse(createdAt)) / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
+}
+
 function IconAction({ label, onClick, disabled, children }) {
   return (
     <Tooltip>
@@ -47,10 +56,11 @@ function IconAction({ label, onClick, disabled, children }) {
  * @param {function} props.onMove   (id, delta)
  * @param {function} props.onCancel (id)
  * @param {function} props.onSendNow (item) cancel it and send it immediately
+ * @param {function} props.onSendHeld () send what waited in this window too long to go by itself (ADR-0300)
  * @param {function} props.onPause  ()
  * @param {function} props.onResume ()
  */
-export function FollowUpQueue({ queue, copy = {}, compact = false, busy = false, error = "", onEdit, onMove, onCancel, onSendNow, onPause, onResume }) {
+export function FollowUpQueue({ queue, copy = {}, compact = false, busy = false, error = "", onEdit, onMove, onCancel, onSendNow, onSendHeld, onPause, onResume }) {
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState("");
   const items = queuedItems(queue);
@@ -87,6 +97,9 @@ export function FollowUpQueue({ queue, copy = {}, compact = false, busy = false,
           {queue?.paused ? <span className="truncate">· {copy.queuePaused || "Paused"}</span> : isQueueRunning(queue) ? <span className="truncate">· {copy.queueItemRunning || "Running"}</span> : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {queue?.heldReview ? (
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => onSendHeld?.()}>{copy.queueSendHeld || "Send waiting"}</Button>
+          ) : null}
           {queue?.paused ? (
             <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => onResume?.()}>{resumeLabel}</Button>
           ) : (
@@ -130,7 +143,7 @@ export function FollowUpQueue({ queue, copy = {}, compact = false, busy = false,
                 </button>
               )}
               <div className="flex shrink-0 items-center gap-0.5">
-                {!compact ? <span className="mr-1 hidden text-[11px] text-muted-foreground sm:inline">{index === 0 ? copy.nextQueuedFollowup || "Next" : `#${index + 1}`}</span> : null}
+                {item.held ? <span className={cn("mr-1 text-[11px]", item.error ? "text-destructive" : "text-muted-foreground")} title={item.error || ""}>{item.error || `${copy.queueHeld || "Waiting for Squad"} · ${heldAge(item.createdAt)}`}</span> : !compact ? <span className="mr-1 hidden text-[11px] text-muted-foreground sm:inline">{index === 0 ? copy.nextQueuedFollowup || "Next" : `#${index + 1}`}</span> : null}
                 {editing ? (
                   <>
                     <IconAction label={copy.saveQueuedFollowup || "Save queued follow-up"} onClick={saveEdit}><CheckCircle2 /></IconAction>
@@ -138,9 +151,11 @@ export function FollowUpQueue({ queue, copy = {}, compact = false, busy = false,
                   </>
                 ) : (
                   <>
-                    <IconAction label={copy.queueMoveUp || "Move up"} disabled={busy || index === 0} onClick={() => onMove?.(item.id, -1)}><ArrowUp /></IconAction>
-                    <IconAction label={copy.queueMoveDown || "Move down"} disabled={busy || index === items.length - 1} onClick={() => onMove?.(item.id, 1)}><ArrowDown /></IconAction>
-                    {onSendNow && !compact ? <IconAction label={copy.queueSendNow || "Send now (interrupts the current reply)"} disabled={busy} onClick={() => onSendNow(item)}><Send /></IconAction> : null}
+                    {!item.held ? <>
+                      <IconAction label={copy.queueMoveUp || "Move up"} disabled={busy || index === 0} onClick={() => onMove?.(item.id, -1)}><ArrowUp /></IconAction>
+                      <IconAction label={copy.queueMoveDown || "Move down"} disabled={busy || index === items.length - 1} onClick={() => onMove?.(item.id, 1)}><ArrowDown /></IconAction>
+                      {onSendNow && !compact ? <IconAction label={copy.queueSendNow || "Send now (interrupts the current reply)"} disabled={busy} onClick={() => onSendNow(item)}><Send /></IconAction> : null}
+                    </> : null}
                     {!compact ? <IconAction label={copy.editQueuedFollowup || "Edit queued follow-up"} disabled={busy} onClick={() => startEdit(item)}><PencilLine /></IconAction> : null}
                     <IconAction label={copy.removeQueuedFollowup || "Remove queued follow-up"} disabled={busy} onClick={() => onCancel?.(item.id)}><Trash2 /></IconAction>
                   </>

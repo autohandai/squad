@@ -1,14 +1,23 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { chmod, copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
 import { prepareModelRoutingFixture } from './lib/model-routing-fixtures.mjs';
 import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 
+// The guard runs nothing from outside the check's folder (ADR-0302).
+async function ownIndexBinary(directory) {
+  const from = resolve(process.env.AUTOHAND_SQUAD_MEMORY_INDEX_BINARY || `daemon/target/debug/autohand-squad-daemon${process.platform === 'win32' ? '.exe' : ''}`);
+  const to = join(directory, 'bin', basename(from));
+  await mkdir(join(directory, 'bin'), { recursive: true });
+  await copyFile(from, to); await chmod(to, 0o755);
+  return to;
+}
+
 const packaged = process.argv.includes('--packaged');
 const artifact = resolve('.codex-artifacts/memory-20261029', packaged ? 'packaged' : 'browser');
 await mkdir(artifact, { recursive: true });
-const bridge = await startBridge({ prepare: async directory => ({ ...await prepareModelRoutingFixture(directory), AUTOHAND_SQUAD_MEMORY_INDEX_BINARY: resolve(process.env.AUTOHAND_SQUAD_MEMORY_INDEX_BINARY || `daemon/target/debug/autohand-squad-daemon${process.platform === 'win32' ? '.exe' : ''}`) }), ...(packaged ? { cwd: resolve('src-tauri/runtime'), development: false } : {}) });
+const bridge = await startBridge({ prepare: async directory => ({ ...await prepareModelRoutingFixture(directory), AUTOHAND_SQUAD_MEMORY_INDEX_BINARY: await ownIndexBinary(directory) }), ...(packaged ? { cwd: resolve('src-tauri/runtime'), development: false } : {}) });
 let browser;
 const date = '2026-10-29T00:00:00.000Z';
 const topics = ['Design for keyboard navigation', 'Keep data migrations reversible', 'Verify source provenance', 'Check release artifacts', 'Use clear accessible names', 'Keep error recovery actionable', 'Preserve user drafts on failure', 'Record architectural decisions', 'Test the actual installed runtime', 'Keep private work scoped'];

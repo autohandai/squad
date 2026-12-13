@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, writeFile, readFile, symlink, unlink } from 'node:fs/promises';
+import { access, mkdtemp, writeFile, readFile, realpath, rm, symlink, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBridge } from './lib/reliability-browser.mjs';
 
+// The check's own folder is the bridge's HOME (ADR-0302); `outside` is not in it.
 let home;
+const outside = await realpath(await mkdtemp(join(tmpdir(), 'squad-outside-home-')));
 const bridge = await startBridge({ development: false, prepare: async directory => {
-  home = join(directory, 'home'); await mkdir(home);
-  return { HOME: home, USERPROFILE: home };
+  home = directory;
+  return { USERPROFILE: home };
 } });
 try {
   const folder = join(home, 'Documents', 'autohand-desktop');
@@ -17,7 +20,6 @@ try {
   await assert.rejects(access(folder));
   const refused = await bridge.api('/api/workspaces/default', 'POST', { consent: false });
   assert.equal(refused.status, 400); await assert.rejects(access(folder));
-  const outside = join(bridge.directory, 'outside-home'); await mkdir(outside);
   await symlink(outside, join(home, 'Documents'), 'dir');
   assert.equal((await bridge.api('/api/workspaces/default', 'POST', { consent: true })).status, 400);
   await assert.rejects(access(join(outside, 'autohand-desktop')));
@@ -32,4 +34,4 @@ try {
   assert.equal(await readFile(join(folder, 'keep.txt'), 'utf8'), 'existing work');
   await assert.rejects(access(join(folder, '.git')));
   console.log('PASS default workspace: no implicit creation or app-directory fallback, explicit creation consent, existing files preserved, restart reuse, no Git initialization.');
-} finally { await bridge.close(); }
+} finally { await bridge.close(); await rm(outside, { recursive: true, force: true }); }

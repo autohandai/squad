@@ -99,3 +99,26 @@ assert that an obsolete installer neither opens nor stops work.
 
 The unpublished 0.1.12 workflow was cancelled after this reproduction. Its tag
 remains unchanged; the corrected code ships as 0.1.13.
+
+## Signed-in bridge shutdown on macOS (December 2026)
+
+The December 7 install diagnostics recorded “A Squad process is still using
+this app” after the window closed. The plan named the daemon, analytics, and
+one Node process. Checking the running process tree against `web-server.json`
+showed that the signed-in worker handling the update is a child of the public
+bridge. The plan named the worker. Its parent can stay alive across window
+restarts, so the final process check correctly refused the exchange.
+
+When a bundled Node process handles an update over IPC, record its supervising
+bridge as the service to stop. Require its immediate parent PID, the bundled
+Node executable, and the receipt for this app's server entry point to agree.
+The bridge already drains its workers on shutdown. If identity cannot be
+confirmed, retain the system installer fallback. Other programs' MCP clients
+keep their existing handling under ADR-0277.
+
+The macOS fixture forks a worker through a separate bundled bridge and requests
+a plan from that worker. The old implementation failed the assertion that the
+plan contained its supervisor. The corrected plan stops both real processes
+and leaves the external MCP client running. A receipt naming the wrong PID
+refuses automatic replacement. Installed releases continue to use their own
+updater until their bundle has been replaced once.

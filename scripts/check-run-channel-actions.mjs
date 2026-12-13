@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startBridge, until } from './lib/reliability-browser.mjs';
 
@@ -32,9 +32,15 @@ if (args.includes('exec')) {
 } else console.log(text);
 `;
   for (const name of ['autohand', 'codex']) await writeFile(join(directory, name), executable, { mode: 0o700 });
-  return { AUTOHAND_AGENT_SDK_ENTRY: entry, AUTOHAND_AGENT_SDK_DIR: directory, AUTOHAND_SQUAD_AUTOHAND_BIN: join(directory, 'autohand') };
+  // The Codex stand-in is signed in with a file of its own, never the person's.
+  const codexHome = join(directory, 'codex-home');
+  await mkdir(codexHome);
+  await writeFile(join(codexHome, 'auth.json'), '{"fixture":true}');
+  return { CODEX_HOME: codexHome, AUTOHAND_AGENT_SDK_ENTRY: entry, AUTOHAND_AGENT_SDK_DIR: directory, AUTOHAND_SQUAD_AUTOHAND_BIN: join(directory, 'autohand') };
 } });
-const workspace = process.cwd(), failures = [];
+// Inside the bridge's HOME: a hermetic bridge takes no folder outside it (ADR-0302).
+const workspace = join(bridge.directory, 'workspace'), failures = [];
+await mkdir(workspace, { recursive: true });
 let checks = 0;
 const member = (id, policy = 'ask', harness = 'autohand') => ({ id, name: id, role: 'Engineer', skills: [], projects: [{path:workspace}], workspace, permissions: {builtInPolicies:{squad_create_channel:policy}}, harness: {id:harness, ...(harness === 'codex' ? {executablePath:join(bridge.directory, 'codex')} : {})} });
 const action = name => ({type:'create_channel',name,members:[],purpose:''});

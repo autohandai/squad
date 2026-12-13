@@ -302,6 +302,7 @@ pub(crate) fn open_quick_chat_picker(app: &AppHandle, shell: Arc<Shell>) {
             let response = client
                 .get(bridge_api_url(&bridge, path).ok()?)
                 .header("x-squad-context", &context.generation)
+                .header("x-squad-owner", crate::owner_key::owner_header())
                 .send()
                 .ok()?;
             let mut bytes = Vec::new();
@@ -632,6 +633,7 @@ fn member_icon_map(
     let Ok(response) = client
         .get(url)
         .header("x-squad-context", &context.generation)
+        .header("x-squad-owner", crate::owner_key::owner_header())
         .send()
     else {
         return icons;

@@ -25,10 +25,12 @@ try {
     await browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await browser.navigate(`${bridge.origin}/quick-chat?member=${member.id}`);
     await until(() => browser.evaluate(`!!document.querySelector('[data-message-id="quick-layout-answer"] p') && !!document.querySelector('textarea')`), 'quick reply rendered', 30000);
-    const report = await browser.evaluate(`(() => { const root=document.querySelector('[data-testid="mac-quick-chat"]');const message=document.querySelector('[data-message-id="quick-layout-answer"]');const paragraph=message.querySelector('p');const composer=document.querySelector('[data-testid="quick-chat-composer"]');return { width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,documentHeight:document.documentElement.scrollHeight,rootWidth:root.getBoundingClientRect().width,messageWidth:message.getBoundingClientRect().width,paragraphWidth:paragraph.getBoundingClientRect().width,composerBottom:composer.getBoundingClientRect().bottom }; })()`);
+    const report = await browser.evaluate(`(() => { const root=document.querySelector('[data-testid="mac-quick-chat"]');const message=document.querySelector('[data-message-id="quick-layout-answer"]');const paragraph=message.querySelector('p');const composer=document.querySelector('[data-testid="quick-chat-composer"]');return { fontFamily:getComputedStyle(root).fontFamily,windowFontFamily:getComputedStyle(document.body).fontFamily,width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,documentHeight:document.documentElement.scrollHeight,rootWidth:root.getBoundingClientRect().width,messageWidth:message.getBoundingClientRect().width,paragraphWidth:paragraph.getBoundingClientRect().width,composerBottom:composer.getBoundingClientRect().bottom }; })()`);
     reports.push(report);
     await browser.screenshot(`${output}/layout-${width}.png`);
     await writeFile(`${output}/layout-report.json`, JSON.stringify(reports, null, 2));
+    assert.equal(report.fontFamily, report.windowFontFamily, 'Quick Chat uses the window\'s typeface');
+    assert.match(report.fontFamily, /^"?Autohand Sans/, 'the default skin\'s typeface is Autohand Sans');
     assert.ok(report.paragraphWidth <= width - 20, `Reply prose is clipped: ${JSON.stringify(report)}`);
     assert.ok(report.documentWidth <= width && report.documentHeight <= height, 'Quick Chat stays inside its native window');
     assert.ok(report.composerBottom <= height, 'Composer remains visible');

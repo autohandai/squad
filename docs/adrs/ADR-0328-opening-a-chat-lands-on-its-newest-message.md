@@ -141,3 +141,23 @@ Evidence: `bun run check:chat-preload:browser`, red on `origin/main`
 reduced-motion openings) and green on this change; screenshots of the worst
 presented frame per opening in `/tmp/squad-evidence/chat-preload/before` and
 `…/after`, with `results.json` beside them.
+
+## Keeping the latest channel result in view after opening (0.1.28)
+
+In `node scripts/check-channel-handover-browser.mjs` the channel opened
+at 1280 × 820. Changing to 390 × 820 after the opening jump left 28 px
+below the viewport and clipped the command's exit status. The horizontal
+overflow check had passed. The message count did not change when text
+wrapped or the composer grew, so the opening effect never ran again.
+
+Remember whether the end marker is visible on scroll. Observe the channel
+viewport for size changes, and move it to the bottom only while following
+the end. Apply the same condition to new messages and the delayed opening
+jump. The observer disconnects on channel change or unmount and never
+observes individual rows. This avoids polling long transcripts. It leaves
+the browser in charge of where older text wraps and does not promise that
+a particular line will keep its exact screen coordinates.
+
+The same production check now measured 0 px below the viewport at both
+390 × 820 and 390 × 550. After a scroll to the first message, resizing
+to 390 × 590 kept the top at 0. These measurements are from Chromium.

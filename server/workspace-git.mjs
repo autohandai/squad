@@ -70,7 +70,7 @@ export function startTracking(path, { spawnSync = nodeSpawnSync } = {}) {
   if (!before.available) throw new Error("git is not installed, so this folder cannot be tracked");
   if (before.tracked) return before;
 
-  const result = spawnSync("git", ["init"], {
+  const result = spawnSync("git", ["--no-optional-locks", "init"], {
     cwd: folder,
     encoding: "utf8",
     timeout: TIMEOUT_MS,

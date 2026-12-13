@@ -11,6 +11,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createOwnedBridgeFixture,ownedFixtureHeaders } from "./lib/owned-bridge-fixture.mjs";
+import { spawnBridge } from './lib/hermetic.mjs';
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const directory = await mkdtemp(join(tmpdir(), "squad-engine-output-"));
@@ -87,10 +88,9 @@ emit({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
 `);
   await chmod(fakeCodex, 0o700);
   ownedFixture=await createOwnedBridgeFixture({serviceRoot:join(directory,'squad'),appRoot:join(directory,'app')});
-  bridge = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
+  bridge = await spawnBridge(directory, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
     cwd: root,
     env: {
-      ...process.env,
       ...ownedFixture.env,
       AUTOHAND_SQUAD_NATIVE_GRANT_TOKEN: "",
       AUTOHAND_SQUAD_NATIVE_NOTIFICATIONS: "",

@@ -74,6 +74,25 @@ export function insertTriggerText(text, prefix, valueToInsert, trigger) {
   return { text: `${inserted}${after}`, caret: inserted.length };
 }
 
+// Only the channel composer's explicit submit path calls this parser.
+// Project names are selectors, never paths inferred from arbitrary text.
+export function channelShellLine(text, projects = []) {
+  const line = String(text || "").trim();
+  const match = /^(?:@(\S+)\s+)?!([\s\S]*)$/u.exec(line);
+  if (!match) return null;
+  let command = match[2].trim();
+  const after = !match[1] && /^@(\S+)(?:\s+|$)/u.exec(command);
+  const name = match[1] || after?.[1];
+  if (after) command = command.slice(after[0].length).trim();
+  const key = value => String(value || "").normalize("NFC").toLowerCase();
+  const choices = name ? projects.filter(project => key(project.name) === key(name)) : projects.slice(0, 1);
+  if (choices.length !== 1 || !choices[0].path) {
+    return { error: name ? `Choose a unique project in this channel. Check @${name}.` : "Add a project to the channel before running a command." };
+  }
+  if (!command || command.length > 2000) return { error: "Enter a command of up to 2,000 characters after !." };
+  return { command, workspace: choices[0].path, project: choices[0].name };
+}
+
 export function isShellPrompt(text) {
   return /^\s*!/.test(String(text || "")) && String(text || "").trim().length > 1;
 }

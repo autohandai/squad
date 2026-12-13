@@ -24,6 +24,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { initialAgents, initialChannels, initialMemoryInbox, initialTasks } from "../src/data.js";
+import { fakeAutohand, spawnBridge } from './lib/hermetic.mjs';
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const shotsDir = (() => {
@@ -201,6 +202,11 @@ function installFixtures(data, theme) {
 const directory = await mkdtemp(join(tmpdir(), "squad-inbox-"));
 await mkdir(join(directory, "squad"), { recursive: true });
 await mkdir(join(directory, "app"), { recursive: true });
+// The Autohand CLI is present, as on a person's computer: under the guard a
+// check's bridge finds only a CLI the check names (ADR-0302), and
+// without one every member counts a "local runtime is offline" warning in the
+// Needs you total, which this check counts.
+const cli = { AUTOHAND_SQUAD_AUTOHAND_BIN: await fakeAutohand(directory) };
 await writeFile(join(directory, "squad", "config.json"), JSON.stringify({ apiAuthToken: "fixture-only-no-network", accountEmail: "fixture@example.com" }));
 await writeFile(join(directory, "squad", "channels.json"), JSON.stringify(channelsState));
 await writeFile(join(directory, "squad", "channel-workflows.json"), JSON.stringify(workflows));
@@ -217,9 +223,9 @@ let logs = "";
 const savedConfig=JSON.parse(await readFile(join(directory,"config.json"),"utf8").catch(()=>"{}"));
 await writeFile(join(directory,"config.json"),JSON.stringify({...savedConfig,auth:{token:"fixture-no-provider",email:"reliability@example.test",expiresAt:"2099-01-01T00:00:00Z"}}));
 const ownership=await createOwnedBridgeFixture({serviceRoot:join(directory,"squad"),appRoot:join(directory,"app")});
-const bridge = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
+const bridge = await spawnBridge(directory, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
   cwd: root,
-  env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json"), AUTOHAND_SQUAD_VAULT_KEY_SOURCE: "file", AUTOHAND_SQUAD_VAULT_KEY_FILE: join(directory, "squad-vault.key") },
+  env: { ...ownership.env, ...cli, AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json"), AUTOHAND_SQUAD_VAULT_KEY_SOURCE: "file", AUTOHAND_SQUAD_VAULT_KEY_FILE: join(directory, "squad-vault.key") },
   stdio: ["ignore", "pipe", "pipe"],
 });
 bridge.stdout.on("data", (d) => { logs += d; }); bridge.stderr.on("data", (d) => { logs += d; });

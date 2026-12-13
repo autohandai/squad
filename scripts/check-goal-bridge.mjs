@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createOwnedBridgeFixture, ownedFixtureHeaders } from './lib/owned-bridge-fixture.mjs';
 import { BREAK_REPLY } from '../server/members/availability.mjs';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 const directory = await mkdtemp(join(tmpdir(), 'squad-goal-http-'));
 const callsFile = join(directory, 'calls.jsonl');
@@ -97,8 +98,8 @@ export class AutohandSDK {
   await chmod(fake,0o700);
   await writeFile(join(directory,'config.json'),JSON.stringify({auth:{token:'fixture-only-no-provider',email:'goal@example.test',expiresAt:'2099-01-01T00:00:00Z'}}));
   ownership=await createOwnedBridgeFixture({serviceRoot:join(directory,'squad'),appRoot:join(directory,'app')});
-  bridge=spawn(process.execPath,['server.mjs','--host','127.0.0.1','--port',String(port)],{
-    cwd:rootDir,env:{...process.env,...ownership.env,AUTOHAND_SQUAD_HOME:join(directory,'squad'),AUTOHAND_SQUAD_APP_STATE_DIR:join(directory,'app'),AUTOHAND_HOME:join(directory,'autohand'),AUTOHAND_USER_CONFIG_PATH:join(directory,'config.json'),CODEX_HOME:join(directory,'codex'),OPENAI_API_KEY:'fixture-only-no-provider',ANTHROPIC_API_KEY:'fixture-only-no-provider',AUTOHAND_AGENT_SDK_DIR:directory,AUTOHAND_AGENT_SDK_ENTRY:fakeSdk},stdio:['ignore','pipe','pipe'],
+  bridge=await spawnBridge(directory, ['server.mjs','--host','127.0.0.1','--port',String(port)], {
+    cwd:rootDir,env:{...ownership.env,AUTOHAND_SQUAD_HOME:join(directory,'squad'),AUTOHAND_SQUAD_APP_STATE_DIR:join(directory,'app'),AUTOHAND_HOME:join(directory,'autohand'),AUTOHAND_USER_CONFIG_PATH:join(directory,'config.json'),CODEX_HOME:join(directory,'codex'),OPENAI_API_KEY:'fixture-only-no-provider',ANTHROPIC_API_KEY:'fixture-only-no-provider',AUTOHAND_AGENT_SDK_DIR:directory,AUTOHAND_AGENT_SDK_ENTRY:fakeSdk},stdio:['ignore','pipe','pipe'],
   });
   bridge.stdout.on('data',data=>logs+=data);bridge.stderr.on('data',data=>logs+=data);
   await until(async()=>{const r=await api('/api/goals');return r.success;},'bridge start');

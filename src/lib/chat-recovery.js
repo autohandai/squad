@@ -1,5 +1,6 @@
 import { teamProposalReceipts } from "./team-proposals.js";
 import { replyWithoutReceipts } from "./member-shaping.js";
+import { isLiveRunStatus } from "./run-status.js";
 
 /** A transient wait is not an answer and must not survive a terminal state. */
 export function withoutThinkingPlaceholder(body) {
@@ -125,7 +126,6 @@ export function recoverOrphanedChats(conversations, { presence = {}, streaming =
   return next;
 }
 
-const LIVE_RUN_STATUSES = new Set(["running", "queued", "starting", "launching"]);
 export const CHANNEL_ORPHANED_REPLY_NOTE = "This reply stopped before it finished, most likely because the page was reloaded or closed while it was running. Ask again in the thread.";
 
 /**
@@ -157,7 +157,7 @@ export function settleChannelReplies(byChannel, { runs = [], streaming = new Set
         message = { ...message, body: replyWithoutReceipts(message.body, [proposal]) || message.body, teamProposal: proposal, updatedAt };
       }
       if (message.status !== "loading") return message;
-      if (run && LIVE_RUN_STATUSES.has(run.status)) return message;
+      if (run && isLiveRunStatus(run.status)) return message;
       const beganAt = Date.parse(message.startedAt || message.createdAt || "");
       if (!run && Number.isFinite(beganAt) && now - beganAt < graceMs) return message;
       changed = true;

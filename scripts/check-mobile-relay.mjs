@@ -102,3 +102,19 @@ for (const relaySupportsGrants of [true, false]) {
   } finally { relay.close(); }
 }
 console.log('PASS relay grants: every approved device gets a standing route after sync, only hashes reach the relay, tokens stay stable, and an older relay without grants still connects.');
+
+// A computer that has not reached the relay since it started still tells an
+// approved phone about the relay it was granted (ADR-0300). Phones replace
+// their routes with the computer's list, so leaving the relay out of one
+// snapshot on Wi-Fi cost them their only way back from anywhere else.
+{
+  const { phoneRoutes } = await import('../server/mobile/controller.mjs');
+  const roomID = 'a'.repeat(64), token = 'b'.repeat(64), origin = 'https://squad.autohand.ai', local = { kind: 'local', endpoint: 'http://10.0.0.5:29323', connected: true };
+  const granted = { kind: 'relay', endpoint: `${origin}/mobile/${roomID}`, relayToken: token };
+  const grants = { relayGrant: (id, room) => (room === roomID ? token : undefined), lastRelayGrant: () => ({ roomID, token }) };
+  assert.deepEqual(phoneRoutes('phone', { routes: [local], relayOn: true, relayOrigin: origin, grants }), [{ kind: 'local', endpoint: local.endpoint }, { ...granted, connected: false }], 'not connected yet: the saved grant is listed, marked');
+  assert.deepEqual(phoneRoutes('phone', { routes: [local, { kind: 'relay', endpoint: granted.endpoint, connected: true, roomID }], relayOn: true, relayOrigin: origin, grants }), [{ kind: 'local', endpoint: local.endpoint }, granted], 'connected: listed once');
+  assert.deepEqual(phoneRoutes('phone', { routes: [local], relayOn: false, relayOrigin: origin, grants }), [{ kind: 'local', endpoint: local.endpoint }], 'turned off: not listed');
+  assert.deepEqual(phoneRoutes('phone', { routes: [local], relayOn: true, relayOrigin: origin, grants: { ...grants, lastRelayGrant: () => undefined } }), [{ kind: 'local', endpoint: local.endpoint }], 'never granted: nothing to list');
+  console.log('PASS relay routes: a phone with a saved grant is told about the relay before it reconnects, never when it is off or was never granted.');
+}

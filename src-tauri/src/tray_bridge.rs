@@ -50,6 +50,7 @@ fn get(
     let response = client
         .get(bridge_api_url(base, path).ok()?)
         .header("x-squad-context", &context.generation)
+        .header("x-squad-owner", crate::owner_key::owner_header())
         .send()
         .ok()?
         .error_for_status()

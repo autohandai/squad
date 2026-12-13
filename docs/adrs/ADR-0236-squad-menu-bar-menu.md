@@ -129,3 +129,25 @@ looked full.
   `desktop_tray` tests for every row state, `cargo build --release`, and the
   ignored `tray_art_writes_previews` test, whose PNGs and `menu.json` were
   composed into light and dark mocks and inspected.
+
+## Keep an open Mac menu stable in 0.1.28
+
+Issue #101 reported a menu closing at refresh time. Moving the work to the
+main thread alone still permits a swap while AppKit tracks a selection.
+Queue ordinary replacements in the default run-loop mode, keeping the
+newest snapshot only. Revoking account access still clears the menu at
+once. The visible counts can be one refresh behind until the menu closes.
+
+The native `tracking_defers_and_coalesces_menu_swaps` test pumps the AppKit
+tracking mode through three updates, then the default mode. Only the third
+snapshot was applied. This checks scheduling, without simulating a physical
+menu click in the installed app.
+
+## Share the deferral with the standalone tray
+
+The separate `daemon/src/native_tray.rs` refreshes every two seconds and
+could still replace the native menu on a timer. Put the run-loop helper
+and its native test in the shared runtime. Change the standalone tray's
+account action with its visible menu so the two stay in step. The pending
+snapshot retains the current tray until AppKit returns to its default mode.
+Other platforms still update immediately.

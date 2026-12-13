@@ -1,0 +1,306 @@
+{
+  "e2e/artifacts.spec.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-agent-sdk.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-app-info.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-apple-signing.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-attachments.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-ci-coverage.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "read: names child_process in a pattern; reads files and starts nothing"
+  },
+  "scripts/check-computer-use-bridge.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-computer-use-download.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-computer-use-tcc.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-computer-use.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-connectors.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-control-plane.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-desktop-cargo-output.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-desktop-updates.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-dictation.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-git.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-hermetic.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "read: the caller environment goes to the decoy control and to a victim script that uses spawnBridge; both run only decoys in a temp folder"
+  },
+  "scripts/check-hooks.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-import-sources.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-installed-mcp.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-installed-runtime-proof.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-legacy-recovery.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-macos-notarization.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "Uses codesign, hdiutil and a local ad hoc bundle to verify packaging. Apple submissions use a stub. No agent engine runs."
+  },
+  "scripts/check-member-files.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-memory-library.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-memory.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-mobile-icloud.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-mobile-marketplace.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-notifications.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-optional-git-engine.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-owned-backups-browser.mjs": {
+    "why": [
+      "loads engine code in its own process"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-owned-operations.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-owned-remote.mjs": {
+    "why": [
+      "loads engine code in its own process"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-owned-restore.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-owned-windows-proof.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-owned-windows.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-release-workflows.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-squad-recruiting.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-team.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-update-flow.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-vault.mjs": {
+    "why": [
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/check-workspace-scan.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/fetch-autohand-cli.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/fetch-computer-use.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/package-squad-portable.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/package-squad-release.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/resolve-squad-version.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  },
+  "scripts/stage-desktop.mjs": {
+    "why": [
+      "starts programs outside the guard",
+      "gives a program the caller environment"
+    ],
+    "status": "unread"
+  },
+  "scripts/verify-onboarding-flow.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "unread"
+  }
+}

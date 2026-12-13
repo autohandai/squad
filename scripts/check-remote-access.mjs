@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { markdownToTelegramHtml, splitMarkdown, tablesToLines, renderStatus } from "../server/remote-access/format.mjs";
 import { evaluateSender, normalizeState, pairingCodeFrom, publicStatus, shouldNotifyFinished, unpaired } from "../server/remote-access/pairing.mjs";
 import { reconcileRemoteTurns, remoteAccessDetail, remoteTurnMessages } from "../src/lib/remote-access.js";
+import { spawnBridge } from './lib/hermetic.mjs';
 
 const rootDir = resolve(new URL("..", import.meta.url).pathname);
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
@@ -194,10 +195,9 @@ async function stopBridge() {
   if (bridge.exitCode === null) { bridge.kill("SIGKILL"); await exited; }
 }
 async function startBridge() {
-  bridge = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
+  bridge = await spawnBridge(directory, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
     cwd: rootDir,
     env: {
-      ...process.env,
       ...ownership.env,
       AUTOHAND_SQUAD_HOME: serviceRoot,
       AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"),

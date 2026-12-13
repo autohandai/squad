@@ -23,7 +23,7 @@ Install these before working in the repo:
 
 - Node.js 22.13 LTS or 24+ and Bun 1.3.13 for the web app, scripts, and local
   bridge.
-- Rust 1.90 or newer with Cargo and `rustfmt` for the standalone runtime.
+- Rust 1.92 or newer with Cargo and `rustfmt` for the standalone runtime.
 - The Autohand CLI on your `PATH` when testing real chat, run, terminal, or
   squad-member execution flows.
 - A GitHub account and a fork of `autohandai/squad` when contributing through a
@@ -345,6 +345,12 @@ routes are listed in `README.md`. When changing release behavior, also review
 `docs/release.md`.
 
 ## Troubleshooting
+
+For missing history, a full window cache or a save warning, see
+[storage and recovery](docs/storage-and-recovery.md). Check the selected
+Squad and preserve any pending draft before clearing browser data.
+To reproduce safely, `bun run check:storage-full:browser` and
+`bun run check:channel-history:browser` use isolated local data.
 
 If port `19821` is busy, stop the existing stack first:
 

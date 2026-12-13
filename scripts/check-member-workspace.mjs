@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { initialAgents } from '../src/data.js';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
+import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 
 await mkdir('.codex-artifacts/reliability', { recursive: true });
 const directory = await mkdtemp(join(process.cwd(), '.codex-artifacts/reliability/workspace-'));
@@ -10,18 +10,17 @@ const first = join(directory, 'first');
 const second = join(directory, 'second');
 const picked = join(directory, 'picked');
 await Promise.all([first, second, picked].map(path => mkdir(path)));
-const member = { ...initialAgents[0], name: 'Workspace member', workspace: first, projects: [{ path: first }, { path: second }], skills: [] };
+// No demo roster is shipped (f437a126), so the check brings its own member.
+const member = { id: 'asq_workspace_fixture', name: 'Workspace member', role: 'Developer', status: 'online', permissions: {}, memory: [], harness: { id: 'autohand' }, modelAssignment: { mode: 'inherit' }, workspace: first, projects: [{ path: first }, { path: second }], skills: [] };
 const bridge = await startBridge();
 let browser;
 try {
   browser = await startBrowser();
+  // Members and settings live in the signed-in owner's storage (da55919a); an
+  // unscoped key is never read back, so the member is registered with the bridge.
+  const context = await seedOwnedBrowserFixture(bridge, browser, { members: [member] });
+  const ownedAgents = `autohandSquad.owner.v1.${context.storageKey}.${encodeURIComponent('autohandSquad.v1.agents')}`;
   await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
-    if (!sessionStorage.getItem('workspace.seeded')) {
-      localStorage.setItem('autohandSquad.v1.agents', ${JSON.stringify(JSON.stringify([member]))});
-      localStorage.setItem('autohandSquad.v1.removedAgents', ${JSON.stringify(JSON.stringify(initialAgents.slice(1).map(agent => agent.id)))});
-      localStorage.setItem('autohandSquad.v1.onboarding', '{"version":1,"status":"skipped"}');
-      sessionStorage.setItem('workspace.seeded','true');
-    }
     const original = window.fetch.bind(window);
     window.fetch = async (input, options) => {
       const path = new URL(typeof input === 'string' ? input : input.url, location.origin).pathname;
@@ -34,7 +33,7 @@ try {
   const route = bridge.origin + '/conversations/new?member=' + member.id;
   await browser.navigate(route);
   const open = () => browser.evaluate(`document.querySelector('button[aria-label^="Workspace for Workspace member:"]').click()`);
-  const active = () => browser.evaluate(`JSON.parse(localStorage.getItem('autohandSquad.v1.agents')).find(member=>member.id===${JSON.stringify(member.id)}).workspace`);
+  const active = () => browser.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(ownedAgents)})).find(member=>member.id===${JSON.stringify(member.id)}).workspace`);
   await until(() => browser.evaluate(`!!document.querySelector('button[aria-label^="Workspace for Workspace member:"]')`), 'one workspace control');
   assert.equal(await browser.evaluate(`document.querySelectorAll('button[aria-label="Add workspace"]').length`), 0, 'No separate add-workspace control remains');
   await open();
@@ -68,7 +67,7 @@ try {
   await browser.click('Choose another folder…');
   await until(async () => await active() === picked, 'native selection applies immediately');
   await until(() => browser.evaluate(`!document.querySelector('[data-slot="popover-content"][aria-label="Working folder"]')`), 'picker closes after choosing another folder');
-  assert.equal(await browser.evaluate(`JSON.parse(localStorage.getItem('autohandSquad.v1.agents'))[0].projects.filter(project=>project.path===${JSON.stringify(picked)}).length`), 1);
+  assert.equal(await browser.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(ownedAgents)}))[0].projects.filter(project=>project.path===${JSON.stringify(picked)}).length`), 1);
   await browser.fill('textarea', 'Inspect this workspace');
   await browser.evaluate(`document.querySelector('textarea').closest('form').requestSubmit()`);
   await until(() => browser.evaluate(`!!sessionStorage.getItem('workspace.launch')`), 'launch receipt');

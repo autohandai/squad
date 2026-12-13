@@ -22,6 +22,9 @@ import { execFileSync } from 'node:child_process';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
 import { replyFailure } from '../server/sdk-events.mjs';
 import { parseCodexConfig } from '../server/harness/codex.mjs';
+import { requireLiveOptIn } from './lib/live-opt-in.mjs';
+
+requireLiveOptIn('check-first-run-live');
 
 const source = process.env.SQUAD_LIVE_CONFIG || process.env.AUTOHAND_USER_CONFIG_PATH || join(process.env.AUTOHAND_HOME || join(homedir(), '.autohand'), 'config.json');
 const original = JSON.parse(await readFile(source, 'utf8'));

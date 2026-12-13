@@ -19,7 +19,7 @@ export function introductionFor(agent, copy = {}) {
   const source = agent && typeof agent === "object" ? agent : {};
   const name = text(source.name) || "This member";
   const role = text(source.role) || copy.squadMember || "squad member";
-  const project = folderName(source.workspace);
+  const project = folderName(source.workspace || source.projects?.[0]?.path);
   const skills = (Array.isArray(source.skills) ? source.skills : []).map(readable).filter(Boolean).slice(0, 3);
   const purpose = asMemberSpeech(source.brainCard?.purpose, copy) || asMemberSpeech(source.description, copy);
   const escalation = asMemberSpeech(firstSentence(text(source.brainCard?.escalationRules)), copy);

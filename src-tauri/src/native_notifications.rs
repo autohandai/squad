@@ -470,6 +470,7 @@ mod macos {
                         .expect("fixed notification path"),
                 )
                 .header("x-squad-context", &owned.generation)
+                .header("x-squad-owner", crate::owner_key::owner_header())
                 .send()
             else {
                 continue;
@@ -553,6 +554,7 @@ mod macos {
                             .expect("fixed notification path"),
                     )
                     .header("x-squad-context", &owned.generation)
+                    .header("x-squad-owner", crate::owner_key::owner_header())
                     .json(&acknowledgement)
                     .send();
             }

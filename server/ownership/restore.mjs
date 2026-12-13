@@ -180,7 +180,7 @@ export function planRestore(input, { owner, staged }) {
     for(const meta of Object.values(obj(source.extensions[NS]?.memoryLibrary?.metadata)))curation(meta);
     const id=memberIds.get(source.id),extension=obj(source.extensions[NS]),home=join(staged.appRoot,'agents',id),workspaces=workspaceFor(source,extension);
     const reconstructedMemories=new Map();
-    const profile=stampOwnedProfile({...pick(source.profile,contentFields),id,profileRevision:1,status:'paused',workspace:workspaces.get(source.profile.workspace)||'',
+    const profile=stampOwnedProfile({...pick(source.profile,contentFields),id,profileRevision:1,status:'paused',workspace:workspaces.get(source.profile.workspace)||workspaces.values().next().value||'',
       projects:[...workspaces.values()].map(path=>({path,name:path.split(/[\\/]/).at(-1)})),permissions:{builtInPolicies:{squad_create_channel:'ask',squad_schedule:'ask'},mcp:'ask'},
       skills:source.skills.map(skill=>String(skill.id||'')).filter(value=>/^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,199}$/.test(value)&&!value.split('/').includes('..')),
       harness:pick(source.profile.harness,['id','model'])},owner);

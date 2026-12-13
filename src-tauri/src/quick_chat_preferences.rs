@@ -170,6 +170,7 @@ pub(crate) fn fetch_usage(
             client
                 .get(quick_chat::bridge_api_url(base, "/api/harnesses/usage?refresh=1").ok()?)
                 .header("x-squad-context", &context.generation)
+                .header("x-squad-owner", crate::owner_key::owner_header())
                 .send()
                 .ok()
         })

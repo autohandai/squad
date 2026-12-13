@@ -118,6 +118,10 @@ frames contain ciphertext and routing IDs, not Autohand credentials or keys.
 The relay has no durable message queue: at most sixteen pending requests,
 twenty approved phones and 25 seconds per response. Reconnect does not replay
 work. The computer's durable receipt and canonical queue own deduplication.
+For a manual control-plane migration from this directory, use
+`npx wrangler d1 migrations apply squad-control-plane --remote -c wrangler.migrations.json`.
+Confirm the account and target before applying remote migrations.
+
 Apply migration `0003_mobile_relays.sql` before deploying the SQLite export.
 See [phone protocol and verification](../../docs/integration/mobile-companion.md)
 and [ADR-0212](../../docs/adrs/ADR-0212-outbound-encrypted-phone-relay.md).

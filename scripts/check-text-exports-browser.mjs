@@ -10,7 +10,7 @@ const bridge=await startBridge({development:process.env.AUTOHAND_CHECK_PRODUCTIO
  return {AUTOHAND_AGENT_SDK_ENTRY:sdk,AUTOHAND_AGENT_SDK_DIR:directory};
 }});
 let browser;
-const agent={id:'export-fixture',name:'Export Bird',role:'Assistant',status:'online',workspace:bridge.directory,projects:[{path:bridge.directory}],harness:{id:'autohand'}};
+const agent={id:'export-fixture',name:'Export Bird',role:'Assistant',status:'online',workspace:bridge.project,projects:[{path:bridge.project}],harness:{id:'autohand'}};
 const at=new Date().toISOString();
 const messages=[{id:'export-q',role:'user',body:'Keep the exact café 🐦 text.',status:'complete',createdAt:at},{id:'export-a',role:'agent',body:'The report is ready.\n\n## Evidence\n\nExact café 🐦 bytes.',status:'complete',createdAt:at}];
 try{
@@ -19,7 +19,7 @@ try{
  await browser.send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
  if(owned) await owned.seedOwnedBrowserFixture(bridge,browser,{members:[agent],messages:{[agent.id]:messages}});
  else await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.origin===${JSON.stringify(bridge.origin)}){localStorage.setItem('autohandSquad.v1.onboarding',JSON.stringify({version:1,status:'skipped'}));localStorage.setItem('autohandSquad.v1.agents',${JSON.stringify(JSON.stringify([agent]))});localStorage.setItem('autohandSquad.v1.messages',${JSON.stringify(JSON.stringify({[agent.id]:messages}))});}`});
- const channel=(await bridge.api('/api/channels','POST',{id:'export-channel',name:'export-channel',memberIds:[agent.id],projects:[{path:bridge.directory}]})).data;
+ const channel=(await bridge.api('/api/channels','POST',{id:'export-channel',name:'export-channel',memberIds:[agent.id],projects:[{path:bridge.project}]})).data;
  const state=(await bridge.api('/api/channels')).data;
  await bridge.api('/api/channels','PUT',{...state,threads:[{id:'export-thread',channelId:channel.id,parentMessageId:'export-root',title:'Export exact text',createdAt:at}],messages:[{...messages[0],id:'export-root',channelId:channel.id,threadId:'export-thread'},{...messages[1],channelId:channel.id,threadId:'export-thread',parentMessageId:'export-root',agentId:agent.id}]});
  await browser.navigate(bridge.origin+'/conversations/new?member='+agent.id);

@@ -19,6 +19,7 @@ const collapse = (body) => String(body || "").replace(/\s+/g, " ").trim();
 const SAME_TURN_MS = 2 * 60 * 1000;
 function sameQuestion(local, incoming) {
   if (local?.role !== "user" || incoming?.role !== "user") return false;
+  if (local.requestId && incoming.requestId && local.requestId !== incoming.requestId) return false;
   const a = at(local);
   const b = at(incoming);
   if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a - b) > SAME_TURN_MS) return false;

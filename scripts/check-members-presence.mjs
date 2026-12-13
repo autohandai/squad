@@ -11,7 +11,8 @@ import { join } from "node:path";
 
 import { derivePresence, liveRunsForMember, PRESENCE_STATES } from "../server/members/presence.mjs";
 import { handle, stopMember } from "../server/routes/members.route.mjs";
-import { PRESENCE_ORDER, presenceDescription, presenceFor, presenceMeta, presenceOrder } from "../src/lib/presence-states.js";
+import { PRESENCE_ORDER, presenceDescription, presenceFor, presenceMeta, presenceOrder, sendingPresence } from "../src/lib/presence-states.js";
+import { presenceFromMessages } from "../src/lib/presence.js";
 
 const now = Date.parse("2026-09-26T10:00:00.000Z");
 const iso = (ms) => new Date(ms).toISOString();
@@ -285,6 +286,18 @@ try {
   assert.equal(empty.status, 400, "blank id is rejected");
 } finally {
   await rm(stateDir, { recursive: true, force: true });
+}
+
+// --- presence through reachability (ADR-0018 class; review top ten #8) ---
+{
+  const agents = [{ id: "eva", name: "Eva" }];
+  const typing = [{ role: "agent", status: "loading", agentId: "eva", body: "Half a reply", updatedAt: iso(now - 60_000) }];
+  assert.equal(presenceFromMessages(typing, agents, now).length, 1, "a live channel reply reads as typing");
+  assert.deepEqual(presenceFromMessages(typing, agents, now, { bridgeReachable: false }), [], "with the bridge unreachable nobody is typing: the dots read Unknown, and the line must agree");
+  const unknown = presenceFor("eva", { eva: { state: "working" } }, { bridgeReachable: false });
+  assert.equal(sendingPresence(unknown, true).state, "unknown", "a chat still sending does not override Unknown");
+  assert.equal(sendingPresence({ state: "online" }, true).state, "working", "a chat sending reads as working");
+  assert.equal(sendingPresence({ state: "idle" }, false).state, "idle");
 }
 
 console.log("members presence checks passed");

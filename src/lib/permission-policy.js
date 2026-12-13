@@ -615,3 +615,45 @@ export function withConnectors(permissions = {}, on) {
     [key, override?.modes ? { ...override, modes: { ...override.modes, "mcp.connectors": mode } } : override]));
   return { ...permissions, modes: { ...(permissions?.modes || {}), "mcp.connectors": mode }, workspaceOverrides: overrides };
 }
+
+export const DEFAULT_SENSITIVE_PATHS = [
+  ".env",
+  ".env.*",
+  ".git/config",
+  ".npmrc",
+  "~/.ssh/*",
+  "~/.aws/*",
+  "~/.kube/config",
+  "~/.docker/config.json",
+  "*.pem",
+  "*.key",
+  ".autohand/secrets/*",
+];
+
+export function capabilityModesForRank(ids, rank) {
+  const modes = Object.fromEntries(ids.map((id) => [id, "block"]));
+  const setMode = (toolIds, mode) => {
+    for (const toolId of toolIds) {
+      if (Object.prototype.hasOwnProperty.call(modes, toolId)) {
+        modes[toolId] = mode;
+      }
+    }
+  };
+
+  if (rank >= 3) {
+    setMode(["shell.read", "file.read", "search.text", "browser.local"], "allow");
+    setMode(["shell.dev", "web.fetch", "mcp.connectors"], "ask");
+  }
+
+  if (rank >= 4) {
+    setMode(["shell.dev", "patch.apply"], "allow");
+    setMode(["shell.package", "shell.git_write", "workspace.outside", "web.fetch", "github.remote", "mcp.connectors"], "ask");
+  }
+
+  if (rank >= 5) {
+    setMode(["github.remote", "shell.git_write"], "ask");
+  }
+
+  setMode(["shell.destructive"], "block");
+  return modes;
+}

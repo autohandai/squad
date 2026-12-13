@@ -22,6 +22,9 @@ const chief = {
   },
 };
 
+assert.match(introductionFor({ ...chief, workspace: "", projects: [{ path: "/work/roster" }] }), /on roster\./);
+assert.match(introductionFor({ ...chief, workspace: "/work/new", projects: [{ path: "/work/old" }] }), /on new\./);
+
 // --- what it says ----------------------------------------------------------
 
 {

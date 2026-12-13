@@ -66,3 +66,27 @@ is not selected in these locks, has a newer compiler requirement.
 With tao 0.37.2 and tray-icon 0.26.1 combined, the same locked daemon
 all-target check also passes on Rust 1.90/macOS ARM. The desktop graph keeps
 both tao versions where required by the two native packages.
+
+## Move both native packages to Rust 1.92 in 0.1.28
+
+The three alerts on the base branch concerned [glib in both lockfiles](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)
+and [cookie in the desktop lockfile](https://github.com/advisories/GHSA-8wcq-xq25-7fhm).
+A targeted Cargo update could select cookie 0.18.3. Both dry runs of
+`cargo update -p glib --precise 0.20.0 --dry-run` failed. GTK 0.18.2
+requires glib 0.18. The daemon reached GTK through tao and the desktop
+through Tauri. The package manifests reported by `cargo info --verbose`
+for Tauri 2.13.1, tao 0.38, tray-icon 0.27 and GTK 0.19 require Rust 1.92.
+
+Upgrade the two graphs together and keep GTK on Linux. The resolved
+lockfiles select glib 0.22.11. The desktop also selects cookie 0.18.3.
+Keep CI on the declared minimum and adapt the tray callback to the new
+shared handler type. This requires a compiler upgrade for contributors on
+1.90 or 1.91. The first successful Mac builds alone cannot establish Linux
+or Windows compatibility. The platform jobs still need to pass.
+
+Run 49162884013 exposed a difference between the two tray APIs. Tauri
+accepts `icon_templated` everywhere and falls back to a regular icon.
+The standalone tray's `with_icon_templated` method exists only on macOS.
+Using a boolean to choose it still made rustc resolve the method on
+Linux and Windows (E0599). Compile the template call only for macOS and keep the
+product icon and title on other systems.

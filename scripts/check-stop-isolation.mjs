@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { startBridge, stop, until } from './lib/reliability-browser.mjs';
+import { runHermetic } from './lib/hermetic.mjs';
 
 const candidate = resolve(process.env.SQUAD_TEST_CLI || join('daemon', 'target', 'debug', process.platform === 'win32' ? 'squad.exe' : 'squad'));
 const binaryDir = await mkdtemp(join(tmpdir(), 'squad-stop-binary-'));
@@ -23,13 +24,12 @@ async function stopFixture(fixture) {
   const state=join(fixture.directory,'squad');
   await writeFile(join(state,'config.json'),JSON.stringify({host:'127.0.0.1',port:await freePort(),openUrl:fixture.origin,telemetryPolicy:'disabled'}));
   await writeFile(join(state,'web-server.json'),JSON.stringify({pid:health.pid,host:'127.0.0.1',port:Number(new URL(fixture.origin).port),url:fixture.origin,serverPath:join(process.cwd(),'server.mjs'),dev:false,startedAt:health.startedAt}));
-  const child = spawn(cli, ['stop'], { cwd: process.cwd(), env: { ...process.env, AUTOHAND_SQUAD_HOME: state, AUTOHAND_HOME: join(fixture.directory, 'autohand'), AUTOHAND_SQUAD_APP_STATE_DIR: join(fixture.directory, 'app'), AUTOHAND_USER_CONFIG_PATH: join(fixture.directory, 'config.json'), AUTOHAND_SQUAD_WEB_SERVER: join(process.cwd(), 'server.mjs'), AUTOHAND_SQUAD_NODE: process.execPath }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let output = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  child.stderr.on('data', chunk => { output += chunk; });
-  const code = await new Promise((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
-  assert.equal(code, 0, output);
-  return output;
+  // Run from the bridge's own folder, inside the guard: `squad stop` had the caller's environment (ADR-0302).
+  const own = join(fixture.directory, 'bin', basename(cli));
+  await mkdir(join(fixture.directory, 'bin'), { recursive: true });
+  await copyFile(cli, own); await chmod(own, 0o755);
+  const { stdout, stderr } = await runHermetic(fixture.directory, own, ['stop'], { cwd: process.cwd(), timeout: 60_000, env: { AUTOHAND_SQUAD_HOME: state, AUTOHAND_HOME: join(fixture.directory, 'autohand'), AUTOHAND_SQUAD_APP_STATE_DIR: join(fixture.directory, 'app'), AUTOHAND_USER_CONFIG_PATH: join(fixture.directory, 'config.json'), AUTOHAND_SQUAD_WEB_SERVER: join(process.cwd(), 'server.mjs'), AUTOHAND_SQUAD_NODE: process.execPath } });
+  return stdout + stderr;
 }
 let a, b, member, ownedChild, held;
 try {

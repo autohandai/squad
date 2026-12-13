@@ -4,7 +4,9 @@ import { Button } from "@/components/ui/button";
 import { StartupScreen } from "@/components/shell/StartupScreen";
 import { activateOwnership, invalidateOwnership } from "@/lib/ownership-client";
 import { ownedLocalStorage } from "@/lib/owned-storage";
+import { reconcileConversations } from "@/lib/conversation-drafts";
 import { withCachedMemberViews } from "@/lib/member-menus";
+import { ownershipStep } from "@/lib/ownership-boot";
 import { OwnedSquadView } from "./OwnedSquadView";
 import { SquadOwnerSwitcher, SquadOwnershipContext } from "./SquadOwnerSwitcher";
 
@@ -16,6 +18,7 @@ async function request(path, context, init = {}) {
 }
 
 export function OwnershipBootstrap({ children }) {
+  const initialData = useRef(null);
   const [context, setContext] = useState(null);
   const [error, setError] = useState('');
   const [owners, setOwners] = useState([]);
@@ -47,7 +50,7 @@ export function OwnershipBootstrap({ children }) {
       if (nativeGeneration.current && next.generation !== nativeGeneration.current) {
         reloading = true; invalidateOwnership(); setContext({ state: 'expired_native' }); return;
       }
-      if (mounted.current && (leaving || next.generation !== mounted.current.generation || next.state !== 'ready' || next.storageKey !== mounted.current.storageKey)) { leave(next); return; }
+      if (mounted.current && ownershipStep(mounted.current, { type: 'answer', next }, { leaving }) === 'leave') { leave(next); return; }
       current.current = next;
       if (next.state === 'ready' && !mounted.current) {
         const state = window.history.state;
@@ -70,26 +73,17 @@ export function OwnershipBootstrap({ children }) {
           const members = withCachedMemberViews(Object.entries(snapshot.agentChannelAccess || {}).filter(([id, access]) => id !== 'squad-designer' && access?.agent && !access.removed)
             .map(([id, access]) => ({ ...access.agent, id, ownership: next.owner })), cachedMemberViews);
           ownedLocalStorage.setItem('autohandSquad.v1.agents', JSON.stringify(members));
-          const cachedMessages=ownedLocalStorage.getItem('autohandSquad.v1.messages');
-          const cachedRevision=ownedLocalStorage.getItem('autohandSquad.v1.browserRevision');
-          // Reload can beat the current conversation's debounced save. Recover
-          // that exact owner/dataset draft only if its last verified revision
-          // still matches. A different window's newer state always wins CAS.
-          if(cachedMessages&&cachedMessages!=='{}'&&cachedMessages!==JSON.stringify(browser.messagesByAgent||{})&&cachedRevision!==null&&/^\d+$/.test(cachedRevision)&&Number(cachedRevision)===(browser.revision||0)) {
-            try {
-              const draft=JSON.parse(cachedMessages),known=new Set(members.map(member=>member.id));
-              if(draft&&typeof draft==='object'&&!Array.isArray(draft)&&Object.keys(draft).every(id=>known.has(id))) {
-                const saved=await request('/api/owned/browser-state',next,{method:'PUT',body:JSON.stringify({baseRevision:browser.revision||0,messagesByAgent:draft})});
-                browser={...browser,messagesByAgent:draft,revision:saved.revision};
-              }
-            } catch { /* A conflict or failed save preserves the scoped draft below. */ }
-            if(disposed||reloading||current.current?.generation!==next.generation)return;
-          }
-          const canonicalMessages=JSON.stringify(browser.messagesByAgent||{});
-          if(cachedMessages&&cachedMessages!==canonicalMessages&&cachedMessages!=='{}')ownedLocalStorage.setItem('autohandSquad.v1.browserDraftRecovery',cachedMessages);
-          ownedLocalStorage.setItem('autohandSquad.v1.messages',canonicalMessages);
-          ownedLocalStorage.setItem('autohandSquad.v1.browserRevision', String(browser.revision || 0));
+          browser = await reconcileConversations(ownedLocalStorage, {
+            browser, memberIds: members.map(member => member.id),
+            save: body => request('/api/owned/browser-state', next, { method: 'PUT', body: JSON.stringify(body) }),
+            stopped: () => disposed || reloading || current.current?.generation !== next.generation,
+          });
+          if (!browser) return;
           if (Array.isArray(snapshot.channels)) ownedLocalStorage.setItem('autohandSquad.v1.channels', JSON.stringify(snapshot.channels));
+          // Hand the two verified responses directly to the window. A second
+          // channel download and a JSON round trip through localStorage used
+          // to run before this same message history became usable.
+          initialData.current = { snapshot, browser };
           hydrated = true; hydrating = false; setError(''); setContext(next);
         }).catch(failure => {
           if (disposed || reloading || leaving || current.current?.generation !== next.generation) return;
@@ -105,7 +99,9 @@ export function OwnershipBootstrap({ children }) {
       if (checking || disposed || reloading) return;
       checking = true; const mine = ++sequence;
       try { const next = await request('/api/ownership/context'); if (mine === sequence) apply(next); }
-      catch (failure) { if (!disposed && mine === sequence) { if (mounted.current) leave(); else setError(failure.message || 'Connecting to Squad…'); } }
+      // Open, a failed poll is a passing outage: the app stays mounted and
+      // the next answer decides (ADR-0297, ADR-0123).
+      catch (failure) { if (!disposed && mine === sequence && ownershipStep(mounted.current, { type: 'failure' }) === 'show-error') setError(failure.message || 'Connecting to Squad…'); }
       finally { checking = false; }
     };
     refresh.current = load;
@@ -113,8 +109,9 @@ export function OwnershipBootstrap({ children }) {
     let events;
     if (typeof EventSource === 'function') {
       events = new EventSource('/api/ownership/events');
-      events.onmessage = event => { try { ++sequence; apply(JSON.parse(event.data)); } catch { if (mounted.current) leave(); } };
-      events.onerror = () => { if (mounted.current) leave(); else void load(); };
+      events.onmessage = event => { try { ++sequence; apply(JSON.parse(event.data)); } catch { if (ownershipStep(mounted.current, { type: 'malformed' }) === 'leave') leave(); } };
+      // EventSource reconnects on its own; the 1 s poll covers the gap.
+      events.onerror = () => { if (ownershipStep(mounted.current, { type: 'stream-error' }) === 'poll') void load(); };
     }
     // The broker pushes every context change on the stream above, so while it
     // is open the poll is only a safety net (ADR-0322: it was 60 requests a
@@ -156,7 +153,7 @@ export function OwnershipBootstrap({ children }) {
   </main></div>;
   // Ownership is shown inside the app (sidebar header, read-only page), never
   // as a window-wide strip: that strip sat under the macOS traffic lights.
-  if (context?.state === 'ready') return <SquadOwnershipContext.Provider value={context}>{context.canWrite ? children : <OwnedSquadView context={context} />}</SquadOwnershipContext.Provider>;
+  if (context?.state === 'ready') return <SquadOwnershipContext.Provider value={context}>{context.canWrite ? children(initialData) : <OwnedSquadView context={context} />}</SquadOwnershipContext.Provider>;
   if (context?.state === 'expired_native') return <main className="flex min-h-[100svh] items-center justify-center bg-background p-6 text-sm text-muted-foreground">The selected Squad changed. Reopen Quick Chat from the menu bar.</main>;
   if (context?.state === 'signed_out') return <SignInGate account={{ signedIn: false }}
     startLogin={(options) => request('/api/harnesses/login', current.current, { method: 'POST', body: JSON.stringify({ id: 'autohand', ...(options?.provider ? { provider: options.provider } : {}) }) })}
