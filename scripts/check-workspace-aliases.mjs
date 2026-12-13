@@ -1,29 +1,30 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { startBridge } from "./lib/reliability-browser.mjs";
 import { readSkillPackage } from "../server/skills/local.mjs";
 
-const artifactRoot = join(homedir(), ".codex", "artifacts");
-await mkdir(artifactRoot, { recursive: true });
-const scratch = await mkdtemp(join(artifactRoot, "squad-workspace-alias-"));
-const outside = await mkdtemp(join(tmpdir(), "squad-workspace-outside-"));
-const target = join(scratch, "project");
-const alias = join(scratch, "project-alias");
-const outsideAlias = join(scratch, "outside-alias");
+// Inside the bridge's HOME, which is the check's own folder (ADR-0302); it used
+// to be made in the person's ~/.codex.
+let scratch, target, alias, outsideAlias, skill;
+const outside = await realpath(await mkdtemp(join(tmpdir(), "squad-workspace-outside-")));
 const outsideProject = join(outside, "project");
-const skill = join(target, ".agents", "skills", "alias-workspace-fixture");
 const linkType = process.platform === "win32" ? "junction" : "dir";
 let bridge;
 try {
-  await mkdir(skill, { recursive: true });
-  await writeFile(join(skill, "SKILL.md"), "---\nname: alias-workspace-fixture\ndescription: Controlled alias regression.\n---\nUse this fixture only.\n");
-  await symlink(target, alias, linkType);
   await mkdir(outsideProject);
-  await symlink(outside, outsideAlias, linkType);
   bridge = await startBridge({ development: false, prepare: async directory => {
+    scratch = join(directory, "workspace-alias");
+    target = join(scratch, "project");
+    alias = join(scratch, "project-alias");
+    outsideAlias = join(scratch, "outside-alias");
+    skill = join(target, ".agents", "skills", "alias-workspace-fixture");
+    await mkdir(skill, { recursive: true });
+    await writeFile(join(skill, "SKILL.md"), "---\nname: alias-workspace-fixture\ndescription: Controlled alias regression.\n---\nUse this fixture only.\n");
+    await symlink(target, alias, linkType);
+    await symlink(outside, outsideAlias, linkType);
     const entry = join(directory, "fixture-sdk.mjs");
     await writeFile(entry, "export class AutohandSDK { async start() {} async *streamPrompt() { yield {type:'message_end',content:'Controlled alias workspace reached the engine.'}; } async close() {} async interrupt() {} }\n");
     const registry = join(directory, "catalog");
@@ -68,6 +69,5 @@ try {
   console.log("PASS workspace aliases inside the home provision and execute, retain their saved locator and identity, reject outside-home targets, and keep skill-package symlinks refused. Controlled SDK only.");
 } finally {
   await bridge?.close();
-  await rm(scratch, { recursive: true, force: true });
   await rm(outside, { recursive: true, force: true });
 }

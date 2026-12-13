@@ -36,7 +36,7 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
 
       - name: Set up the portable runtime's Node version
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -79,8 +79,14 @@ jobs:
       - name: Check pinned engine starts without implicit Git
         run: bun run check:optional-git-engine
 
+      - name: Check that checks can't reach a real engine (ADR-0302)
+        run: bun run check:hermetic
+
       - name: Check web server syntax
         run: bun run check:server
+
+      - name: Check explicit state machines (ADR-0294 to ADR-0298)
+        run: bun run check:state-machines
 
       - name: Check first-install CLI recovery without a system CLI
         run: bun run check:runtime-bootstrap
@@ -152,6 +158,9 @@ jobs:
           bun run check:mobile
           bun run check:mobile:browser
 
+      - name: Check a direct-message reply outlives its conversation view
+        run: bun run check:state-machines:browser
+
       - name: Check owned backup settings and restore in a browser
         run: bun run check:owned-backups:browser
 
@@ -163,6 +172,7 @@ jobs:
           bun run check:shell-settings:browser
           bun run check:titlebar:browser
           bun run check:setup-guide:browser
+          bun run check:observer-setting:browser
           bun run check:grut:browser
 
       - name: Check MCP member management in the app
@@ -178,6 +188,10 @@ jobs:
           bun run check:chat-continuity:browser
           bun run check:channel-lifecycle:browser
           bun run check:channel-actions:browser
+          bun run check:member-introduction
+          bun run check:channel-transcript
+          node scripts/check-channel-handover-browser.mjs
+          bun run check:channel-history:browser
           bun run check:channel-notifications
           bun run check:team-local-preferences
 
@@ -258,7 +272,7 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
 
       - name: Set up the portable runtime's Node version
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -591,6 +605,12 @@ jobs:
         run: |
           bun run release:package
           bun run release:portable
+
+      # Web checks run the same file on Linux; codesign, hdiutil and the gate's
+      # real refusals need a Mac. No identity or secret is involved (ADR-0307).
+      - name: Check macOS signing and the publication gate
+        if: matrix.os == 'darwin'
+        run: bun run check:macos-notarization
 
       - name: Package portable dry-run archive
         shell: bash

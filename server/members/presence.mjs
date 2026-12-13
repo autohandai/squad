@@ -8,10 +8,10 @@
 
 export const PRESENCE_STATES = ["working", "online", "idle", "offline", "unknown"];
 
-// Mirrors LIVE_RUN_STATUSES / OFFLINE_MEMBER_STATUSES in src/App.jsx and
-// isLiveRun() in server.mjs. Kept as literals here so the module stays free
-// of the monolith.
-const LIVE_RUN_STATUSES = new Set(["queued", "running", "launching"]);
+// Live runs come from src/lib/run-status.js (ADR-0296), as everywhere else.
+// OFFLINE_MEMBER_STATUSES mirrors src/App.jsx.
+import { LIVE_RUN_STATUSES as LIVE_RUN_LIST } from "../../src/lib/run-status.js";
+const LIVE_RUN_STATUSES = new Set(LIVE_RUN_LIST);
 const OFFLINE_MEMBER_STATUSES = new Set(["offline", "archived", "disabled"]);
 
 function memberIdOf(value) {

@@ -126,7 +126,7 @@ export function createPhoneMarketplace({ bridge, cards, canWrite = async () => t
   const read = async path => { try { return await bridge.get(path); } catch (error) { throw failure(error); } };
   const entries = () => (cards ? cards.entries().filter(entry => entry.kind === 'marketplace') : []);
 
-  async function execute(command, parameters, { deviceID = '', requestID = '' } = {}) {
+  async function execute(command, parameters, { deviceID = '', requestID = '', effects = { begin() {}, refused() {} } } = {}) {
     if (command === 'marketplace.home') {
       z.object({}).strict().parse(parameters || {});
       const [home, writable] = await Promise.all([read('/api/marketplace/home'), canWrite().catch(() => false)]);
@@ -162,9 +162,13 @@ export function createPhoneMarketplace({ bridge, cards, canWrite = async () => t
       if (!cards) throw Error('Adding from a phone needs a newer Squad on your computer.');
       if (!await canWrite().catch(() => false)) throw Error('This Squad is read-only for you, so agents can’t be added to it.');
       const { id } = z.object({ id: z.string().regex(LISTING_ID) }).strict().parse(parameters);
+      const cardID = `marketplace:${deviceID}:${requestID || Date.now()}`;
+      // Asked again with the same request (a Retry after a failure): the
+      // request it already made stands, whatever the window did with it since.
+      const made = requestID ? cards.get(cardID) : null;
+      if (made) return { request: requestView({ id: cardID, ...made }) };
       const { agent } = await read(`/api/marketplace/agents/${id}`);
       if (!agent) throw Error('This agent is no longer in the marketplace.');
-      const cardID = `marketplace:${deviceID}:${requestID || Date.now()}`;
       const entry = await cards.set(cardID, {
         kind: 'marketplace', listingId: id, listingKind: agent.kind === 'team' ? 'team' : 'agent', name: text(agent.name, 80),
         version: Number.isInteger(agent.version) ? agent.version : 0, contentHash: String(agent.contentHash || ''),
@@ -237,6 +241,7 @@ export function createPhoneMarketplace({ bridge, cards, canWrite = async () => t
       const agent = await record(value.memberID);
       const previous = value.asNewVersion ? (await mineRows()).find(item => item.name === agent.name && ['published', 'unpublished'].includes(item.status)) : null;
       let result;
+      effects.begin();
       try {
         result = await bridge.post('/api/marketplace/publish', {
           member: agent, skills: value.skills ?? skillNames(agent), includeMemory: value.includeMemory, note: value.note,
@@ -244,7 +249,12 @@ export function createPhoneMarketplace({ bridge, cards, canWrite = async () => t
           listing: { tagline: value.tagline, description: value.description, category: value.category, tags: value.tags },
           ...(previous ? { listingId: previous.id, baseVersion: previous.version } : { owner: value.owner.kind === 'team' && value.owner.id ? { kind: 'team', id: value.owner.id } : { kind: 'user' } }),
         });
-      } catch (error) { throw failure(error); }
+      } catch (error) {
+        // The marketplace answered with a refusal (a version clash, a check
+        // that failed): nothing was published, so Retry may run it again.
+        if (error?.status >= 400 && error.status < 500 && error.status !== 408) effects.refused();
+        throw failure(error);
+      }
       emit('mobile.marketplace.changed');
       return { listing: phoneOwnListing({ ...result.agent, status: 'published' }), updated: Boolean(previous) };
     }

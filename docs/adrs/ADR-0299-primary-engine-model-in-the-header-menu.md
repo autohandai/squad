@@ -1,6 +1,7 @@
 # ADR-0299: The primary engine, model and effort in the header's engine menu
 
-Status: accepted, 2026-11-30. Amends ADR-0231 (fallbacks in the header's
+Status: accepted, 2026-11-30. Decision 10 and the Model Security and remote
+consequences below are superseded by ADR-0301. Amends ADR-0231 (fallbacks in the header's
 engine menu); reuses ADR-0291's revisioned `harness` field and swap rule.
 
 ## Context

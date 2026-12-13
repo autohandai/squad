@@ -97,6 +97,10 @@ identity. macOS notification permissions need the bundle identity; the
 executable's linker signature alone is not enough. An ad-hoc signature is for
 local use and gives no Developer ID trust or notarization. For a native-only
 rebuild after staging, run `node scripts/build-native-shell.mjs --bundles app`.
+The script sets `CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=false`: on macOS
+27 stripped proc-macro dylibs fail to load ("mis-aligned LINKEDIT string
+pool"), so build scripts and macros stay unstripped while the app is still
+stripped. A plain `cargo build --release` in `src-tauri` needs the same.
 
 On macOS the window uses a transparent title bar with the traffic lights over
 the sidebar, and the sidebar is a native vibrancy surface; on Windows it uses

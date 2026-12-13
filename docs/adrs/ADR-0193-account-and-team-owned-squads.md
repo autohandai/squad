@@ -204,3 +204,18 @@ the identity profile to return a photo would remove the dependency on the
 local record; that is a hosted API change and was not made here. Evidence:
 the check failed at that step before the change and passed afterwards,
 including the broken-photo and missing-photo fallbacks.
+
+## Concurrent reads in 0.1.28
+
+A channel-goal browser run showed “Only private ordinary managed files
+can be read” during concurrent saves. We reproduced that error separately
+in `bun run check:owned-data` by renaming a new record over a descriptor
+between open and stat. Its link count fell to zero. This reproduces the
+error without establishing which file the earlier run observed.
+
+Reopen the current path, repeating the owner, directory and file checks.
+After three unsuccessful opens return a retryable error. Never read an
+unlinked file or loosen the single-link requirement. The same fixture
+checks the new revision and refusal of a second link. This can add work
+under contention and cannot guarantee a consistent snapshot across
+different files.

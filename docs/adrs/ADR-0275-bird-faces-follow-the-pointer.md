@@ -145,3 +145,14 @@ members kiwi and tui (painted) and peregrine, secretarybird, spoonbill
 - `check:quick-chat-theme` fails with "main app ready timed out". It fails the
   same way on an untouched checkout of the commit this work started from, so
   it is not from this change, and was left alone.
+
+## Amendment, 2026-12-01: the opening beak is not reachable
+
+ADR-0271 has since painted all 300 birds in Flat, 3D and Clay (counted from
+`INSTALLED_ART` with `paintedAvatarSrc` over `BIRD_IDS`: no bird lacks art in
+any style), so every face that follows the pointer is a picture. Painted faces
+turn and peck, as above; the opening beak (`beak` in `AgentAvatar`, which needs
+an unpainted face) runs on no screen. The code is left as it is until the owner
+decides whether to keep or remove it. The evidence above for drawn faces was
+true of the art on 23 November. `check-face-follow-browser.mjs` now covers the
+painted faces, and its first assertion fails if a bird is ever drawn again.

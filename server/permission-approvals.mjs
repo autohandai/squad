@@ -48,8 +48,14 @@ function summary(pending) {
   };
 }
 
+// How long the engine gets to take a decision (ADR-0161 amendment). It is a
+// local RPC answered at once when healthy; a hung one used to hold the card
+// in "answering" until the turn ended.
+export const PERMISSION_DECISION_MS = 15_000;
+
 export class PermissionApprovals {
-  constructor({ log = () => {}, now = () => new Date().toISOString() } = {}) {
+  constructor({ log = () => {}, now = () => new Date().toISOString(), decisionMs = PERMISSION_DECISION_MS } = {}) {
+    this.decisionMs = decisionMs;
     this.pending = new Map();
     // "Allow for this reply": the CLI's allow_session remembers the exact
     // target (one file path), so six new files asked six more times; a demo
@@ -131,13 +137,20 @@ export class PermissionApprovals {
     if (!pending) throw new PermissionApprovalError("This permission request is no longer waiting; the turn may have ended.", 410);
     const decision = normalizePermissionDecision(value);
     if (!decision) throw new PermissionApprovalError(`Choose one of ${PERMISSION_DECISIONS.join(", ")}.`, 400);
-    this.pending.delete(pending.requestId);
-    if (decision === "allow_session" && pending.runId) this.replyAllows.add(`${pending.runId}:${pending.tool}`);
+    // waiting -> answering -> gone (ADR-0161 amendment). The request leaves only once
+    // the engine has taken the decision: if it refuses, the engine is still
+    // waiting, so the card must still take an answer.
+    if (pending.answering) throw new PermissionApprovalError("This permission request is already being answered.", 409);
+    pending.answering = true;
     try {
-      await pending.sdk.permissionResponse({ requestId: pending.requestId, decision });
+      await withDeadline(pending.sdk.permissionResponse({ requestId: pending.requestId, decision }), this.decisionMs, "The engine");
     } catch (error) {
+      pending.answering = false;
+      if (error?.code === "ENGINE_DEADLINE") throw new PermissionApprovalError(`${error.message}. The request is still waiting; try again.`, 504);
       throw new PermissionApprovalError(`The engine did not take the decision: ${error?.message || error}`, 502);
     }
+    this.pending.delete(pending.requestId);
+    if (decision === "allow_session" && pending.runId) this.replyAllows.add(`${pending.runId}:${pending.tool}`);
     const resolved = { type: "permission_resolved", requestId: pending.requestId, tool: pending.tool, decision, source, timestamp: this.now() };
     pending.send(resolved);
     return { ...summary(pending), decision, source };

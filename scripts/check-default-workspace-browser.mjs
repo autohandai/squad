@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
-import { access, mkdir } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { initialAgents } from '../src/data.js';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
@@ -8,8 +8,8 @@ import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs'
 for (const [theme, width] of [['light', 1440], ['dark', 380]]) {
   let home, browser;
   const bridge = await startBridge({ development: false, prepare: async directory => {
-    home = join(directory, 'home'); await mkdir(home);
-    return { HOME: home, USERPROFILE: home };
+    home = directory; // the bridge's HOME (ADR-0302)
+    return { USERPROFILE: home };
   } });
   try {
     browser = await startBrowser({ disableBackForwardCache: true });
@@ -47,7 +47,7 @@ for (const [theme, width] of [['light', 1440], ['dark', 380]]) {
 {
   let home, browser;
   const bridge = await startBridge({ development: false, prepare: async directory => {
-    home = join(directory, 'home'); await mkdir(home); return { HOME: home, USERPROFILE: home };
+    home = directory; return { USERPROFILE: home };
   } });
   try {
     browser = await startBrowser({ disableBackForwardCache: true });

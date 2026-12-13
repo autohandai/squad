@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
 
 // Controlled model output, real SDK adapter, bridge routes and durable store.
@@ -26,7 +27,8 @@ export class AutohandSDK {
 `);
   return { AUTOHAND_AGENT_SDK_ENTRY: entry, AUTOHAND_AGENT_SDK_DIR: directory };
 } });
-const workspace = process.cwd();
+// Inside the bridge's HOME: a hermetic bridge takes no folder outside it (ADR-0302).
+const workspace = join(bridge.directory, 'workspace');
 const member = (id, policy = 'ask') => ({ id, name: id, role: 'Engineer', projects: [{ path: workspace }], permissions: { builtInPolicies: { squad_create_channel: policy } }, harness: { id: 'autohand' } });
 const peer = member('asq_peer', 'allow');
 const action = (name, extra = {}) => ({ type: 'create_channel', name, members: [peer.name], purpose: 'Inspect the saved workspace together.', ...extra });
@@ -82,8 +84,10 @@ try {
   assert.equal(forged.data.channelActions[0].status, 'failed');
   const missing = await bridge.api('/api/chat', 'POST', launch(allow, 'missing-request', action('missing-work', { members: ['unknown-member'] })));
   assert.equal(missing.data.channelActions[0].status, 'failed');
-  const escaped = await bridge.api('/api/chat', 'POST', launch(allow, 'workspace-request', action('escaped-work'), { workspace: dirname(process.cwd()) }));
-  assert.equal(escaped.data.channelActions[0].status, 'failed');
+  const escaped = await bridge.api('/api/chat', 'POST', launch(allow, 'workspace-request', action('escaped-work'), { workspace: bridge.project }));
+  assert.equal(escaped.success, false, JSON.stringify(escaped));
+  assert.match(escaped.error, /folder|workspace/i);
+  assert.ok(!(await state()).channels.some(c => c.name === 'escaped-work'));
   checked('block, forged action identity, unknown named member and undeclared workspace fail visibly');
 
   const hold = bridge.api('/api/chat', 'POST', launch(allow, 'revocation-request', action('revoked-work'), { prompt: 'WAIT_FOR_RELEASE\nREQUEST:' + JSON.stringify(action('revoked-work')) }));
@@ -181,16 +185,22 @@ try {
   if (process.argv.includes('--browser')) {
     const visible = await bridge.api('/api/chat', 'POST', launch(ask, 'browser-request', action('browser-proposal')));
     browser = await startBrowser();
-    await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!localStorage.getItem('reliability.seeded')) { localStorage.setItem('autohandSquad.v1.onboarding', JSON.stringify({version:1,status:'skipped'})); localStorage.setItem('autohandSquad.v1.agents', JSON.stringify(${JSON.stringify([ask, peer])})); localStorage.setItem('reliability.seeded','true'); }` });
+    await seedOwnedBrowserFixture(bridge, browser, { storage: { 'autohandSquad.v1.agents': JSON.stringify([ask, peer]) } });
+    // Saved as the app saves it: without a patch, an older revision's copy is ignored.
+    const savePolicy = async (policy) => {
+      const agent = member(ask.id, policy);
+      const saved = await bridge.api('/api/members/' + ask.id + '/channel-access', 'PUT', { agent, profilePatch: { permissions: agent.permissions } });
+      assert.equal(saved.data.mode, policy, 'the channel permission is saved');
+    };
     await browser.navigate(bridge.origin + '/squad');
     await until(() => browser.evaluate(`document.querySelector('section[aria-label="Channel proposals"]')?.textContent.includes('browser-proposal')`), 'persisted channel approval UI');
     // Current block takes effect even while the approval remains on screen.
-    await bridge.api('/api/members/' + ask.id + '/channel-access', 'PUT', { agent: member(ask.id, 'block') });
+    await savePolicy('block');
     await browser.click('Approve channel');
     await until(() => browser.evaluate(`document.querySelector('section[aria-label="Channel proposals"] [role="alert"]')?.textContent.includes('blocked')`), 'approval revocation error');
     await browser.screenshot('.codex-artifacts/reliability/agent-channel-proposal.png');
     assert.ok(!(await state()).channels.some(c => c.name === 'browser-proposal'));
-    await bridge.api('/api/members/' + ask.id + '/channel-access', 'PUT', { agent: ask });
+    await savePolicy('ask');
     await browser.click('Approve channel');
     await until(() => browser.evaluate(`!document.querySelector('section[aria-label="Channel proposals"]')`), 'confirmed UI approval');
     const channelId = (await state()).agentChannelActions.find(a => a.id === visible.data.channelActions[0].id).channelId;

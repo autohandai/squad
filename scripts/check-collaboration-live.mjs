@@ -7,6 +7,9 @@ import { roleTemplates } from '../src/lib/member-profiles.js';
 import { builtInPoliciesForRank } from '../src/lib/permission-policy.js';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
 import { hasFileInspection } from './lib/live-collaboration-evidence.mjs';
+import { requireLiveOptIn } from './lib/live-opt-in.mjs';
+
+requireLiveOptIn('check-collaboration-live');
 
 // Explicit provider check. Prepared role roster is seeded in disposable browser
 // state; model replies and API responses are never replaced.

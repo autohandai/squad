@@ -10,7 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Button } from "@/components/ui/button";
 import { QUICK_REACTIONS, reactionName, searchReactions } from "@/lib/reactions";
 import { isNoTextReply, withoutRecoveryNotices } from "@/lib/chat-recovery";
-import { channelReplyIndex, channelThreadSummary, isChannelPlaceholder, normalizeChannelReplyMode } from "@/lib/channel-replies";
+import { channelMessageTime, channelReplyIndex, channelThreadSummary, isChannelPlaceholder, normalizeChannelReplyMode } from "@/lib/channel-replies";
 import { targetChipMemberIds } from "@/lib/channel-mentions";
 import { JumpToLatest } from "@/components/chat/JumpToLatest";
 import { cn } from "@/lib/utils";
@@ -107,7 +107,7 @@ export function ReactionPicker({ onPick, onSetUpFlow, setUpLabel = "Make a react
 }
 
 function timestampOf(message) {
-  const value = Date.parse(message?.createdAt || message?.updatedAt || message?.startedAt || "");
+  const value = Date.parse(channelMessageTime(message));
   return Number.isFinite(value) ? value : 0;
 }
 

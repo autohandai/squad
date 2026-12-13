@@ -20,6 +20,7 @@ import { contextGauge, contextUsageFromUsage } from '../server/queues/context-ga
 import { RESTART_PAUSE_REASON, RESTART_REASON, STOP_PAUSE_REASON } from '../server/queues/store.mjs';
 import { movedQueueIds, queuedItems, reconcileQueueMessages, contextGaugeLabel, contextWarning } from '../src/lib/member-queue.js';
 import { createOwnedBridgeFixture, ownedFixtureHeaders } from './lib/owned-bridge-fixture.mjs';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 // ---------- pure checks ----------
 assert.deepEqual(contextUsageFromUsage({ input_tokens: 4000, cache_creation_input_tokens: 20000, cache_read_input_tokens: 60000, output_tokens: 10, modelUsage: { 'claude-x': { contextWindow: 200000 } } }), { contextTokens: 84000, contextWindow: 200000 }, 'Claude: cache tokens count as context and modelUsage carries the window');
@@ -99,9 +100,9 @@ const queueOf = async (id) => (await api(`/api/queues/${id}`)).data;
 const itemOf = async (id, itemId) => (await queueOf(id)).items.find((item) => item.id === itemId);
 const release = (token) => writeFile(join(directory, `release-${token}`), '');
 async function startBridge() {
-  bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
+  bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
     cwd: rootDir,
-    env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CODEX_HOME: join(directory, 'codex'), OPENAI_API_KEY: 'fixture-only-no-provider', ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
+    env: { ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CODEX_HOME: join(directory, 'codex'), OPENAI_API_KEY: 'fixture-only-no-provider', ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   bridge.stdout.on('data', (d) => { logs += d; }); bridge.stderr.on('data', (d) => { logs += d; });

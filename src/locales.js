@@ -441,6 +441,8 @@ const UI_COPY_BY_LANGUAGE = {
     queueMoveUp: "Move up",
     queueMoveDown: "Move down",
     queueSendNow: "Send now (interrupts the current reply)",
+    queueHeld: "Waiting for Squad",
+    queueSendHeld: "Send waiting",
     queueItemQueued: "Queued",
     queueItemRunning: "Running",
     queueItemDone: "Done",

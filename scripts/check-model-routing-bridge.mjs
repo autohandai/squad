@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {startBridge,until} from './lib/reliability-browser.mjs';
 import {prepareModelRoutingFixture} from './lib/model-routing-fixtures.mjs';
@@ -7,15 +7,17 @@ import {fixturePng} from './lib/attachment-fixtures.mjs';
 const packaged=process.argv.includes('--packaged');
 const bridge=await startBridge({prepare:prepareModelRoutingFixture,...(packaged?{cwd:resolve('src-tauri/runtime'),development:false}:{})});
 const calls=async()=>(await readFile(join(bridge.directory,'model-calls.jsonl'),'utf8').catch(()=> '')).trim().split('\n').filter(Boolean).map(JSON.parse);
+// Inside the bridge's HOME: a hermetic bridge takes no folder outside it (ADR-0302).
+const work=join(bridge.directory,'work');await mkdir(work,{recursive:true});
 try{
-  const query=input=>bridge.api('/api/harnesses/models?'+new URLSearchParams({...input,workspace:process.cwd()}),'GET',undefined,20000);
+  const query=input=>bridge.api('/api/harnesses/models?'+new URLSearchParams({...input,workspace:work}),'GET',undefined,20000);
   const auto=await query({id:'autohand',provider:'autohandai'});assert.equal(auto.success,true,auto.error);assert.deepEqual(auto.data.models.map(m=>m.id),['fixture-moa','fixture-fantail']);
   const codex=await query({id:'codex'});assert.equal(codex.success,true,codex.error);assert.equal(codex.data.source,'engine');assert.deepEqual(codex.data.models.map(m=>m.id),['codex-recovery','codex-second']);
   const claude=await query({id:'claude'});assert.equal(claude.success,true,claude.error);assert.equal(claude.data.source,'engine',JSON.stringify(claude.data));assert.deepEqual(claude.data.models.map(m=>m.id),['claude-fixture']);
   const acp=await query({id:'acp:codex-acp',executablePath:join(bridge.directory,'bin/acp-fixture')});assert.equal(acp.success,true,acp.error);assert.equal(acp.data.source,'engine');assert.deepEqual(acp.data.models.map(m=>m.id),['acp-default','acp-second']);
   assert(!(await calls()).some(row=>row.kind==='turn'||row.kind==='user'||row.method==='session/prompt'),'Discovery sends no user messages or model turns');
-  const agent={id:'routing-bridge',name:'Iris',role:'Reviewer',instructions:'Preserve the NZ spelling.',workspace:process.cwd(),projects:[{path:process.cwd()}],permissions:{permissionMode:'restricted'},harness:{id:'autohand'},modelAssignment:{mode:'override',provider:'autohandai',model:'fixture-moa'},modelRouting:{fallbacks:[{harness:{id:'codex',model:'codex-recovery'}}],allowAgentChanges:false}};
-  const payload={agentId:agent.id,agent,workspace:process.cwd(),policy:'restricted',profile:'Keep this same member and memory.'};
+  const agent={id:'routing-bridge',name:'Iris',role:'Reviewer',instructions:'Preserve the NZ spelling.',workspace:work,projects:[{path:work}],permissions:{permissionMode:'restricted'},harness:{id:'autohand'},modelAssignment:{mode:'override',provider:'autohandai',model:'fixture-moa'},modelRouting:{fallbacks:[{harness:{id:'codex',model:'codex-recovery'}}],allowAgentChanges:false}};
+  const payload={agentId:agent.id,agent,workspace:work,policy:'restricted',profile:'Keep this same member and memory.'};
   assert.equal((await bridge.api('/api/agents/provision','POST',payload)).success,true);
   assert.equal((await bridge.api('/api/members/'+agent.id+'/channel-access','PUT',{agent,profile:''})).success,true);
   // The window fills in tool-rule defaults the bridge's stored copy may not
@@ -55,9 +57,9 @@ try{
   assert.equal((await bridge.api('/api/provider-settings','PUT',{providers:{openai:{enabled:false}}})).success,true);
   await bridge.restart();
   const before=(await calls()).filter(row=>row.engine==='autohand'&&row.kind==='turn').length;
-  const next=await bridge.api('/api/chat','POST',{agentId:agent.id,prompt:'Use the persisted route.',workspace:process.cwd()},25000);assert.equal(next.success,true,JSON.stringify(next));assert.equal(next.data.routing.fallback,true);assert.equal((await calls()).filter(row=>row.engine==='autohand'&&row.kind==='turn').length,before,'Persisted cooldown skips the failing primary after restart');
+  const next=await bridge.api('/api/chat','POST',{agentId:agent.id,prompt:'Use the persisted route.',workspace:work},25000);assert.equal(next.success,true,JSON.stringify(next));assert.equal(next.data.routing.fallback,true);assert.equal((await calls()).filter(row=>row.engine==='autohand'&&row.kind==='turn').length,before,'Persisted cooldown skips the failing primary after restart');
   await bridge.api('/api/members/'+agent.id+'/model-routing/reset','POST',{});await rm(join(bridge.directory,'fail-autohand'));
-  const primary=await bridge.api('/api/chat','POST',{agentId:agent.id,prompt:'Try the primary again.',workspace:process.cwd()},25000);assert.equal(primary.success,true,JSON.stringify(primary));assert.equal(primary.data.routing.fallback,false);assert.equal(primary.data.harness,'autohand');
+  const primary=await bridge.api('/api/chat','POST',{agentId:agent.id,prompt:'Try the primary again.',workspace:work},25000);assert.equal(primary.success,true,JSON.stringify(primary));assert.equal(primary.data.routing.fallback,false);assert.equal(primary.data.harness,'autohand');
 
   const reverse={...agent,id:'routing-reverse',harness:{id:'codex',model:'codex-second',access:'plan'},permissions:{permissionMode:'unrestricted'},modelRouting:{fallbacks:[{harness:{id:'autohand',model:'fixture-fantail'},provider:'autohandai'}]}};
   const reverseLaunch={...payload,agentId:reverse.id,agent:reverse};await bridge.api('/api/agents/provision','POST',reverseLaunch);
@@ -84,7 +86,7 @@ try{
   const goal=await bridge.api('/api/chat','POST',{...payload,mode:'goal',prompt:'Verify the selected workspace.'},25000);assert.equal(goal.success,true,JSON.stringify(goal));
   await until(async()=>(await bridge.api('/api/goals/'+goal.data.goalId)).data?.status==='completed','fallback goal completes its evidence checklist',25000);
   const thread=(await bridge.api('/api/members/'+agent.id+'/threads','POST',{root:{id:'fallback-parent',role:'user',body:'Keep this independent thread.'}})).data;
-  assert.equal((await bridge.api('/api/members/'+agent.id+'/threads/'+thread.id+'/messages','POST',{text:'Continue through the configured fallback.',workspace:process.cwd(),requestId:'thread-fallback'})).status,202);
+  assert.equal((await bridge.api('/api/members/'+agent.id+'/threads/'+thread.id+'/messages','POST',{text:'Continue through the configured fallback.',workspace:work,requestId:'thread-fallback'})).status,202);
   const threadReply=await until(async()=>{const state=(await bridge.api('/api/members/'+agent.id+'/threads/'+thread.id)).data;return state.messages.find(message=>message.role==='agent'&&message.status==='complete');},'fallback in an independent reply thread',25000);
   assert.equal(threadReply.routing.used.harness,'codex');assert.equal(threadReply.effectiveModel.model,'codex-recovery');
   const acpAgent={...agent,id:'routing-acp',harness:{id:'acp:codex-acp',executablePath:join(bridge.directory,'bin/acp-fixture'),model:'acp-second'},modelRouting:{fallbacks:[]}};

@@ -22,6 +22,8 @@ const appPackageForCli = createRequire(import.meta.url)('../package.json');
 import { tarCreateArgs } from './release-archive.mjs';
 import { stageComputerUse } from './stage-computer-use.mjs';
 import { stageClaudeSdk } from './stage-claude-sdk.mjs';
+import { releaseSigningIdentity } from './lib/macos-signing.mjs';
+import { signLooseBinary } from './lib/macos-loose-binaries.mjs';
 import { COMPUTER_USE_HOST } from './computer-use-host.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -75,6 +77,7 @@ export async function packageSquadPortable(options = {}) {
       await assertFile(source);
       await copyFile(source, destination);
       if (releaseOs !== 'win32') await chmod(destination, 0o755);
+      if (releaseOs === 'darwin') signLooseBinary(destination, binary, { identity: releaseSigningIdentity(process.env) });
     }
   }
 

@@ -18,7 +18,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { initialAgents, initialChannels } from "../src/data.js";
+import { initialChannels } from "../src/data.js";
+import { spawnBridge } from './lib/hermetic.mjs';
+import { createOwnedBridgeFixture, ownedFixtureHeaders, seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const artifacts = join(root, ".codex-artifacts", "lanes", "team-builder");
@@ -87,44 +89,20 @@ const member = {
   memory: [], skills: [], permissions: {}, stats: {}, modelAssignment: { mode: "inherit" },
   harness: { id: "autohand", executablePath: "", model: "", effort: "", access: "" },
 };
-const fixtures = {
-  agents: [member],
-  removedAgents: initialAgents.map((agent) => agent.id),
-  seedChannelIds: initialChannels.map((channel) => channel.id),
-  now,
-};
-function installFixtures(data) {
-  const store = (key, value) => localStorage.setItem(`autohandSquad.v1.${key}`, JSON.stringify(value));
-  if (!localStorage.getItem("teamBuilderVerify.initialized")) {
-    localStorage.clear();
-    store("agents", data.agents);
-    store("removedAgents", data.removedAgents);
-    store("tasks", []);
-    store("memoryInbox", []);
-    store("channels", []);
-    store("channelMessages", {});
-    store("channelThreads", {});
-    store("channelReads", Object.fromEntries(data.seedChannelIds.map((id) => [id, data.now])));
-    store("agentReads", {});
-    store("messages", {});
-    store("automations", []);
-    store("onboarding", { version: 1, status: "skipped", lastStep: "skipped" });
-    localStorage.setItem("autohandSquad.v1.sidebarCollapsed", "false");
-    localStorage.setItem("teamBuilderVerify.initialized", "true");
-  }
-}
-
 const directory = await mkdtemp(join(tmpdir(), "squad-team-builder-browser-"));
 await mkdir(join(directory, "squad"), { recursive: true });
-await writeFile(join(directory, "squad", "config.json"), JSON.stringify({ apiAuthToken: "fixture-only-no-network", accountEmail: "fixture@example.com" }));
+// A signed-in fixture owner: members and settings live in the owner's storage
+// (da55919a), and the bridge answers nothing else until it knows the owner.
+await writeFile(join(directory, "config.json"), JSON.stringify({ provider: "autohandai", auth: { token: "fixture-only-no-network", email: "reliability@example.test", expiresAt: "2099-01-01T00:00:00.000Z" } }));
+const ownership = await createOwnedBridgeFixture({ serviceRoot: join(directory, "squad"), appRoot: join(directory, "app") });
 await mkdir(artifacts, { recursive: true });
 const port = await freePort();
 const chromePort = await freePort();
 const origin = `http://127.0.0.1:${port}`;
 let logs = "";
-const bridge = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
+const bridge = await spawnBridge(directory, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
   cwd: root,
-  env: { ...process.env, AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json") },
+  env: { ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json") },
   stdio: ["ignore", "pipe", "pipe"],
 });
 bridge.stdout.on("data", (d) => { logs += d; }); bridge.stderr.on("data", (d) => { logs += d; });
@@ -132,7 +110,7 @@ const chrome = spawn(chromePath, ["--headless=new", "--disable-gpu", "--disable-
 let cdp = null;
 const saved = [];
 try {
-  await waitFor(async () => (await fetch(`${origin}/api/runs`).catch(() => null))?.ok, "bridge", 30000);
+  await waitFor(async () => (await fetch(`${origin}/api/runs`, { headers: await ownedFixtureHeaders(origin) }).catch(() => null))?.ok, "bridge", 30000);
   const target = await waitFor(async () => (await fetch(`http://127.0.0.1:${chromePort}/json`).then((r) => r.json()).catch(() => []))?.find((item) => item.type === "page"), "Chrome DevTools", 30000);
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.addEventListener("open", resolve, { once: true }); ws.addEventListener("error", reject, { once: true }); });
@@ -140,7 +118,12 @@ try {
   await cdp.send("Page.enable");
   await cdp.send("Runtime.enable");
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
-  await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${installFixtures.toString()})(${JSON.stringify(fixtures)});` });
+  const api = async (path, method = "GET", body) => (await fetch(origin + path, { method, headers: await ownedFixtureHeaders(origin), ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).json();
+  const context = await seedOwnedBrowserFixture({ origin, api }, cdp, {
+    members: [member], messages: {},
+    storage: { "autohandSquad.v1.channelReads": JSON.stringify(Object.fromEntries(initialChannels.map((channel) => [channel.id, now]))), "autohandSquad.v1.sidebarCollapsed": "false" },
+  });
+  const ownedKey = (key) => `autohandSquad.owner.v1.${context.storageKey}.${encodeURIComponent(key)}`;
   await cdp.send("Page.navigate", { url: `${origin}/squad` });
   const text = () => cdp.evaluate("document.body.innerText || ''");
   const clickTestId = (id) => cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="${id}"]'); if (!el) return false; el.click(); return true; })()`);
@@ -195,7 +178,7 @@ try {
   assert.ok(/Joining Engineering team/.test(preparing));
   await delay(300);
   await save("directory-preparing.png");
-  const stored = await cdp.evaluate("localStorage.getItem('autohandSquad.v1.teamBuilds') || ''");
+  const stored = await cdp.evaluate(`localStorage.getItem(${JSON.stringify(ownedKey("autohandSquad.v1.teamBuilds"))}) || ''`);
   assert.ok(stored.includes('"status":"preparing"'), "the build record is persisted for a reload");
 
   console.log(`Team builder browser check passed; screenshots: ${saved.map((path) => path.replace(`${root}/`, "")).join(", ")}`);
@@ -210,5 +193,6 @@ try {
   if (bridge.exitCode === null) bridge.kill("SIGKILL");
   await Promise.race([new Promise((r) => chrome.once("exit", r)), delay(3000)]);
   if (chrome.exitCode === null) chrome.kill("SIGKILL");
+  await ownership.close();
   await rm(directory, { recursive: true, force: true }).catch(() => {});
 }

@@ -6,7 +6,7 @@ import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs'
 import { createMobileService } from './service.mjs';
 import { createMobileHTTP } from './http.mjs';
 import { createMobileAdapter } from './adapter.mjs';
-import { enqueueFollowUp } from '../routes/queues.route.mjs';
+import { enqueueFollowUp, taskQueue } from '../routes/queues.route.mjs';
 import { createMobileRelay } from './relay.mjs';
 import { createMobileICloud, resolveICloudHelper } from './icloud.mjs';
 import { pairingURL, validateEndpoint } from './protocol.mjs';
@@ -67,6 +67,23 @@ function requestedConfiguration(input) {
 }
 const localAddress = () => Object.values(networkInterfaces()).flat().find(row => row && row.family === 'IPv4' && !row.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(row.address))?.address || '';
 
+/**
+ * Routes for one approved phone; a relay route carries that phone's own grant.
+ * Phones take this list as the whole truth, so a relay this computer is set to
+ * use is listed from the saved grant until it has reconnected (ADR-0300).
+ */
+export function phoneRoutes(deviceID, { routes, relayOn, relayOrigin, grants }) {
+  const list = routes.map(({ kind, endpoint, roomID }) => {
+    if (kind === 'icloud') return { kind };
+    if (kind !== 'relay') return { kind, endpoint };
+    const token = roomID ? grants.relayGrant(deviceID, roomID) : undefined;
+    return { kind, endpoint, ...(token ? { relayToken: token } : {}) };
+  });
+  const saved = relayOn && !list.some(route => route.kind === 'relay') ? grants.lastRelayGrant(deviceID) : undefined;
+  if (saved) list.splice(list.filter(route => route.kind !== 'icloud').length, 0, { kind: 'relay', endpoint: `${relayOrigin}/mobile/${saved.roomID}`, relayToken: saved.token, connected: false });
+  return list;
+}
+
 export async function createMobileController(ctx) {
   if (!ctx.ownedHookScope || !ctx.ownedBrokerOrigin) throw Error('Sign in and select a Squad before connecting a phone.');
   const scope = createHash('sha256').update(ctx.ownedHookScope).digest('hex');
@@ -98,23 +115,16 @@ export async function createMobileController(ctx) {
     return list;
   }
   const hasEndpoint = route => route.kind === 'local' || route.kind === 'tunnel';
-  /** Routes for one approved phone; a relay route carries that phone's own grant. */
-  function deviceRoutes(deviceID) {
-    return routes().map(({ kind, endpoint }) => {
-      if (kind === 'icloud') return { kind };
-      if (kind !== 'relay') return { kind, endpoint };
-      const token = relay?.status().roomID ? service.relayGrant(deviceID, relay.status().roomID) : undefined;
-      return { kind, endpoint, ...(token ? { relayToken: token } : {}) };
-    });
-  }
+  const deviceRoutes = deviceID => phoneRoutes(deviceID, { relayOn: config.enabled && config.relay, relayOrigin: config.relayUrl || AUTOHAND_RELAY.url, grants: service,
+    routes: routes().map(route => (route.kind === 'relay' ? { ...route, roomID: relay?.status().roomID } : route)) });
   let notifier = null;
   const service = await createMobileService({ directory, computerName: hostname(), assertCurrent: () => adapter.assertCurrent(),
     execute: async (command, parameters, meta) => {
-      const result = await adapter.execute(command, parameters, meta);
-      // A message from a phone: notify that phone when the reply is done, if
-      // it has gone away by then (ADR-0324).
-      if (command === 'message' && typeof parameters?.memberID === 'string') notifier?.awaitReply(meta?.deviceID, parameters.memberID);
-      return result;
+      // Register before dispatch: a short turn may finish before its receipt returns.
+      const forget = command === 'message' && typeof parameters?.memberID === 'string'
+        ? notifier?.awaitReply(meta.deviceID, parameters.memberID, meta.requestID) : undefined;
+      try { return await adapter.execute(command, parameters, meta); }
+      catch (error) { forget?.(); throw error; }
     },
     afterPushToken: async deviceID => relay?.status().roomID ? relay.registerPush(deviceID) : { delivery: 'unavailable', reason: 'relay_off' },
     routes: async deviceID => deviceRoutes(deviceID),
@@ -129,10 +139,13 @@ export async function createMobileController(ctx) {
     afterRevoke: id => { icloud?.revoke(id); activityPushRef?.forgetDevice(id); return relay?.revoke(id); },
   });
   const cards = await createCardStore({ directory });
-  adapter = createMobileAdapter({ artifacts: ctx.artifacts, preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
-    rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush,
-    // A message the phone typed is queued in process, so no request can stand in for it (ADR-0293).
-    enqueue: (memberId, payload) => enqueueFollowUp(memberId, payload, emitBridgeEvent),
+  adapter = createMobileAdapter({ brokerHeaders: () => ctx.internalHeaders?.() || {}, readHistory: ctx.readPhoneHistory && (async id => {
+    const [state, queues] = await Promise.all([ctx.readPhoneHistory(id), taskQueue().queue.list(id)]);
+    return { ...state, queue: queues[id] };
+  }), artifacts: ctx.artifacts, preferences: () => preferences, origin: ctx.ownedBrokerOrigin, computerID: service.computerID, version: ctx.packageMetadata.version, assignTask: assignMemberTask, announcements: ctx.announcements,
+    directory, rootDir: ctx.rootDir || '', cards, emit: name => emitBridgeEvent(name, {}), activityPush: () => activityPush,
+    // Only the verified phone handler grants fresh admission. Its typed-word mark also stays in process.
+    enqueue: (memberId, payload) => enqueueFollowUp(memberId, payload, emitBridgeEvent, { phoneMessage: true }),
     log: message => ctx.logEvent ? ctx.logEvent(ctx.SEVERITY?.WARN ?? 13, message, { 'event.name': 'mobile.typed_words.fallback' }) : console.warn(message) });
   // Pushes go through the relay; without it (Wi-Fi only) there are none.
   notifier = createPushNotifier({ service, cards, events: ctx.events || bridgeEvents,
@@ -242,7 +255,16 @@ export async function createMobileController(ctx) {
       if (icloud?.status().connected) icloud.offer(offer);
       return { link: pairingURL(offer), expiresAt: offer.expiresAt, computerName: offer.computerName };
     },
-    approve: async input => { const value = z.object({ pairingID: z.uuid(), code: z.string().regex(/^\d{6}$/) }).strict().parse(input); await service.approve(value.pairingID, value.code); icloud?.withdrawOffer(); return status(); },
+    approve: async input => {
+      const value = z.object({ pairingID: z.uuid(), code: z.string().regex(/^\d{6}$/) }).strict().parse(input);
+      await service.approve(value.pairingID, value.code); icloud?.withdrawOffer();
+      // The phone asks for a snapshot as soon as it is approved; wait (a few
+      // seconds at most) for its standing relay grant, so that first answer
+      // already carries it (ADR-0300). Not inside service.approve: saving the
+      // grant takes the same serial lock, so it would wait for itself.
+      await Promise.race([relay?.grant().catch(() => {}), new Promise(resolve => setTimeout(resolve, 5000).unref?.())]);
+      return status();
+    },
     reject: async () => { await service.reject(); icloud?.withdrawOffer(); return status(); },
     /**
      * Other computers in this account, from the relay (ADR-0282). Needs the

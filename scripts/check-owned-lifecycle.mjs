@@ -10,6 +10,9 @@ import { createOwnershipBroker } from '../server/ownership/broker.mjs';
 import { createNativeDrain } from '../server/ownership/native-drain.mjs';
 import { fileURLToPath } from 'node:url';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const directory = await mkdtemp(join(tmpdir(), 'squad-owned-lifecycle-'));
 const leaseModule = new URL('../server/ownership/writer-lease.mjs', import.meta.url).href;
 const ledgerModule = new URL('../server/ownership/worker-ledger.mjs', import.meta.url).href;

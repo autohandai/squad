@@ -14,6 +14,9 @@ import { ownerKey } from '../server/ownership/identity.mjs';
 import { readDataset } from '../server/ownership/datasets.mjs';
 import { decide } from '../server/ownership/legacy-auto-import.mjs';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const rootDir = fileURLToPath(new URL('..', import.meta.url)), issuer = 'https://identity.example.test';
 const directory = await mkdtemp(join(tmpdir(), 'squad-legacy-auto-'));
 const seed = async (path, value) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, typeof value === 'string' ? value : JSON.stringify(value)); };

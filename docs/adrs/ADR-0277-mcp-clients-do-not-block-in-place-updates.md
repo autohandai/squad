@@ -115,3 +115,17 @@ not.
   build.
 - Not verified end to end: an actual in-place 0.1.x → 0.1.y install with an
   external client running. That needs a release carrying this change.
+
+## Desktop update proof in 0.1.28
+
+The first local run reported the supervising process as foreign. A
+standalone executable-path comparison showed that Node resolved the Mac
+temporary directory under `/var` to `/private/var`. The strict identity
+comparison correctly refused two different strings. Use a canonical
+temporary path from the start of the fixture, preserving strict checks
+for the actual installed app.
+
+With `SQUAD_UPDATE_NATIVE` pointing at the locally built desktop executable,
+`bun run check:mac-update` mounted a temporary DMG and exercised the atomic
+swap, rollback, broker shutdown and stale receipt refusal. Launch was
+mocked. This evidence does not cover the installed app or Apple approval.

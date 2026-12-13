@@ -11,6 +11,9 @@ import { encodeBackup } from '../packages/squad-portable/index.mjs';
 import { createBridgeClient, createTools } from '../server/control-plane/runtime.mjs';
 import { TOOLS, validateArgs } from '../server/control-plane/control-plane.mjs';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const serviceRoot=await mkdtemp(join(tmpdir(),'squad-owned-transactions-')),rootDir=fileURLToPath(new URL('..',import.meta.url));
 const issuer='https://identity.example.test',team={kind:'team',issuer,id:'qa-team'};
 let person='alice',writable=true,broker,origin,context;

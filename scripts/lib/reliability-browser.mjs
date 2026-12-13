@@ -1,18 +1,22 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { createOwnedBridgeFixture } from './owned-bridge-fixture.mjs';
+import { fakeAutohand, hermeticReady, spawnBridge } from './hermetic.mjs';
+import { LIVE_OPT_IN, liveChecksAllowed } from './live-opt-in.mjs';
 
 export const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 // GitHub's runners are several times slower than a developer machine for a
 // bridge turn plus a browser render. Fixed bounds sized locally kept timing
 // out there (model fallbacks, queued attachments, runtime bootstrap: CI on
 // 2 November 2026 and the 0.1.15 release run), so on CI every wait is
-// stretched; AUTOHAND_CHECK_WAIT_SCALE overrides the factor.
-const WAIT_SCALE = Number(process.env.AUTOHAND_CHECK_WAIT_SCALE) > 0 ? Number(process.env.AUTOHAND_CHECK_WAIT_SCALE) : process.env.CI ? 3 : 1;
+// stretched; AUTOHAND_CHECK_WAIT_SCALE sets the factor for a local run.
+// CI's own factor is fixed: a local one set for a loaded Mac doesn't apply there.
+const WAIT_SCALE = process.env.CI ? 3 : Number(process.env.AUTOHAND_CHECK_WAIT_SCALE) > 0 ? Number(process.env.AUTOHAND_CHECK_WAIT_SCALE) : 1;
 // AUTOHAND_CHECK_TRACE=1 prints each wait as it starts and ends, so a check
 // that stalls shows the step it stalled on.
 const TRACE = process.env.AUTOHAND_CHECK_TRACE === '1';
@@ -44,8 +48,16 @@ export async function stop(child) {
   if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exited; }
 }
 
-export async function startBridge({ signedIn = true, prepare, cwd = process.cwd(), development = true, liveIdentity = false } = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'squad-reliability-'));
+/**
+ * `autohand: false` starts with no Autohand CLI at all, for a check about that
+ * state. Otherwise a check that brings none gets a stand-in, installed and
+ * signed in, whose turns fail (ADR-0302): with none, every member reads
+ * "runtime offline" and checks about something else fail on it.
+ */
+// `ownerKeys: true` starts the bridge the way Squad's daemon does (ADR-0305): its
+// owner and native keys on stdin, and `api` sending the owner key as the window does.
+export async function startBridge({ autohand = true, background = [], signedIn = true, prepare, cwd = process.cwd(), development = true, liveIdentity = false, ownerKeys = false, devOwner = true } = {}) {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'squad-reliability-')));
   let child, ownership, logs = '';
   const cleanup = async () => {
     try { await stop(child); } finally {
@@ -57,6 +69,7 @@ export async function startBridge({ signedIn = true, prepare, cwd = process.cwd(
     let hmrPort = await freePort();
     while (hmrPort === port) hmrPort = await freePort();
     const origin = `http://127.0.0.1:${port}`;
+    const keys = ownerKeys ? { owner: randomBytes(32).toString('hex'), native: randomBytes(32).toString('hex') } : null;
     const config = join(directory, 'config.json');
     await writeFile(config, JSON.stringify(signedIn ? { provider: 'autohandai', auth: { token: 'fixture-only-no-provider', email: 'reliability@example.test', expiresAt: '2099-01-01T00:00:00Z' } } : {}));
     const prepared = prepare ? await prepare(directory) : {};
@@ -65,29 +78,43 @@ export async function startBridge({ signedIn = true, prepare, cwd = process.cwd(
     ownership = liveIdentity
       ? { paths: {}, env: { AUTOHAND_SQUAD_IDENTITY_ORIGIN: process.env.AUTOHAND_SQUAD_IDENTITY_ORIGIN || 'https://api.autohand.ai' }, close: async () => {} }
       : await createOwnedBridgeFixture({serviceRoot:join(directory,'squad'),appRoot:join(directory,'app')});
+    // A bridge on the real account starts only when live checks were asked for (ADR-0302).
+    if (liveIdentity && !liveChecksAllowed()) throw new Error(`A live-identity bridge needs ${LIVE_OPT_IN}=1: it uses the real Autohand account.`);
     // Bridges started for checks never post to the person's desktop (lane 72e49cb).
-    const env = { AUTOHAND_SQUAD_NATIVE_NOTIFICATIONS: 'macos', ...process.env, ...prepared, ...ownership.env, AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_USER_CONFIG_PATH: config };
+    const bringsItsOwn = 'AUTOHAND_SQUAD_AUTOHAND_BIN' in prepared || 'AUTOHAND_AGENT_SDK_ENTRY' in prepared || 'AUTOHAND_AGENT_SDK_DIR' in prepared
+      || String(prepared.PATH || '').split(delimiter).some((folder) => folder && existsSync(join(folder, 'autohand')));
+    const standIn = autohand && !bringsItsOwn && !liveIdentity ? { AUTOHAND_SQUAD_AUTOHAND_BIN: await fakeAutohand(directory) } : {};
+    const env = { AUTOHAND_SQUAD_NATIVE_NOTIFICATIONS: 'macos', ...standIn, ...(liveIdentity ? process.env : {}), ...prepared, ...ownership.env, AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_USER_CONFIG_PATH: config, ...(keys ? { AUTOHAND_SQUAD_OWNER_KEYS_STDIN: '1' } : {}) };
+    // `devOwner: false`: a bridge with neither keys nor the dev switch, as a
+    // Squad whose daemon withheld its keys (ADR-0305 `locked`).
+    if (!devOwner) delete env.AUTOHAND_SQUAD_DEV_OWNER;
     const headers = async () => {
       const context=await fetch(origin+'/api/ownership/context').then(response=>response.json());
-      return {'content-type':'application/json',...(context?.data?.generation?{'x-squad-context':context.data.generation}:{})};
+      return {'content-type':'application/json',...(context?.data?.generation?{'x-squad-context':context.data.generation}:{}),...(keys?{'x-squad-owner':keys.owner}:{})};
     };
     // A bridge call stretches with the waits: a busy runner (or a dev bridge
     // compiling App.jsx on its main thread) can hold a ten-second reset call.
     const api = async (path, method = 'GET', body, timeout = 10000 * WAIT_SCALE) => {
       try {
         const context=path.startsWith('/api/ownership/context')?null:await fetch(origin+'/api/ownership/context',{signal:AbortSignal.timeout(timeout)}).then(response=>response.json());
-        const response = await fetch(origin + path, { method, signal: AbortSignal.timeout(timeout), headers: { 'content-type': 'application/json',...(context?.data?.generation?{'x-squad-context':context.data.generation}:{}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+        const response = await fetch(origin + path, { method, signal: AbortSignal.timeout(timeout), headers: { 'content-type': 'application/json',...(context?.data?.generation?{'x-squad-context':context.data.generation}:{}),...(keys?{'x-squad-owner':keys.owner}:{}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
         return { status: response.status, ...await response.json() };
       } catch (error) { throw new Error(`${method} ${path}: ${error.message}`, { cause: error }); }
     };
     const start = async () => {
-      child = spawn(process.execPath, ['server.mjs', ...(development ? ['--dev'] : []), '--host', '127.0.0.1', '--port', String(port), '--hmr-port', String(hmrPort)], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const args = ['server.mjs', ...(development ? ['--dev'] : []), '--host', '127.0.0.1', '--port', String(port), '--hmr-port', String(hmrPort)];
+      // Only a rehearsal against the live account runs outside the guard (ADR-0302).
+      child = liveIdentity ? spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }) : await spawnBridge(directory, args, { cwd, env, background, ownerKey: keys?.owner || '', stdio: [keys ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+      if (keys) child.stdin.end(`${JSON.stringify({ ownerKey: keys.owner, nativeKey: keys.native })}\n`);
       child.stdout.on('data', data => { logs += data; }); child.stderr.on('data', data => { logs += data; });
       await until(async () => {const context=await api('/api/ownership/context');return ['ready','unbound','signed_out','awaiting_restart'].includes(context.data?.state);},'isolated ownership verification',60000);
-      if((await api('/api/ownership/context')).data.state==='ready')await until(async () => (await api('/api/runtime')).success, 'isolated bridge start', 60000);
+      if((await api('/api/ownership/context')).data.state==='ready'){ await until(async () => (await api('/api/runtime')).success, 'isolated bridge start', 60000); await hermeticReady(child); }
     };
     await start();
-    return { directory, origin, api, headers, get dataRoot(){return ownership.paths.dataRoot;},get appRoot(){return ownership.paths.appRoot;},get workspaceRoot(){return ownership.paths.workspaceRoot;}, get logs() { return logs; }, restart: async whileStopped => { await stop(child); if (whileStopped) await whileStopped(); await start(); }, close: cleanup };
+    // The check folder is HOME, and Squad refuses HOME as a member's folder: members get `project` (ADR-0302).
+    const project = join(directory, 'project');
+    await mkdir(project, { recursive: true });
+    return { directory, project, origin, api, headers, ownerKeys: keys, get dataRoot(){return ownership.paths.dataRoot;},get appRoot(){return ownership.paths.appRoot;},get workspaceRoot(){return ownership.paths.workspaceRoot;}, get logs() { return logs; }, restart: async whileStopped => { await stop(child); if (whileStopped) await whileStopped(); await start(); }, close: cleanup };
   } catch (error) {
     await cleanup();
     throw new Error(`${error.message}\n${logs}`, { cause: error });

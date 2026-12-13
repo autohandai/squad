@@ -6,6 +6,8 @@ import { packetSchema } from './protocol.mjs';
 
 const readySchema = z.object({ type: z.literal('relay.ready'), protocolVersion: z.literal(1), computerID: z.string(), leaseUntil: z.number().finite() }).strict();
 const incomingSchema = z.object({ type: z.literal('packet'), id: z.uuid(), packet: packetSchema }).strict();
+// Sealed mail a phone left while this computer was away (ADR-0300).
+const mailSchema = z.object({ type: z.literal('mail'), id: z.number().int().positive(), packet: packetSchema }).strict();
 const credentialSchema = z.object({ token: z.string().min(1), actorID: z.string().min(1), teamID: z.string().optional() });
 
 /** Outbound-only transport. Account credentials never enter a QR or phone packet. */
@@ -18,7 +20,7 @@ export function createMobileRelay({ service, identity, ownerScope, baseUrl = squ
   let error = '', retry = null, attempt = 0, connecting = null, heartbeat = null, renewal = null;
   // Grants and revocations run one at a time so a late grant can never
   // re-add a route for a phone that was just revoked.
-  let devices = Promise.resolve(), grantsSupported = true;
+  let devices = Promise.resolve(), grantsSupported = true, mail = Promise.resolve();
   const inOrder = fn => { const result = devices.then(fn); devices = result.catch(() => {}); return result; };
   function current() {
     if (stopped) throw Error('Phone connections are off.');
@@ -101,7 +103,7 @@ export function createMobileRelay({ service, identity, ownerScope, baseUrl = squ
       // dropped one Apple called gone.
       for (const { deviceID } of service.pushTargets?.() || []) await registerPush(deviceID);
       if (current().token !== credential.token) throw Error('The account changed. Reconnect the phone connection.');
-      const next = await connect(`${origin}/v1/mobile-relays/${roomID}/host`, { headers: { authorization: `Bearer ${token}`, 'x-autohand-identity': credential.token } });
+      const next = await connect(`${origin}/v1/mobile-relays/${roomID}/host`, { headers: { authorization: `Bearer ${token}`, 'x-autohand-identity': credential.token, 'x-squad-mailbox': '1' } });
       if (stopped) { next.close(); throw Error('Phone connections are off.'); }
       socket = next;
       await new Promise((resolve, reject) => {
@@ -119,6 +121,16 @@ export function createMobileRelay({ service, identity, ownerScope, baseUrl = squ
               if (ready.computerID !== service.computerID || ready.leaseUntil <= Date.now()) throw Error('The relay identified a different computer.');
               leaseUntil = ready.leaseUntil; lastPong = Date.now(); attempt = 0; error = '';
               clearTimeout(timer); next.off('close', fail); resolve(); return;
+            }
+            if (parsed.type === 'mail') {
+              // One at a time, in the order left. Acknowledged once the
+              // service has answered it (its receipt is saved), so the relay
+              // deletes it; a computer too busy to take it gets it again on
+              // its next connection.
+              const letter = mailSchema.parse(parsed);
+              mail = mail.then(() => service.packet(letter.packet, 'mailbox').then(() => true, failure => failure.status !== 429))
+                .then(done => { if (done && !stopped && socket === next && next.open) next.send({ type: 'mail.ack', id: letter.id }); });
+              return;
             }
             const input = incomingSchema.parse(parsed);
             void service.packet(input.packet, 'relay').then(packet => {

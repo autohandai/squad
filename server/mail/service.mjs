@@ -5,6 +5,7 @@
 // Only accounts whose verified email is on an allowed domain (autohand.ai
 // today) may hold addresses. Squad API decides; this service never guesses.
 
+import { backgroundWorkAllowed } from "../check-switches.mjs";
 import { createHash } from "node:crypto";
 import { createSquadApi, squadApiUrl } from "../squad-cloud/client.mjs";
 
@@ -181,7 +182,7 @@ export function createAgentMail(ctx, { fetchImpl = fetch, baseUrl = squadApiUrl(
   }
 
   function schedule() {
-    if (timer) return;
+    if (timer || !backgroundWorkAllowed("mail")) return;
     timer = setInterval(() => { poll().catch(() => {}); }, MAIL_POLL_MS);
     timer.unref?.();
     poll().catch(() => {});

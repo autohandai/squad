@@ -6,8 +6,7 @@
 // when it switched to "listening", and Stop answered "Dictation is not
 // listening." This check fails on that build.
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
@@ -20,7 +19,11 @@ if (process.platform !== 'darwin') {
   process.exit(0);
 }
 
-const dir = await mkdtemp(join(tmpdir(), 'squad-voice-stand-in-'));
+// Inside the check's folder: the guard runs nothing from outside it (ADR-0302).
+let dir;
+async function standIn(directory) {
+dir = join(directory, 'voice-stand-in');
+await mkdir(dir, { recursive: true });
 const helper = join(dir, 'squad-voice');
 await writeFile(helper, `#!/usr/bin/env node
 process.env.VOICE_LOG = ${JSON.stringify(join(dir, 'log.txt'))};
@@ -39,8 +42,10 @@ if (command === 'listen') {
 } else { emit({ event: 'error', code: 'usage', message: 'unsupported' }); process.exit(1); }
 `);
 await chmod(helper, 0o755);
+return helper;
+}
 
-const bridge = await startBridge({ prepare: async () => ({ AUTOHAND_SQUAD_VOICE_HELPER: helper }) });
+const bridge = await startBridge({ prepare: async (directory) => ({ AUTOHAND_SQUAD_VOICE_HELPER: await standIn(directory) }) });
 let browser;
 try {
   const member = { id: 'dictation-eva', name: 'Eva', role: 'Reviewer', status: 'online', workspace: process.cwd(), projects: [{ path: process.cwd() }], harness: { id: 'autohand' } };
@@ -53,6 +58,9 @@ try {
   // answer the mic would use the browser's speech service instead.
   const log = () => import('node:fs/promises').then(fs => fs.readFile(join(dir, 'log.txt'), 'utf8')).catch(() => '');
   await until(async () => ((await log()).match(/run status/g) || []).length >= 1, 'the page knows on-device voice is here');
+  // The helper can log status before the page has switched away from
+  // browser speech. Only start once this button selected the fixture.
+  await until(() => browser.evaluate(`${mic('Dictate')}?.dataset.dictationEngine === 'parakeet'`), 'the composer is using on-device voice');
   await browser.evaluate(`${mic('Dictate')}.click()`);
   await until(() => browser.evaluate(`!!${mic('Stop dictation')}`), 'the mic is listening');
   // Give the button time to settle in "listening" before stopping.

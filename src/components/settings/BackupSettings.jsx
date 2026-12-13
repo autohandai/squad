@@ -4,14 +4,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { currentOwnership, ownedLocalStorage } from "@/lib/owned-storage";
+import { downloadDraft, draftOnDisk, saveFailedSentence } from "@/lib/conversation-drafts";
 import { ownershipFetch, ownershipUrl } from "@/lib/ownership-client";
 import { CloudBackupSettings } from "./CloudBackupSettings";
 import { LegacyRecoverySettings } from "./LegacyRecoverySettings";
 
-function draftDownload(value,name) {
-  const url=URL.createObjectURL(new Blob([value],{type:'application/json'})),link=document.createElement('a');
-  link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
 export function BackupSettings({api,agents=[],onFlush}) {
   const context=currentOwnership();
   const [selected,setSelected]=useState(()=>agents.map(agent=>agent.id)),[format,setFormat]=useState('json');
@@ -72,9 +69,9 @@ export function BackupSettings({api,agents=[],onFlush}) {
     </section>
     <LegacyRecoverySettings api={api} onPrepared={value=>{setPreview(value);setConfirmed(false);}}/>
     {error||retainedDraft?<section className="space-y-3 py-6">
-      {error?<p role="alert" className="text-destructive">{error}</p>:null}
+      {error?<p role="alert" className="text-destructive">{/local draft is kept|draft before reloading/.test(error)?saveFailedSentence(error,draftOnDisk(ownedLocalStorage)):error}</p>:null}
       {retainedDraft?<p className="text-muted-foreground">An earlier local conversation draft was preserved when the saved version was loaded. You can download it before comparing or merging conversations.</p>:null}
-      <div className="flex flex-wrap gap-2"><Button variant="ghost" onClick={()=>draftDownload(retainedDraft||ownedLocalStorage.getItem('autohandSquad.v1.messages')||'{}','squad-conversation-draft.json')}>Download local conversation draft</Button><Button variant="ghost" onClick={()=>window.location.reload()}>Reload saved conversations</Button></div>
+      <div className="flex flex-wrap gap-2">{error?<Button variant="ghost" onClick={()=>downloadDraft(ownedLocalStorage.getItem('autohandSquad.v1.messages'))}>Download local conversation draft</Button>:null}{retainedDraft?<Button variant="ghost" onClick={()=>downloadDraft(retainedDraft,'squad-preserved-draft.json')}>Download preserved draft</Button>:null}<Button variant="ghost" onClick={()=>window.location.reload()}>Reload saved conversations</Button></div>
     </section>:null}
   </div>;
 }

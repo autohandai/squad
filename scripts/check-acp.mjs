@@ -26,6 +26,14 @@ import { acpMcpServers, contentText, decidePermission, eventsFromUpdate, forHarn
 import { getAdapter, normalizeHarnessAssignment, normalizeHarnessId } from '../server/harness/index.mjs';
 import { normalizeHarnessSessions } from '../server/chats/sessions.mjs';
 import { accessOption, harnessLabel, harnessOption, harnessTakesModel, isAcpHarnessId as clientIsAcp, normalizeHarnessId as clientNormalize, registerAcpAgents } from '../src/lib/harness.js';
+import { spawnBridge } from './lib/hermetic.mjs';
+async function fakeNpx(directory) {
+  const bin = join(directory, 'tools');
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, 'npx'), '#!/bin/sh\necho "npx stub: no package is fetched in a check" >&2\nexit 1\n');
+  await chmod(join(bin, 'npx'), 0o755);
+  return bin;
+}
 
 // ---------- pure checks ----------
 assert.deepEqual(acpMcpServers([{ name: 'squad', command: '/node', args: ['proxy.mjs'], env: { TOKEN: 'fixture' } }]), [{ name: 'squad', command: '/node', args: ['proxy.mjs'], env: [{ name: 'TOKEN', value: 'fixture' }] }]);
@@ -154,9 +162,10 @@ const sessionsFile = (id) => join(ownedFixture.paths.appRoot, 'agents', id, 'har
 const resumeIdOnDisk = async (id = 'pim') => Object.values(JSON.parse(await readFile(sessionsFile(id), 'utf8').catch(() => '{}'))['acp:fake-agent'] || {})[0]?.resumeId || '';
 const exists = (path) => fsAccess(path).then(() => true, () => false);
 async function startBridge() {
-  bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
+  bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
     cwd: rootDir,
-    env: { ...process.env,...ownedFixture.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider', AUTOHAND_ACP_REGISTRY_URL: 'http://127.0.0.1:9/registry.json' },
+    // npx exists so an npx agent reads as fetched on first use; the stub never fetches (ADR-0302).
+    env: { ...ownedFixture.env, PATH: await fakeNpx(directory), AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider', AUTOHAND_ACP_REGISTRY_URL: 'http://127.0.0.1:9/registry.json' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   bridge.stdout.on('data', (d) => { logs += d; }); bridge.stderr.on('data', (d) => { logs += d; });
@@ -297,6 +306,14 @@ process.exit(0);
   assert.ok(!second.includes('"reply":"REPLAYED HISTORY'), 'replayed history is not the reply');
   assert.equal(await resumeIdOnDisk(), firstSession, 'the resume id is kept');
 
+  // A chat payload can narrow access but never raise it (ADR-0303).
+  // Save changes through the same profile route used by a person.
+  async function saveAccess(access) {
+    const agent = member('pim', { access });
+    const saved = await api('/api/members/pim/channel-access', { agent, profilePatch: { harness: agent.harness }, changed: ['harness'] }, 'PUT');
+    assert.equal(saved.success, true, saved.error);
+  }
+  await saveAccess('full');
   // 5. Full access allows the edit (allow_always) and the write outside the folders.
   const full = await chat('pim', 'Now do it', { harness: { access: 'full' } });
   assert.ok(full.includes('permission=allowed option=always'), `full access allows: ${full.slice(-500)}`);
@@ -306,6 +323,7 @@ process.exit(0);
   // Per-message access wins over the member's engine settings (ADR-0114).
   const perTurn = await chat('pim', 'Plan this one', { harness: { access: 'full' }, access: 'plan' });
   assert.ok(perTurn.includes('permission=refused'), 'the turn\'s access overrides the member\'s');
+  await saveAccess('write');
   const write = await chat('pim', 'Edit here', { harness: { access: 'write' } });
   assert.ok(write.includes('permission=allowed option=allow'), 'edit access allows an edit inside the workspace');
   assert.ok(write.includes('fswrite=refused'), 'edit access refuses a write outside the member\'s folders');
@@ -314,6 +332,7 @@ process.exit(0);
   // 6. New chat forgets the session.
   const reset = await api('/api/chat/reset', { agentId: 'pim' });
   assert.equal(reset.data.forgotten, 1); assert.equal(await resumeIdOnDisk(), '');
+  await saveAccess('full');
   const after = await chat('pim', 'Fresh start', { harness: { access: 'full' } });
   assert.ok(after.includes('prompt=with-instructions') && !after.includes(`session=${firstSession}`), 'a new chat is a new session with the instructions again');
 
@@ -331,6 +350,7 @@ process.exit(0);
   const claudeMember = { id: 'alex', name: 'Alex', harness: { id: 'claude', executablePath: fakeClaude }, projects: [{ path: rootDir }] };
   const alex = await (await fetch(origin + '/api/chat/stream', { method: 'POST', headers: await headers(), body: JSON.stringify({ agentId: 'alex', agent: claudeMember, workspace: rootDir, prompt: 'Look at the readme', profile: 'x' }) })).text();
   assert.ok(alex.includes('"reply":"Inspected the readme."'), 'the Claude Code member answered');
+  await saveAccess('plan');
   const handoff = await chat('pim', 'Review what Alex did. Alex said: "Inspected the readme."', {
     harness: { access: 'plan' },
     collaboration: { role: 'receiver', sourceAgentId: 'alex', targetAgentId: 'pim', task: { id: 'task-1', title: 'Review the readme pass' }, handoff: { id: 'handoff-1', reason: 'review', requiredContext: 'Alex inspected the readme.' } },

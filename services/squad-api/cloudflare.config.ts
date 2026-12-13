@@ -37,6 +37,9 @@ export default defineConfig({
       // Agent email (ADR-0262): the routed domain, and which sign-in email
       // domains may give members addresses (comma separated).
       MAIL_DOMAIN: bindings.text("code.autohandai.com"),
+      // The relay's mailbox for phones (ADR-0300). "off" refuses new mail as
+      // an older relay would (404) and deletes what is held, before a rollback.
+      SQUAD_MAILBOX: bindings.text(env.SQUAD_MAILBOX || "on"),
       MAIL_ACCOUNT_DOMAINS: bindings.text("autohand.ai"),
       // Exact accounts let in outside those domains, for testing (ADR-0262).
       MAIL_ACCOUNT_EMAILS: bindings.text("igorcosta@gmail.com"),

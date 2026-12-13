@@ -35,9 +35,10 @@ try {
   await until(() => browser.evaluate(`Boolean(document.querySelector('[data-testid=profile-avatar-button]'))`), 'profile card avatar button', 60000);
   assert.equal(await browser.evaluate(`document.querySelector('[data-testid=profile-avatar-button]').getAttribute('aria-label')`), 'Change Wren Tester’s avatar');
   await until(async () => (await drawnBirds()).includes('tui'), 'the member is drawn as its Tūī');
-  // Edit profile uses the same picker, without country headings.
+  // Edit profile uses the same picker, without country headings. Its voice
+  // picker (9686757d) is a radio group too, so count the birds' own group.
   await browser.click('Edit');
-  await until(() => browser.evaluate(`document.querySelectorAll('[role=dialog] [role=radiogroup] [role=radio]').length===300`), 'Edit profile lists 300 birds');
+  await until(() => browser.evaluate(`document.querySelectorAll('[role=dialog] [role=radiogroup][aria-label="Built-in avatars"] [role=radio]').length===300`), 'Edit profile lists 300 birds');
   assert.equal(await browser.evaluate(`/New Zealand|Brazil|United States/.test(document.querySelector('[role=dialog]').innerText)`), false, 'Edit profile has no country headings');
   await new Promise(done => setTimeout(done, 400));
   await browser.screenshot(artifact + '/edit-profile.png');

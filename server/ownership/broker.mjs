@@ -1,3 +1,4 @@
+import { checkSwitchNotice } from '../check-switches.mjs';
 import { createServer, request as httpRequest } from 'node:http';
 import { fork } from 'node:child_process';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -25,6 +26,9 @@ import { datasetPaths } from './datasets.mjs';
 import { datasetState, decide, readMarker, scanLegacy, writeMarker } from './legacy-auto-import.mjs';
 import { REMOTE_TRANSPORT_HEADER,REMOTE_TRANSPORT_VALUE } from '../remote/auth.mjs';
 import { createServer as createPortReservation } from 'node:net';
+import { CALLER_HEADER, callerConnection } from './caller-process.mjs';
+import { CALLER_KIND_HEADER, INTERNAL_HEADER, MCP_TOKEN_HEADER, createScopedTokens } from './scoped-tokens.mjs';
+import { GATE_HEADER, NATIVE_CONFIRMED_HEADER, NATIVE_HEADER, OWNER_COOKIE, OWNER_HEADER, bundleProblem, createPairings, gateMode, ownerRequired, readKeysFromStdin, sameSecret, servedPath, writeAllowed } from './owner-gate.mjs';
 
 const fail = (message, status = 409, code = 'context_changed') => Object.assign(new Error(message), { status, code });
 const isLoopback = value => value === '::1' || /^(?:::ffff:)?127\./.test(value || '');
@@ -50,7 +54,11 @@ async function readUpload(req) {
   return Buffer.concat(chunks,size);
 }
 
-export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host = '127.0.0.1', port = 19821, dev = false, hmrPort, identity, workerEntry = join(rootDir, 'server.mjs'), startupTimeoutMs = 45_000, terminationGraceMs = 10_000,ownedCloudBaseUrl,ownedCloudFetch, teamOutageGraceMs = 120_000, outageRetryMs = 15_000 }) {
+// Node versions before 22.14 refuse the flag, and would not start.
+const workerExecArgv = () => [...process.execArgv.filter(value => value !== '--disable-sigusr1'),
+  ...(process.allowedNodeEnvironmentFlags?.has('--disable-sigusr1') ? ['--disable-sigusr1'] : [])];
+
+export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host = '127.0.0.1', port = 19821, dev = false, hmrPort, identity, keys = null, workerEntry = join(rootDir, 'server.mjs'), startupTimeoutMs = 45_000, terminationGraceMs = 10_000,ownedCloudBaseUrl,ownedCloudFetch, teamOutageGraceMs = 120_000, outageRetryMs = 15_000 }) {
   if(hmrPort!==undefined)z.number().int().min(1).max(65535).parse(hmrPort);
   serviceRoot = resolve(serviceRoot);
   // Only an identity that reads this sign-in file can be watched; any other
@@ -60,6 +68,11 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
   // An identity without a team Squads gate (check fixtures) leaves team Squads as they were.
   const teamSquads = identity.teamSquads || { fixed: true, enabled: () => true, due: () => false, refresh: async () => true };
   const receiptFile = join(serviceRoot, 'ownership-active.json');
+  // MCP clients' tokens, hashed (ADR-0305 decision 6).
+  const scopedTokens = createScopedTokens(join(serviceRoot, 'ownership-tokens.json'));
+  // How writes are decided (ADR-0305): the daemon's keys, the dev switch, or neither.
+  const mode = gateMode({ keys, root: rootDir });
+  const pairings = createPairings();
   const selectionFile = join(serviceRoot, 'ownership-selections.json');
   const brokerId = randomUUID(), controlToken = randomBytes(32).toString('hex');
   const startedAt = new Date().toISOString();
@@ -422,6 +435,8 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
       if (expected !== generation || identity.credential()?.fingerprint !== verified?.fingerprint) throw fail('The account changed before runtime startup.');
       if (fresh.canWrite !== access.canWrite || fresh.role !== access.role) { await schedule(() => block('Team permissions changed. Select this Squad again.')); throw fail('Team permissions changed.'); }
     }
+    const problem = keys ? await bundleProblem(rootDir) : '';
+    if (problem) throw fail(problem, 503, 'bundle_changed');
     const key = phase === 'ready' && access ? ownerKey(access.owner) : `locked-${generation}`;
     let privateHmrPort;
     if(dev) {
@@ -442,7 +457,13 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
       label: access?.label || '', canWrite: !bringingBack && phase === 'ready' && access?.canWrite === true, role: access?.role || '',
       credentialFingerprint: phase === 'ready' ? verified.fingerprint : '',
       serviceRoot, datasetId, dataRoot, appRoot, workspaceRoot, publicUrl: serviceOrigin() };
+    // Both go to the worker over IPC, never in its environment: any program of
+    // this user can read that, and with the door token it could call the worker
+    // past the owner gate (ADR-0305).
     const token = randomBytes(32).toString('hex');
+    // The worker's own calls to this broker (the phone host, profile sync,
+    // member management) carry this, given over IPC, never the environment.
+    const internal = randomBytes(32).toString('hex');
     const output = await open(join(base, 'worker.log'), constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW || 0), 0o600);
     const outputInfo = await output.stat();
     if (!outputInfo.isFile() || outputInfo.nlink !== 1) { await output.close(); throw fail('The private runtime log is unsafe.', 503, 'owned_path_invalid'); }
@@ -456,10 +477,10 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
     return new Promise((resolveReady, rejectReady) => {
       let child;
       try {child = fork(workerEntry, ['--host', '127.0.0.1', '--port', '0', ...(dev ? ['--dev','--hmr-port',String(privateHmrPort)] : [])], {
-        cwd: rootDir, detached: process.platform !== 'win32',
+        cwd: rootDir, detached: process.platform !== 'win32', execArgv: workerExecArgv(),
         env: { ...process.env, AUTOHAND_SQUAD_HOME: dataRoot, AUTOHAND_SQUAD_SERVICE_HOME: serviceRoot,
           AUTOHAND_SQUAD_APP_STATE_DIR: appRoot, AUTOHAND_SQUAD_LOGS_DIR: logsRoot, AUTOHAND_USER_CONFIG_PATH: configPath,
-          AUTOHAND_SQUAD_WORKER_CONTEXT: JSON.stringify(context), AUTOHAND_SQUAD_WORKER_TOKEN: token,
+          AUTOHAND_SQUAD_WORKER_CONTEXT: JSON.stringify(context),
           ...(windowsJob?{AUTOHAND_SQUAD_WIN_JOB_PIPE:windowsJob.pipe}:{}) },
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       });} catch(failure) {
@@ -480,7 +501,7 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
       let awaitingStart = false, launchRecorded = false, startSent = false;
       const sendStart = () => {
         if (!awaitingStart || !launchRecorded || startSent || expected !== generation || closing || failing || child.exitCode !== null || child.signalCode !== null) return;
-        startSent = true; child.send({ type: 'ownership-start', generation: expected });
+        startSent = true; child.send({ type: 'ownership-start', generation: expected, token, internal });
       };
       const failStartup = async failure => { if (failing) return; failing = true; clearTimeout(timer); try {await terminateChild(child, 'Private runtime startup failed.');}catch(cleanupFailure){failure=cleanupFailure;}rejectReady(failure); };
       const timer = setTimeout(() => { void failStartup(fail('The private Squad runtime did not start.', 503, 'worker_unavailable')); }, startupTimeoutMs); timer.unref();
@@ -494,7 +515,7 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
         if (message?.type !== 'ownership-ready' || message.generation !== expected || !Number.isInteger(message.port) || message.port <= 0 || message.port > 65535) return;
         clearTimeout(timer);
         if (expected !== generation || closing || failing) { void failStartup(fail('The account changed while its runtime was starting.')); return; }
-        worker = { child, generation: expected, token, port: message.port, context };
+        worker = { child, generation: expected, token, internal, port: message.port, context };
         if (startingChild === child) startingChild = null;
         resolveReady(worker);
       });
@@ -507,15 +528,41 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
     try { const value = new URL(req.headers.origin); const local = new URL(serviceOrigin()); return ['localhost', '127.0.0.1', '[::1]'].includes(value.hostname) && value.port === local.port && value.protocol === local.protocol; }
     catch { return false; }
   }
+  // A page that rebinds its own name to 127.0.0.1 reaches this port with its
+  // name in Host (ADR-0305). Without a served token, only the bridge's own
+  // names and port are accepted, for the app page as for the API.
+  function hostAllowed(req, path) {
+    if (/^Bearer /i.test(String(req.headers.authorization || '')) && servedPath(req.method, path)) return true;
+    const value = String(req.headers.host || '').toLowerCase();
+    const port = String(server.address()?.port || '');
+    return ['127.0.0.1', 'localhost', '[::1]'].some(name => value === `${name}:${port}`);
+  }
+  /**
+   * Who is calling, as far as the broker can tell (ADR-0305): `internal` (the
+   * worker itself), `mcp` (an MCP client's token), `remote` (a served bearer)
+   * or `local` (anything holding the public context id).
+   */
+  async function callerKind(req) {
+    const internal = String(req.headers[INTERNAL_HEADER] || '');
+    if (worker?.internal && internal.length === worker.internal.length && timingSafeEqual(Buffer.from(internal), Buffer.from(worker.internal))) return 'internal';
+    if (keys?.owner && sameSecret(req.headers[OWNER_HEADER], keys.owner)) return 'owner';
+    // A paired browser's cookie (decision 8); only with keys, since pairing needs the owner.
+    if (keys?.owner && await pairings.verify(req.headers.cookie)) return 'owner';
+    if (req.headers[MCP_TOKEN_HEADER] && await scopedTokens.verify('mcp', String(req.headers[MCP_TOKEN_HEADER]))) return 'mcp';
+    if (/^Bearer /i.test(String(req.headers.authorization || ''))) return 'remote';
+    return 'local';
+  }
   function sameContext(req, url) {
     const fromHeader = req.headers[contextHeader];
     const fromUrl = req.method === 'GET' ? url.searchParams.get('context') : null;
     return (fromHeader || fromUrl) === generation;
   }
   function managedRequest(req, path) {
-    return (path.startsWith('/api/team/') && req.headers['x-squad-team-token'])
-      || (path.startsWith('/api/vault/') && req.headers['x-squad-vault-token'])
-      || (path.startsWith('/api/computer-use/') && req.headers['x-squad-computer-token'])
+    // Exactly the routes whose worker handler checks that token. A prefix let a
+    // made-up header stand in for the owner on every other route beside them.
+    return (path === '/api/team/mcp' && req.headers['x-squad-team-token'])
+      || (path === '/api/vault/mcp' && req.headers['x-squad-vault-token'])
+      || (path === '/api/computer-use/mcp' && req.headers['x-squad-computer-token'])
       // A member engine's connector launcher (ADR-0244); the worker checks the token.
       || ((path === '/api/connectors/runtime' || path === '/api/connectors/runtime/report') && req.headers['x-squad-connector-token'])
       // A routine's webhook URL carries its own secret; the worker checks it
@@ -528,6 +575,14 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
   async function proxy(req, res, target, expected = generation, body) {
     if (expected !== generation || target.generation !== expected) throw fail('The account changed before the request started.');
     const headers = { ...req.headers, host: `127.0.0.1:${target.port}`, 'x-squad-worker-token': target.token, 'x-squad-context': expected };
+    // Set here only, so a caller can't name another connection or kind.
+    delete headers[CALLER_HEADER]; delete headers[INTERNAL_HEADER]; delete headers[MCP_TOKEN_HEADER]; delete headers[OWNER_HEADER]; delete headers[NATIVE_CONFIRMED_HEADER]; delete headers.cookie;
+    headers[CALLER_KIND_HEADER] = await callerKind(req);
+    headers[GATE_HEADER] = mode;
+    // Only Squad's own app holds the native key; the worker learns that it
+    // matched, never the key. The old key file counts only without keys.
+    if (keys) { if (sameSecret(req.headers[NATIVE_HEADER], keys.native)) headers[NATIVE_CONFIRMED_HEADER] = '1'; delete headers[NATIVE_HEADER]; }
+    if (isLoopback(req.socket.remoteAddress)) headers[CALLER_HEADER] = callerConnection(req);
     if(!isLoopback(req.socket.remoteAddress)||/^Bearer /i.test(String(req.headers.authorization||'')))headers[REMOTE_TRANSPORT_HEADER]=REMOTE_TRANSPORT_VALUE;
     if (body !== undefined) headers['content-length'] = String(body.length);
     delete headers['transfer-encoding'];
@@ -552,7 +607,28 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
       try { url = new URL(req.url || '/', serviceOrigin()); }
       catch { throw fail('Invalid request URL.', 400, 'invalid_request_url'); }
       const local = isLoopback(req.socket.remoteAddress);
-      if (url.pathname === '/api/health') { json(res, 200, { success: true, service: 'autohand-squad-bridge', pid: process.pid, startedAt, ...(local?{stateDir:serviceRoot,brokerId}:{}), ownership: 1 }); return; }
+      if (url.pathname === '/api/health') { json(res, 200, { success: true, service: 'autohand-squad-bridge', pid: process.pid, startedAt, ...(local?{stateDir:serviceRoot,brokerId,gate:mode}:{}), ownership: 1 }); return; }
+      if (!hostAllowed(req, url.pathname)) throw fail('Open Squad at 127.0.0.1 or localhost on this computer.', 403, 'host_denied');
+      // A srcdoc inherits the owner's no-inline-script policy. Serve only
+      // the fixed bootstrap in a sandboxed, opaque origin. The preview text
+      // never travels to the broker and cannot inherit account authority.
+      if (local && req.method === 'GET' && url.pathname === '/preview-frame') {
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-security-policy': "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+          'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
+        });
+        res.end(`<!doctype html><script>
+          if (parent !== window) {
+            addEventListener('message', event => {
+              if (event.source !== parent || typeof event.data?.preview !== 'string') return;
+              document.open(); document.write(event.data.preview); document.close();
+            }, { once: true });
+            parent.postMessage({channel:'autohand:preview-ready'}, '*');
+          }
+        </script>`);
+        return;
+      }
       if (url.pathname.startsWith('/api/') && !originAllowed(req)) throw fail('This browser origin is not allowed.', 403, 'origin_denied');
       if(url.pathname==='/api/shutdown'&&req.method==='POST') {
         const token=String(req.headers['x-squad-ownership-control']||'');
@@ -563,6 +639,7 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
         res.once('finish',()=>{void close().catch(failure=>console.error('Squad could not close after draining:',failure.message));});
         json(res,200,{success:true,drained:true,brokerId,pid:process.pid,startedAt});return;
       }
+      if (url.pathname.startsWith('/api/') && !writeAllowed({ mode, kind: await callerKind(req), path: url.pathname, method: req.method, exempt: Boolean(managedRequest(req, url.pathname)) || readOnlyPosts.has(url.pathname) })) throw ownerRequired(req, mode);
       if(url.pathname==='/api/system/reset'||url.pathname==='/api/system/reset/status')throw fail('This reset protocol was replaced by owner-scoped data operations. Reopen Settings → System in the updated Squad app.',410,'reset_protocol_replaced');
       if (local && !req.headers.authorization && req.method === 'GET' && url.pathname === '/api/runtime' && !req.headers[contextHeader] && !url.searchParams.has('context')) { json(res, 200, { success:true, data:{service:'autohand-squad-bridge', ownership:{state:phase,generation}} }); return; }
       if (url.pathname.startsWith('/api/ownership/')) {
@@ -670,6 +747,29 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
           });
           json(res,200,{success:true,data:publicContext()});return;
         }
+        if (url.pathname === '/api/ownership/caller' && req.method === 'GET') { json(res, 200, { success: true, data: { kind: await callerKind(req), gate: mode, pairedBrowsers: pairings.count() } }); return; }
+        if (url.pathname === '/api/ownership/pair/start' && req.method === 'POST') {
+          if (mode !== 'enforce') throw fail('This Squad needs no pairing: it is running for development.', 409, 'pairing_not_needed');
+          json(res, 201, { success: true, data: await pairings.start() }); return;
+        }
+        if (url.pathname === '/api/ownership/pair/approve' && req.method === 'POST') {
+          const input = z.object({ code: z.string().trim().min(6).max(12) }).strict().parse(await readBody(req, 1024));
+          json(res, 200, { success: true, data: await pairings.approve(input.code) }); return;
+        }
+        if (url.pathname === '/api/ownership/pair/forget' && req.method === 'POST') { pairings.forgetAll(); json(res, 200, { success: true, data: { pairedBrowsers: 0 } }); return; }
+        const pairMatch = url.pathname.match(/^\/api\/ownership\/pair\/([a-f0-9]{64})$/);
+        if (pairMatch && req.method === 'GET') {
+          const result = pairings.collect(pairMatch[1]);
+          if (result.session) res.setHeader('set-cookie', `${OWNER_COOKIE}=${result.session}; HttpOnly; SameSite=Strict; Path=/`);
+          json(res, 200, { success: true, data: { state: result.state } }); return;
+        }
+        if (url.pathname === '/api/ownership/tokens' && req.method === 'GET') { json(res, 200, { success: true, data: { tokens: await scopedTokens.list() } }); return; }
+        if (url.pathname === '/api/ownership/tokens' && req.method === 'POST') {
+          const input = z.object({ kind: z.literal('mcp'), label: z.string().trim().min(1).max(80) }).strict().parse(await readBody(req, 4096));
+          json(res, 201, { success: true, data: await scopedTokens.mint(input) }); return;
+        }
+        const tokenMatch = url.pathname.match(/^\/api\/ownership\/tokens\/([a-f0-9-]{36})$/);
+        if (tokenMatch && req.method === 'DELETE') { json(res, 200, { success: true, data: { id: tokenMatch[1], removed: await scopedTokens.revoke(tokenMatch[1]) } }); return; }
         if (url.pathname === '/api/ownership/owners' && req.method === 'GET') {
           try { json(res, 200, { success: true, data: { owners: await identity.owners(verified), error: '' } }); }
           catch (failure) { json(res, 200, { success: true, data: { owners: [identity.personal(verified)], error: failure.message } }); }
@@ -809,13 +909,19 @@ export async function runOwnershipBroker({ rootDir = process.cwd(), argv = proce
   const autohandRoot = resolve(process.env.AUTOHAND_HOME || join(homedir(), '.autohand'));
   const serviceRoot = resolve(process.env.AUTOHAND_SQUAD_HOME || join(autohandRoot, 'squad'));
   const configPath = resolve(process.env.AUTOHAND_USER_CONFIG_PATH || join(autohandRoot, 'config.json'));
-  const broker = createOwnershipBroker({ rootDir, serviceRoot, configPath, host: String(args.get('host') || '127.0.0.1'), port: Number(args.get('port') || 19821), dev: args.get('dev') === true,...(args.has('hmr-port')?{hmrPort:Number(args.get('hmr-port'))}:{}) });
+  // Squad's daemon hands its keys over stdin (ADR-0305); the flag only says to
+  // expect them and goes before any worker or engine could inherit it.
+  const expectKeys = process.env.AUTOHAND_SQUAD_OWNER_KEYS_STDIN === '1';
+  delete process.env.AUTOHAND_SQUAD_OWNER_KEYS_STDIN;
+  const keys = expectKeys ? await readKeysFromStdin() : null;
+  const broker = createOwnershipBroker({ keys, rootDir, serviceRoot, configPath, host: String(args.get('host') || '127.0.0.1'), port: Number(args.get('port') || 19821), dev: args.get('dev') === true,...(args.has('hmr-port')?{hmrPort:Number(args.get('hmr-port'))}:{}) });
   let done;
   const closed = new Promise(resolveClosed => { done = resolveClosed; });
   broker.server.once('close',()=>done());
   const stop = () => { void broker.close().then(done, () => process.exit(1)); };
   process.once('SIGTERM', stop); process.once('SIGINT', stop);
   const origin = await broker.listen();
-  console.log(`autohandSWE ownership broker listening on ${origin}`);
+  console.log(`autohandSWE ownership broker listening on ${origin} (writes ${gateMode({ keys, root: rootDir })})`);
+  { const notice = checkSwitchNotice(); if (notice) console.log(notice); }
   await closed;
 }

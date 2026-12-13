@@ -15,6 +15,7 @@ import { createOwnedBridgeFixture } from './lib/owned-bridge-fixture.mjs';
 import {
   TOOL_NAMES, decodeFrames, goalOutcome, parseBridgeUrl, redactSecrets, runOutcome, validateArgs, TOOLS,
 } from '../server/control-plane/control-plane.mjs';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 const rootDir = resolve(new URL('..', import.meta.url).pathname);
 const mcpEntry = join(rootDir, 'server', 'control-plane', 'mcp-server.mjs');
@@ -129,11 +130,10 @@ const api = async (path, body, method, extraHeaders = {}) => {
 };
 const calls = async () => (await readFile(callsFile, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 
-function startBridge() {
-  bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
+async function startBridge() {
+  bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
     cwd: rootDir,
     env: {
-      ...process.env,
       ...ownedFixture.env,
       AUTOHAND_SQUAD_HOME: serviceRoot,
       AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'),
@@ -279,7 +279,11 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
 
   // The app prepares a member before its first turn; the bridge keeps that
   // profile (harness, projects) and reuses it for bridge-owned runs.
-  const provision = await api('/api/agents/provision', { agentId: 'kai', agent: { id: 'kai', name: 'Kai', role: 'Engineer', harness: { id: 'codex', executablePath: fake }, projects: [{ path: workspaceDir }] }, workspace: workspaceDir });
+  // The engine is saved the way Squad saves it; provisioning a saved member
+  // takes its engine from what is saved, not from the request (ADR-0303).
+  const kaiSaved = { id: 'kai', name: 'Kai', role: 'Engineer', status: 'online', harness: { id: 'codex', executablePath: fake }, projects: [{ path: workspaceDir }] };
+  ok((await api('/api/members/kai/channel-access', { agent: kaiSaved, profile: '' }, 'PUT')).success, 'Kai’s engine saved');
+  const provision = await api('/api/agents/provision', { agentId: 'kai', agent: kaiSaved, workspace: workspaceDir });
   ok(provision.success, `member prepared on the bridge: ${provision.error || ''}`);
 
   // ---- newline framing -----------------------------------------------------
@@ -304,7 +308,7 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   const kai = members.data.members.find((member) => member.id === 'kai');
   const iris = members.data.members.find((member) => member.id === 'iris');
   eq(kai?.name, 'Kai', 'seeded member name'); eq(kai?.role, 'Engineer', 'seeded member role'); eq(kai?.presence, 'online', 'presence from the bridge');
-  eq(iris?.presence, 'offline', 'offline member presence'); eq(kai?.harness, null, 'provisioned-only fixture has no registered roster profile before the first turn');
+  eq(iris?.presence, 'offline', 'offline member presence'); eq(kai?.harness, 'codex', 'the saved engine is in the roster before the first turn (ADR-0303: provisioning no longer sets it)');
   ok(String(members.data.source.roster).includes('selected-owner registry'), 'canonical owned roster source is stated');
 
   const channels = await client.call('list_channels');
@@ -358,6 +362,9 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   const createdMember = await client.call('create_member', { request_id: 'operator-specialist', name: 'Nova', role: 'Designer', responsibilities: 'Own accessible product flows.', workspace: workspaceDir, memories: ['Preserve user drafts.'] });
   ok(!createdMember.isError, `create_member persists: ${JSON.stringify(createdMember)}`);
   ok(createdMember.data.id && createdMember.data.created, 'member creation returns its canonical id');
+  eq(createdMember.data.access.level, 'act_on_its_own', 'operator creation matches the member menu');
+  eq(createdMember.data.access.connectors, true, 'new members can use connected MCP tools');
+  eq(createdMember.data.permissions.builtInPolicies.delete_path, 'block', 'the blocked list applies at creation');
   const againMember = await client.call('create_member', { request_id: 'operator-specialist', name: 'Nova', role: 'Designer', responsibilities: 'Own accessible product flows.', workspace: workspaceDir, memories: ['Preserve user drafts.'] });
   eq(againMember.data.id, createdMember.data.id, 'creation retry has one canonical id');
   eq(againMember.data.created, false, 'creation retry preserves the saved member');

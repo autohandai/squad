@@ -65,8 +65,9 @@ export function assertReleaseSignature(signature, identity, label) {
 
 // Sign each nested executable before its containing bundle. A local ad-hoc
 // preview cannot obtain a timestamp; Developer ID distribution must obtain one.
-export function signMacCode(filename, { identity = '-', entitlements, runCommand = execute } = {}) {
+export function signMacCode(filename, { identity = '-', identifier, entitlements, runCommand = execute } = {}) {
   const args = ['--force', '--options', 'runtime', '--sign', identity, identity === '-' ? '--timestamp=none' : '--timestamp'];
+  if (identifier) args.push('--identifier', identifier);
   if (entitlements) args.push('--entitlements', entitlements);
   runCommand('/usr/bin/codesign', [...args, filename]);
   runCommand('/usr/bin/codesign', ['--verify', '--strict', filename]);

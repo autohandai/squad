@@ -10,13 +10,40 @@ list to the section for that version.
 
 ## [Unreleased]
 
-- Squad marketplace listings and desktop download counters share the dedicated Squad database (ADR-0333).
-- `services/squad-api/wrangler.migrations.json` applies control-plane migrations by hand: `npx wrangler d1 migrations apply squad-control-plane --remote -c wrangler.migrations.json`.
+## [0.1.28] - 2026-12-14
 
 ### Added
 
+- Run `!pwd` in a channel’s first project or `!@Roster pwd` in a named project. The composer shows the folder and where the output will appear. No teammate receives the command as a task.
+- Members can read recent work in the same channel across threads. They can ask for history by channel ID or a unique channel name.
+- Send a screenshot, photo or file from the paired iPhone to a member or group. The phone can also show why a queue is paused and resume it.
+- Settings › Access manages trusted browsers and tool access. Model Security holds a member to the engine, model and effort you chose.
 - Find Sentry, Chrome DevTools, Neon, Prisma Postgres, PostHog and Microsoft Learn in the featured connector list. Add Netlify and Expo directly from the same picker and sign in with your account.
 - **See your Squad on your Autohand account.** Your profile at autohand.ai, the platform page and the account menu list the members in your Squad and in your teams' Squads, with Remove from account. Members you added from the marketplace now tell your account which listing they came from, so the profile can link back to it (ADR-0332).
+
+### Changed
+
+- The channel picker shows member portraits, roles and project folders. It keeps the spelling of names like Tūī and Kōtare, and accepts unaccented typing. Narrow windows show the channel name above the tabs.
+- Quick Chat uses Autohand Sans and follows the selected skin. Members see shared work only within their allowed conversations.
+- Saved messages and thread history open from the local Squad service. Browser storage is reserved for settings, a small working copy of your roster and recovery data. See [Storage and recovery](docs/storage-and-recovery.md).
+- Squad checks each Mac executable, the Share extension and the installer before publishing a release. The desktop, portable package and standalone commands have separate signing requirements.
+- Programs that contact Squad locally must use the access granted to them. A member’s own tools can no longer grant themselves wider permissions. Model and folder restrictions come from the saved profile.
+- Squad marketplace listings and desktop download counters share the dedicated Squad database (ADR-0333).
+
+### Fixed
+
+- A review can go back to the teammate who asked for it. Mention them in the reply. The coordinator’s final answer appears after the work it summarizes, with its own time.
+- Changing a member’s profile keeps its folder and permissions. A project supplied by an import becomes the working folder. The welcome message follows the current folder.
+- Skills opens after a member adds a skill through Self-improvement. Existing skill records keep their names.
+- Saved conversations survive a full browser cache. Quick Chat and the main window coordinate saves. If a save fails, Squad keeps the draft for recovery and warns when it exists only in the window.
+- Opening a member while another window saves its details can now recover from a file being replaced during the read.
+- The Mac menu stays open while its status refreshes. Install and restart handles a signed-in session.
+- After a restart, a fresh phone message can run while older work awaits review. Stopped replies stay stopped. Waiting follow-ups resume, and retrying a failed delivery does not repeat completed work. Messages can wait while the local service is away. Delivery to a sleeping computer requires the updated relay service.
+- A paired phone sees notes and replies from the computer. Pairing establishes its return route before showing it as connected.
+- Members keep their instructions on follow-ups. Directly created members use the owner’s defaults. Imported teammates keep their restricted starting permissions.
+- Project observation stays off across windows when you turn it off. Reading Git status leaves the working tree available. Stopping a reply still works after leaving its chat.
+- Interactive answers can suggest text for your draft again while remaining isolated from the rest of the window.
+- A stale window can’t replace a newer remote member profile. A missed approval or a stopped follow-up no longer looks like a member failed to reply.
 
 ## [0.1.27] - 2026-12-07
 

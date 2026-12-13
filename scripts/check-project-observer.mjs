@@ -129,6 +129,22 @@ try{
   const lateBusy=new ProjectObserver({squadStateDir:join(root,'late-busy'),watch:false,now:()=>clock,getRuntimeState:async()=>lateState,inspect:async()=>first,review:async()=>{lateState={signedIn:true,busy:true};return proposal(first);}});
   await lateBusy.update({members:[agent]});await lateBusy.tick();assert.equal((await lateBusy.snapshot()).notices.length,0,'a completed review cannot publish after real work begins');
 
+  // The person's choice (ADR-0314), from a state file as the code before this change wrote
+  // it: an off an older window kept counts until the switch is used, never after.
+  const choiceDir=join(root,'choice');await mkdir(choiceDir,{recursive:true});
+  const oldState={version:1,settings:{observeAssignedProjects:true,scanIntervalMs:1800000,reviewCooldownMs:3600000,maxReviewsPerMemberPerDay:4,maxReviewsPerDay:12},members:[{id:'eva',name:'Eva',role:'QA engineer',status:'online',harness:{id:'autohand'},profile:'Report gaps.',projects:[{path:'/projects/app',name:'app'}]}],observations:{},notices:[],dedupe:[],daily:{date:'',total:0,byMember:{}}};
+  await writeFile(join(choiceDir,'project-observer.json'),JSON.stringify(oldState));
+  const openChoice=()=>new ProjectObserver({squadStateDir:choiceDir,watch:false,getRuntimeState:async()=>({signedIn:false})});
+  const observing=async(source)=>(await source.snapshot()).settings.observeAssignedProjects;
+  let choice=openChoice();
+  assert.equal(await observing(choice),true,'an old state file keeps its value');assert.equal((await choice.snapshot()).members.length,1);
+  await choice.update({earlierOff:true});assert.equal(await observing(choice),false,'an older window\'s off applies while nothing was chosen');
+  await choice.update({settings:{observeAssignedProjects:true},chosen:true});assert.equal(await observing(choice),true,'the switch turns it on');
+  choice=openChoice();
+  await choice.update({earlierOff:true});assert.equal(await observing(choice),true,'an older window\'s off cannot undo a choice, also after a restart');
+  await choice.update({settings:{observeAssignedProjects:false},chosen:true});
+  await choice.update({settings:{observeAssignedProjects:true},members:[]});assert.equal(await observing(choice),false,'a window from before the update cannot undo a choice either');
+
   // API read and registration shapes; requesting a scan cannot waive limits.
   const responses=[];const ctx={projectObserver:observer,json:(_res,status,payload)=>responses.push({status,payload}),readBody:async()=>({settings:{observeAssignedProjects:false}})};
   assert.equal(await handle({method:'GET'},{},new URL('http://x/api/project-observer'),ctx),true);assert.equal(responses.at(-1).payload.data.settings.observeAssignedProjects,false);

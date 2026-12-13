@@ -17,7 +17,10 @@ async function main() {
   let origin;
   try { origin = parseBridgeUrl(readBridgeArgument(process.argv.slice(2))); }
   catch (error) { process.stderr.write(`${error.message}\n`); process.exit(2); }
-  const bridge = createBridgeClient(origin);
+  // The token the person created for this client in Squad Settings › MCP
+  // (ADR-0305), from the client's own config.
+  const token = String(process.env.AUTOHAND_SQUAD_MCP_TOKEN || '').trim();
+  const bridge = createBridgeClient(origin, { headers: token ? { 'x-squad-mcp-token': token } : {} });
   const tools = createTools(bridge);
   const handle = createRpcHandler(tools, { bridgeUrl: origin });
   process.stderr.write(`${SERVER_NAME}: bridge ${origin}; tools ${TOOLS.map((tool) => tool.name).join(', ')}\n`);

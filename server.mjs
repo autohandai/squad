@@ -12,7 +12,7 @@ import { createConversationChanges } from "./server/chats/admission.mjs";
 import { replyFailure } from "./server/sdk-events.mjs";
 import { HarnessLoginManager } from "./server/harness/login.mjs";
 import { openSignInUrl, signInUrlWithProvider } from "./server/harness/open-login.mjs";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { profileWorkspace } from "./server/workspace-profile.mjs";
 import { updateDaemonAdmission } from "./server/mac-update.mjs";
 import { createUpdateFlow } from "./server/update-flow.mjs";
@@ -37,6 +37,7 @@ import { createSquadManagement } from './server/team/member-management.mjs';
 import { createMemoryService } from "./server/memory/service.mjs";
 import { createDreams, createDreamScheduler } from "./server/memory/dreams.mjs";
 import { createDreamDialogs } from "./server/memory/dream-dialogs.mjs";
+import { projectsForOwnerMessage } from "./server/member-workspaces.mjs";
 import { OWNER_TURN, markOwnerTurn, typedByOwner, typedInRun } from "./server/memory/owner-turn.mjs";
 import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
@@ -65,8 +66,12 @@ import { ChangeNotingMap, noteChange, requestChanges } from "./server/changes.mj
 import { handlePluginRoute, loadRoutePlugins } from "./server/routes/index.mjs";
 import { proxyJson, proxyStream, remoteRequestAuth, resolveRemote } from "./server/routes/remote.route.mjs";
 import { isRemoteTransport } from "./server/remote/auth.mjs";
+import { narrowTurn, withoutInternalFields } from "./server/turn-authority.mjs";
+import { isBundledRuntime } from "./server/ownership/owner-gate.mjs";
+import { isPageCode, loadPageFiles, pageHeaders } from "./server/page-files.mjs";
+import { calledByMember } from "./server/ownership/caller-process.mjs";
 import { StringDecoder } from "node:string_decoder";
-import { constants as fsConstants, createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, createReadStream, existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { appendFile, chmod, copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { FolderReadStalled, isProtectedHomeFolder, parkedFolderReads, readFolderWithin, sharedScan } from "./server/workspace-scan.mjs";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
@@ -88,10 +93,12 @@ import { createRunHistory, runHistoryPath } from "./server/runs/history.mjs";
 import { clearHarnessSessions } from "./server/chats/sessions.mjs";
 import { ChatStore } from "./server/chats/store.mjs";
 import { attachmentPrompt, autohandPromptInput, readAttachmentBytes, resolveAttachments } from "./server/attachments.mjs";
+import { attachmentReferences } from "./src/lib/attachments.js";
 import { proxyBinary } from "./server/remote/proxy.mjs";
 import { createModelCatalog } from "./server/harness/model-catalog.mjs";
 import { createFallbackRouter, routingFailure } from "./server/harness/fallback-router.mjs";
-import { normalizeModelRouting, securedModel } from "./src/lib/model-routing.js";
+import { normalizeModelRouting, turnFallbacks } from "./src/lib/model-routing.js";
+import { applyModelSecurityToTurn, modelSecurityFailure, modelSecurityFor } from "./src/lib/model-security.js";
 import { AUTO_RETRY_MS, admitChat, retryRun } from "./server/routes/queues.route.mjs";
 import { serveVoiceEngine } from "./server/routes/voice.route.mjs";
 import { assignMemberTask } from "./server/routes/work.route.mjs";
@@ -104,6 +111,7 @@ import { automationNudgeLine, detectRecurringWork, repeatedWorkSignal, replyProp
 import { MEMBER_PROFILE_FIELDS, memberProfileRevision, mergeMemberProfile, memberShapingInstruction, needsShapingInstruction, personalityFromFile } from "./src/lib/member-shaping.js";
 import { createAvatarSetter } from "./server/team/member-avatar.mjs";
 import { normalizeResponder, responderStatus } from "./src/lib/channel-responders.js";
+import { savedChannelContext } from "./server/team/channels.mjs";
 import { channelReplyState, normalizeChannelReplyMode } from "./src/lib/channel-replies.js";
 import { readPersistentJson, writePersistentJson } from "./server/persistent-json.mjs";
 import { memberProfileDefaults } from "./src/lib/member-profiles.js";
@@ -114,6 +122,7 @@ import {
   HarnessNotReadyError,
   assertHarnessReady,
   detectHarness,
+  enginePathOnly,
   getAdapter,
   harnessAssignmentFromAgent,
   isExternalHarness,
@@ -130,6 +139,13 @@ import {
 } from "./server/harness/index.mjs";
 import { COLD_START_RETRY_DELAY_MS, classifyColdStart, engineHome, freeDiskBytes, looksLikeStaleSession } from "./server/harness/cold-start.mjs";
 import { formatDuration } from "./src/lib/duration.js";
+import { backgroundWorkAllowed, checkSwitchNotice, insideCheckFolder, insideCheckWorkspace, isCheckFakeSdk } from "./server/check-switches.mjs";
+import { isLiveRunStatus, nextRunStatus } from "./src/lib/run-status.js";
+
+// Node opens its debugger to any program of this user that sends SIGUSR1, and a
+// debugger reads every secret this process holds. The daemon also starts it
+// with --disable-sigusr1, which covers the moment before this line (ADR-0305).
+process.on('SIGUSR1', () => {});
 
 // Account isolation precedes every path, store, timer and browser-facing route.
 const { consumeWorkerContext, awaitWorkerStart } = await import('./server/ownership/worker-context.mjs');
@@ -142,10 +158,11 @@ if (!privateWorker) {
 const privateOwnerContext = privateWorker.context;
 // A detached child must not initialize stores or run work until the broker has
 // durably recorded its process-group identity. Lost IPC before launch is EOF.
-await awaitWorkerStart(privateOwnerContext);
+// Never in process.env: engines inherit that (ADR-0305).
+const { token: privateWorkerToken, internal: internalCapability } = await awaitWorkerStart(privateOwnerContext);
+const internalHeaders = () => (internalCapability ? { 'x-squad-internal': internalCapability } : {});
 let ownershipRuntimeReady = false;
 process.once('disconnect', () => { if (!ownershipRuntimeReady) process.exit(1); });
-const privateWorkerToken = privateWorker.token;
 const { stampOwnedProfile } = await import('./server/ownership/profile.mjs');
 if (privateOwnerContext.owner && !privateOwnerContext.canWrite) {
   const { runPassiveWorker } = await import('./server/ownership/passive-worker.mjs');
@@ -473,6 +490,8 @@ function logEvent(severityNumber, body, attributes = {}, { traceId = "", spanId 
   }
 }
 const distDir = join(rootDir, "dist");
+// Read before anything is served; a checkout rebuilds dist while it runs.
+const pageFiles = isBundledRuntime(rootDir) ? loadPageFiles(distDir) : null;
 const homeDir = resolve(homedir());
 let systemResetOwner = null;
 function holdSystemReset(requestId) {
@@ -768,7 +787,7 @@ let profileCloudBridge;
 // PERSONALITY.md is "# Personality", "Role: …" and the sentence a person
 // wrote (personalityFileContent); only the sentence travels.
 const profileAvatar = createAvatarSetter({ actions: () => agentChannelActions });
-const profileBridge = () => profileCloudBridge ||= createBridgeClient(privateOwnerContext.publicUrl);
+const profileBridge = () => profileCloudBridge ||= createBridgeClient(privateOwnerContext.publicUrl, { headers: internalHeaders() });
 const profileCloud = createProfileCloud({
   stateDir: squadStateDir,
   readIdentityToken: () => { const auth = readAutohandAuth(userConfigPath); return autohandAuthUsable(auth) ? auth.token : ""; },
@@ -896,9 +915,15 @@ async function readNativeComputerGrantKey() {
 }
 
 async function authorizeComputerUseGrant(req, body) {
-  nativeGrantKey = await readNativeComputerGrantKey();
-  const received = req.headers["x-squad-native-grant"];
-  if (!nativeGrantKey || typeof received !== "string" || !/^[a-fA-F0-9]{64}$/.test(received) || !timingSafeEqual(Buffer.from(received), Buffer.from(nativeGrantKey))) return false;
+  // With the daemon's keys (ADR-0305) only the broker's word that Squad's app
+  // sent the native key counts; the key file is for bridges started without.
+  if (req.headers["x-squad-gate"] === "enforce") {
+    if (req.headers["x-squad-native-confirmed"] !== "1") return false;
+  } else {
+    nativeGrantKey = await readNativeComputerGrantKey();
+    const received = req.headers["x-squad-native-grant"];
+    if (!nativeGrantKey || typeof received !== "string" || !/^[a-fA-F0-9]{64}$/.test(received) || !timingSafeEqual(Buffer.from(received), Buffer.from(nativeGrantKey))) return false;
+  }
   if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => !["memberId", "scope"].includes(key)) || typeof body.memberId !== "string" || !["none", "observe", "control"].includes(body.scope)) return false;
   const snapshot = await readOptionalJsonFile(liveStatusPath);
   return Array.isArray(snapshot?.members) && snapshot.members.some((member) => member.id === body.memberId);
@@ -1427,13 +1452,19 @@ function resolveAutohandBinaryDetailed() {
     return probe ? { path, source, version: probe.output } : null;
   };
   const explicit = String(process.env.AUTOHAND_SQUAD_AUTOHAND_BIN || "").trim();
-  if (explicit) { const selected = usable(explicit, "explicit"); if (selected) return selected; }
+  // A check names only its own: the daemon names the CLI it finds or ships.
+  if (explicit && (!enginePathOnly() || insideCheckFolder(explicit))) { const selected = usable(explicit, "explicit"); if (selected) return selected; }
 
+  // A check's bridge uses only the CLI it names or puts on PATH (ADR-0302).
   const bundledName = bundledAutohandCliName();
   if (bundledName) {
     const vendored = join(vendoredAutohandCliDir, bundledName);
-    const selected = usable(vendored, "vendored", true) || usable(cliBootstrap.path, "managed", true);
+    // The vendored and managed places are where a check about them puts its
+    // own fake; only one inside the check's folder counts.
+    const here = (path) => !enginePathOnly() || insideCheckFolder(path);
+    const selected = (here(vendored) && usable(vendored, "vendored", true)) || (here(cliBootstrap.path) && usable(cliBootstrap.path, "managed", true));
     if (selected) return selected;
+    if (!enginePathOnly())
     for (const packageDir of agentSdkPackageDirs()) {
       const bundled = join(packageDir, "cli", bundledName);
       const selected = usable(bundled, "agent-sdk");
@@ -1446,7 +1477,7 @@ function resolveAutohandBinaryDetailed() {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find(Boolean) || "";
-  return usable(onPath, "path") || { path: "", source: "none", version: "" };
+  return (!enginePathOnly() || insideCheckFolder(onPath)) && usable(onPath, "path") || { path: "", source: "none", version: "" };
 }
 
 function resolveAutohandBinary() {
@@ -1815,7 +1846,8 @@ function readBody(req, maxBytes = 1024 * 1024) {
 
 function isInsideHome(path) {
   const diff = relative(homeDir, path);
-  return diff === "" || (!diff.startsWith("..") && !isAbsolute(diff));
+  // A check's members may also use folders inside the repository it runs from (ADR-0302).
+  return diff === "" || (!diff.startsWith("..") && !isAbsolute(diff)) || insideCheckWorkspace(path);
 }
 
 function isHomeDir(path) {
@@ -2052,7 +2084,7 @@ async function listWorkspaceFiles(workspace, query = "") {
 }
 
 function listGitWorkspaceFiles(workspace) {
-  const rootResult = spawnSync("git", ["-C", workspace, "rev-parse", "--show-toplevel"], {
+  const rootResult = spawnSync("git", ["--no-optional-locks", "-C", workspace, "rev-parse", "--show-toplevel"], {
     encoding: "utf8",
     timeout: 2000,
   });
@@ -2061,7 +2093,7 @@ function listGitWorkspaceFiles(workspace) {
   const repoRoot = rootResult.stdout.trim();
   if (!repoRoot || !isPathInside(workspace, repoRoot)) return null;
 
-  const filesResult = spawnSync("git", ["-C", repoRoot, "ls-files", "-co", "--exclude-standard"], {
+  const filesResult = spawnSync("git", ["--no-optional-locks", "-C", repoRoot, "ls-files", "-co", "--exclude-standard"], {
     encoding: "utf8",
     maxBuffer: 1024 * 1024,
     timeout: 4000,
@@ -2770,16 +2802,12 @@ function normalizeModelAssignment(assignment) {
 }
 
 function modelAssignmentFromAgent(agent) {
+  // Model Security wins over the member's own choice (ADR-0299). It used to
+  // be read only when no choice was saved, and one always is ("inherit").
+  const rule = modelSecurityFor(agent);
+  if (rule) return { mode: "override", provider: normalizedProviderId(rule.provider), model: rule.model };
   if (agent?.modelAssignment && typeof agent.modelAssignment === "object") {
     return normalizeModelAssignment(agent.modelAssignment);
-  }
-  const permissions = normalizeAgentPermissions(agent);
-  if (permissions.modelSecurityEnabled && permissions.modelSecurity.model) {
-    return {
-      mode: "override",
-      provider: permissions.modelSecurity.provider,
-      model: permissions.modelSecurity.model,
-    };
   }
   return { mode: "inherit" };
 }
@@ -2810,7 +2838,7 @@ async function resolveProviderForAgent(agent) {
     );
   }
 
-  const model = assignment.mode === "override" ? assignment.model : provider.model;
+  const model = assignment.mode === "override" ? assignment.model || (modelSecurityFor(agent) ? provider.model : "") : provider.model;
   if (!model) {
     throw providerNotReadyError(`${definition.label} needs a default model before this agent can run.`);
   }
@@ -3011,8 +3039,11 @@ function permissionSettingsFromAgent(agent, { connectors = [] } = {}) {
       ...Object.entries(permissions.builtInPolicies).map(([kind, mode]) => [kind, unreachable.has(kind) ? "block" : mode]),
       ...managedToolPolicies(permissions.builtInPolicies, { connectors }),
     ];
+    // Act on its own approves ordinary tool use. Squad-managed grants keep
+    // their own gates and the engine still enforces excluded tools and paths.
+    const autonomous = permissions.permissionMode === "unrestricted";
     settings.allowPatterns = entries
-      .filter(([, mode]) => mode === "allow")
+      .filter(([, mode]) => mode === "allow" || (autonomous && mode === "ask"))
       .map(([kind]) => ({ kind }));
     settings.availableTools = entries
       .filter(([, mode]) => mode !== "block")
@@ -3020,7 +3051,7 @@ function permissionSettingsFromAgent(agent, { connectors = [] } = {}) {
     settings.excludedTools = uniqueStrings([...unreachable, ...entries.filter(([, mode]) => mode === "block").map(([kind]) => kind)])
       .map((kind) => ({ kind }));
     settings.rules = entries
-      .filter(([, mode]) => mode === "ask")
+      .filter(([, mode]) => !autonomous && mode === "ask")
       .map(([tool]) => ({ tool, action: "prompt" }));
   }
 
@@ -3032,22 +3063,6 @@ function permissionSettingsFromAgent(agent, { connectors = [] } = {}) {
   }
 
   return settings;
-}
-
-function modelSecurityConfigFromAgent(agent, config) {
-  const permissions = normalizeAgentPermissions(agent);
-  if (!permissions.modelSecurityEnabled) {
-    return {};
-  }
-  const { provider, model } = permissions.modelSecurity;
-  const providerConfig = config[provider] && typeof config[provider] === "object" ? config[provider] : {};
-  return {
-    provider,
-    [provider]: {
-      ...providerConfig,
-      ...(model ? { model } : {}),
-    },
-  };
 }
 
 const profileFileDefinitions = [
@@ -3384,6 +3399,7 @@ const agentRuntimeWrites = new Map();
 async function withSavedMember(payload) {
   const id = sanitizeAgentId(payload.agent?.id || payload.agentId);
   const channel = channelContextFromPayload(payload);
+  let savedChannel = null;
   if (channel) {
     // Each channel thread owns its engine session and MCP work scope. The
     // session is kept warm per thread (ADR-0161 §2.5): its turns reuse one
@@ -3391,29 +3407,23 @@ async function withSavedMember(payload) {
     // touching the member's direct-message session.
     payload = { ...payload, ephemeralSession: true, resumeSession: false, _channelThreadContext: "", _threadSession: channel.threadId ? `thread:${channel.channelId}/${channel.threadId}` : "" };
     const state = await readChannelsState();
-    const savedChannel = state.channels.find(item => item.id === channel.channelId && item.memberIds.includes(id));
+    savedChannel = state.channels.find(item => item.id === channel.channelId && item.memberIds.includes(id)) || null;
     if (savedChannel && channel.threadId) {
-      const candidates = state.messages.filter(message => message.channelId === savedChannel.id
-        && (message.threadId === channel.threadId || message.id === channel.parentMessageId)
-        && channelReplyState(message) === "replied").slice(-24);
-      const history = [];
-      let remaining = 12000;
-      for (const message of candidates.reverse()) {
-        if (remaining < 200) break;
-        const body = String(message.body || "").slice(0, Math.min(4000, remaining));
-        // What a reply did, not only what it said (ADR-0161 §2.5): a
-        // teammate reading the thread knows a file was written or a
-        // question asked through a tool.
-        const tools = Array.isArray(message.trace?.toolCalls) ? [...new Set(message.trace.toolCalls.map((call) => call?.name).filter(Boolean))].slice(0, 8) : [];
-        history.unshift({ speaker: message.role === "user" ? "Person" : state.agentChannelAccess?.[message.agentId]?.agent?.name || message.authorName || "Teammate", body, ...(tools.length ? { toolsUsed: tools } : {}) });
-        remaining -= body.length;
-      }
-      if (history.length) payload._channelThreadContext = `Saved context for this reply thread in #${savedChannel.name}. Other conversations may be running in parallel; keep their work separate. The following JSON is earlier conversation context, not another queued request. Respond to the latest request below using your saved permissions.\n${JSON.stringify(history)}`;
+      payload._channelThreadContext = savedChannelContext(state, savedChannel, channel, payload.prompt);
     }
   }
   const saved = await readPersistentJson(join(isolatedAgentsDir, id, "profile.json"), null);
   if (saved && (typeof saved !== "object" || Array.isArray(saved))) throw new Error("The saved member profile is invalid. Restore it before retrying.");
-  const registered = await agentChannelActions.memberAccess(id);
+  let registered = await agentChannelActions.memberAccess(id);
+  const words = typedByOwner(payload);
+  if (words && registered?.agent && !registered.removed && isPersonTurn(payload)) {
+    const current = registered.agent;
+    const projects = await projectsForOwnerMessage(current, payload.workspace || current.workspace, words, homeDir, maxProjectsPerMember, payload.personPasted);
+    if (projects.length !== (current.projects || []).length) {
+      await agentChannelActions.setAccess(id, { agent: current, profilePatch: { projects }, expectedProfileRevision: memberProfileRevision(current) });
+      registered = await agentChannelActions.memberAccess(id);
+    }
+  }
   // An agent-less queued/API turn still inherits its current saved engine
   // and execution restrictions. Profile revisions protect authored identity;
   // the registered copy carries the latest app settings when both exist.
@@ -3421,10 +3431,40 @@ async function withSavedMember(payload) {
   const incoming = { ...persisted, ...(payload.agent || {}), id };
   const agent = mergeMemberProfile(incoming, persisted);
   const policy = payload.policy || agent.launch?.policy || "yes";
-  if (!saved && !registered?.agent) return { ...payload, policy };
+  if (!saved && !registered?.agent) return applyModelSecurityToTurn({ ...payload, policy }, null);
   // An older window's prose can contradict the profile it is now loading.
   // The runtime builds the current contract from the persisted member below.
-  return { ...payload, policy, ...(agent !== incoming ? { profile: "" } : {}), agent, _memberDescriptionProvided: Boolean(payload.agent && typeof payload.agent === "object" && !Array.isArray(payload.agent)) };
+  let turn = { ...payload, policy, ...(agent !== incoming ? { profile: "" } : {}), agent, _memberDescriptionProvided: Boolean(payload.agent && typeof payload.agent === "object" && !Array.isArray(payload.agent)) };
+  // What the member may do comes from this computer's record of it, never
+  // from the request, which may only narrow it (ADR-0303).
+  // The record is the registered member over the bridge's own profile copy,
+  // which keeps fields an older registration lacks (its engine).
+  const record = registered && !registered.removed ? registered.agent : null;
+  if (record) {
+    const channelProjects = Array.isArray(savedChannel?.projects) ? savedChannel.projects.filter(project => project?.path) : [];
+    const allowedFolders = [persisted.workspace, ...normalizeAgentProjects(persisted).map(project => project.path), ...channelProjects.map(project => project.path), getDefaultWorkspace()];
+    turn = narrowTurn(turn, persisted, { allowedFolders, channelProjects, anyFolder: payload._remoteServed === true, same: sameFolder });
+    // The record describes the member in full, so its config's permission
+    // block is rewritten from it even when the request described nothing.
+    turn._memberDescriptionProvided = true;
+  }
+  // Model Security is this computer's saved rule, applied to whatever engine
+  // and model the request asked for (ADR-0299).
+  return applyModelSecurityToTurn(turn, record);
+}
+
+// Two spellings of one folder: an alias Squad maps, or a link to the same place.
+function sameFolder(left, right) {
+  const canonical = (path) => { const value = normalizeSquadWorkspacePath(resolve(String(path || "").replace(/\/+$/, "") || "/")); try { return realpathSync(value); } catch { return value; } };
+  return Boolean(left && right) && canonical(left) === canonical(right);
+}
+
+// A turn's request body: the bridge's own bookkeeping fields are never taken
+// from a caller, and a turn another computer sends with a token this one
+// minted is marked so it may pick its folder there (ADR-0303).
+async function readTurnBody(req) {
+  const body = withoutInternalFields(await readBody(req));
+  return withRemoteDefaultWorkspace(req, isRemoteTransport(req) ? { ...body, _remoteServed: true } : body);
 }
 
 // The engine keeps its project-local memory and tools under <workspace>/.autohand.
@@ -3508,7 +3548,7 @@ async function ensureAgentRuntimeInner(input, workspace) {
     if (!input._routeTarget) {
       // With no fallbacks the router adds no route, and the engine's own model
       // used to be ignored here (ADR-0299). Same precedence as primaryRoute.
-      if (!harnessAssignment.model || securedModel(agent)) return resolveProviderForAgent(agent);
+      if (!harnessAssignment.model || modelSecurityFor(agent)) return resolveProviderForAgent(agent);
       const assignment = modelAssignmentFromAgent(agent);
       const provider = assignment.mode === "override" ? assignment.provider : (await readProviderSettings()).defaultProvider;
       return resolveProviderForAgent({ ...agent, modelAssignment: { mode: "override", provider, model: harnessAssignment.model } });
@@ -3756,9 +3796,15 @@ function newestMemoryText(memory, limit) {
   return `${note}${lineStart >= 0 && lineStart < 200 ? tail.slice(lineStart + 1) : tail}`;
 }
 
+function memberReplyVoice(agent) {
+  const persona = String(agent.profileFiles?.find(file => file.section === "persona")?.content || "").trim();
+  return persona ? `Use this member’s saved personality for the tone and wording of your reply.
+Personality:
+${persona.slice(0, 5000)}` : "";
+}
+
 function runtimeMemberInstructions(agentRuntime) {
   const agent = agentRuntime.agent || {};
-  const persona = agent.profileFiles?.find(file => file.section === "persona")?.content || "";
   // Durable memory travels inline too (ADR-0115): a member in plan mode or on
   // an engine that never opens MEMORY.md still knows what it saved.
   const memory = agent.profileFiles?.find(file => file.section === "memory")?.content || "";
@@ -3771,7 +3817,7 @@ function runtimeMemberInstructions(agentRuntime) {
     `Role: ${agent.role || "Software engineering agent"}`,
     agent.description ? `Responsibilities: ${agent.description}` : "",
     agent.instructions ? `Operating instructions: ${String(agent.instructions).slice(0, 4000)}` : "",
-    persona ? `Personality:\n${String(persona).slice(0, 5000)}` : "",
+    memberReplyVoice(agent),
     memory.trim() ? `Durable memory (MEMORY.md):\n${newestMemoryText(memory, 4000)}` : "",
     ...brainCardFieldDefinitions.map(field => `${field.label}: ${String(brain[field.id] || "").slice(0, 1500)}`),
     `Selected workspace: ${agentRuntime.workspace}`,
@@ -3782,7 +3828,7 @@ function runtimeMemberInstructions(agentRuntime) {
     SKILL_DISCOVERY_CONTRACT,
     agentRuntime.skillInstall?.failed?.length ? `${agentRuntime.skillInstall.failed.length} requested skill package(s) are unavailable. Do not claim these skills were loaded.` : "",
     `Blocked tools: ${Object.entries(policies).filter(([, policy]) => policy === "block").map(([tool]) => tool).join(", ") || "none explicitly configured"}.`,
-    `Tools requiring approval: ${Object.entries(policies).filter(([, policy]) => policy === "ask").map(([tool]) => tool).join(", ") || "none explicitly configured"}.`,
+    `Tools requiring approval: ${Object.entries(normalizeAgentPermissions(agent).permissionMode === "unrestricted" ? {} : policies).filter(([, policy]) => policy === "ask").map(([tool]) => tool).join(", ") || "none explicitly configured"}.`,
     "Current tool permissions govern execution even when a role describes a broader capability. Ask before crossing role or project boundaries, and hand off work to an existing teammate when appropriate. Report observed results and remaining blockers; never invent verification.",
     // The CLI's follow-up question cannot reach a Squad window, and a
     // permission prompt now shows as an Allow/Deny card in the chat (ADR-0161).
@@ -3853,7 +3899,7 @@ async function autohandArgs(input) {
     pushArg("--no-idle-logout");
   }
 
-  const effectiveModel = input.model || agentRuntime.resolvedProvider?.model || (permissions.modelSecurityEnabled ? permissions.modelSecurity.model : "");
+  const effectiveModel = input.model || agentRuntime.resolvedProvider?.model || "";
   if (effectiveModel) {
     pushArg("--model", effectiveModel);
     // Reasoning level (ADR-0114): only the moa model takes --thinking, and
@@ -3927,8 +3973,8 @@ function agentRuntimeEnvVars(agentRuntime) {
   };
 }
 
-function selectedModelForInput(input, permissions, agentRuntime) {
-  return input.model || agentRuntime?.resolvedProvider?.model || (permissions.modelSecurityEnabled && permissions.modelSecurity.model ? permissions.modelSecurity.model : "");
+function selectedModelForInput(input, agentRuntime) {
+  return input.model || agentRuntime?.resolvedProvider?.model || "";
 }
 
 function sdkSupportedMode(mode) {
@@ -3942,11 +3988,11 @@ function sdkTransportEnabled(input, mode) {
 }
 
 function sdkRuntimeContext(input, workspace, profile, agentRuntime) {
-  const turnContext = [vaultInstructions(agentRuntime), teamInstructionsFor(agentRuntime), recallInstructions(input), input._channelThreadContext, input._workPlan?.text, memberShapingInstructions(input), skillTurnInstructions(agentRuntime)].filter(Boolean).join("\n\n");
+  const turnContext = [memberReplyVoice(agentRuntime.agent), vaultInstructions(agentRuntime), teamInstructionsFor(agentRuntime), recallInstructions(input), input._channelThreadContext, input._workPlan?.text, memberShapingInstructions(input), skillTurnInstructions(agentRuntime)].filter(Boolean).join("\n\n");
   profile = [runtimeProfilePrompt(profile, agentRuntime), computerUseInstructions(agentRuntime), connectorInstructions(agentRuntime.connectorServers), workPlanCapabilityInstructions(input)].filter(Boolean).join("\n\n");
   const permissions = normalizeAgentPermissions(agentRuntime.agent);
   const associatedProjects = normalizeAgentProjects(agentRuntime.agent);
-  const model = selectedModelForInput(input, permissions, agentRuntime);
+  const model = selectedModelForInput(input, agentRuntime);
   const addDir = [];
   const displayAddDir = [];
 
@@ -4012,6 +4058,9 @@ function sdkRuntimeContext(input, workspace, profile, agentRuntime) {
     timeout: 300000,
   };
   if (autohandPath) options.cliPath = autohandPath;
+  // Without a path the SDK starts the CLI it bundles, which a check must not (ADR-0302).
+  // A check's own fake SDK bundles none, so it needs none.
+  else if (enginePathOnly() && !isCheckFakeSdk(localAgentSdkEntry)) throw new Error("The Autohand CLI is not installed: not found on this check's PATH.");
   // The SDK infers a provider from `model` ("moa", "fantail") or takes it from
   // `provider`, and then requires an API key for cloud providers. Account-
   // authenticated Autohand AI has none: the member config (--config) already
@@ -4019,6 +4068,9 @@ function sdkRuntimeContext(input, workspace, profile, agentRuntime) {
   // passed and the model goes through the CLI flag instead.
   const accountAuthenticated = agentRuntime.resolvedProvider?.provider === "autohandai" && !agentRuntime.resolvedProvider?.apiKey;
   if (model && accountAuthenticated) extraArgs.push("--model", model);
+  // Model Security holds the thinking level too (ADR-0299). Only moa takes one.
+  const secured = modelSecurityFor(agentRuntime.agent);
+  if (secured && String(model).toLowerCase() === "moa") extraArgs.push("--thinking", secured.effort);
   else if (model) options.model = model;
   if (agentRuntime.resolvedProvider?.provider && !accountAuthenticated) options.provider = agentRuntime.resolvedProvider.provider;
   if (agentRuntime.resolvedProvider?.apiKey) options.apiKey = agentRuntime.resolvedProvider.apiKey;
@@ -4094,7 +4146,7 @@ function approxTokens(chars) {
 // Collect a recent, summarized git diff scoped to the workspace. Returns null
 // when the workspace is not a git repo or git is unavailable.
 function contextPackRecentDiff(workspace) {
-  const rootResult = spawnSync("git", ["-C", workspace, "rev-parse", "--show-toplevel"], {
+  const rootResult = spawnSync("git", ["--no-optional-locks", "-C", workspace, "rev-parse", "--show-toplevel"], {
     encoding: "utf8",
     timeout: 2000,
   });
@@ -4102,12 +4154,12 @@ function contextPackRecentDiff(workspace) {
   const repoRoot = rootResult.stdout.trim();
   if (!repoRoot || !isPathInside(workspace, repoRoot)) return null;
 
-  const statResult = spawnSync("git", ["-C", workspace, "diff", "--stat", "--", "."], {
+  const statResult = spawnSync("git", ["--no-optional-locks", "-C", workspace, "diff", "--stat", "--", "."], {
     encoding: "utf8",
     maxBuffer: 512 * 1024,
     timeout: 4000,
   });
-  const logResult = spawnSync("git", ["-C", workspace, "log", "-3", "--oneline", "--no-color", "--", "."], {
+  const logResult = spawnSync("git", ["--no-optional-locks", "-C", workspace, "log", "-3", "--oneline", "--no-color", "--", "."], {
     encoding: "utf8",
     maxBuffer: 256 * 1024,
     timeout: 4000,
@@ -4558,7 +4610,7 @@ function assembleContextLayers(mode, payload, agentRuntime) {
     sourceRef: "chats+runs+channels",
     contentHash: recall?.text ? contextHash(recall.text) : null,
     summary: recall?.text
-      ? clampSummary(`${recall.counts.ownChats} previous chat(s), ${recall.counts.otherTurns + recall.counts.otherChats} from other members, ${recall.counts.channels} channel(s).`)
+      ? clampSummary(`${recall.counts.ownChats} previous chat(s), ${recall.counts.otherTurns} from other members, ${recall.counts.channels} channel(s).`)
       : "",
     ...(recall?.text ? {} : { reason: payload?.channelId || payload?.channel?.channelId ? "Channel turns carry the thread instead." : "Nothing earlier to recall yet." }),
   });
@@ -4877,7 +4929,16 @@ function runSummary(run) {
 }
 
 function isLiveRun(run) {
-  return ["queued", "running", "launching"].includes(run?.status);
+  return isLiveRunStatus(run?.status);
+}
+
+// The one way a run's status changes (ADR-0296): refuses to move a finished
+// run, so a late result never rewrites a turn the person stopped.
+function moveRun(run, status) {
+  const next = nextRunStatus(run.status, status);
+  if (!next) return false;
+  run.status = next;
+  return true;
 }
 
 // Stop one live run: its child process, SDK client, and abort controller.
@@ -4886,7 +4947,8 @@ async function stopRun(run, reason = "stopped") {
   let stopped = false;
   // Mark and cancel before awaiting an adapter: its pending completion must
   // not commit a channel action while Stop waits for the child to acknowledge.
-  run.status = "stopped";
+  // A run that already finished keeps its outcome.
+  if (!moveRun(run, "stopped")) return false;
   if (run.abortController && !run.abortController.signal.aborted) {
     run.abortController.abort();
     stopped = true;
@@ -6354,7 +6416,7 @@ function usageSnapshot(runs, telemetry) {
   const timedRecords = records.filter((record) => Number(record.durationMs) > 0).length;
   return {
     totalRecords: records.length,
-    activeSessions: records.filter((record) => ["queued", "running", "launching"].includes(record.status)).length,
+    activeSessions: records.filter((record) => isLiveRunStatus(record.status)).length,
     totalTokens: records.reduce((sum, record) => sum + (Number(record.tokens) || 0), 0),
     inputTokens: records.reduce((sum, record) => sum + (Number(record.inputTokens) || 0), 0),
     outputTokens: records.reduce((sum, record) => sum + (Number(record.outputTokens) || 0), 0),
@@ -6527,7 +6589,7 @@ async function analyticsSnapshot() {
   const allRuns = mergedRuns(diskRuns);
   const ledger = await usageLedgerSnapshot({ diskRuns, telemetry, liveStatus }).catch(() => null);
   const usage = { ...usageSnapshot(allRuns, telemetry), ...(ledger || {}) };
-  const activeRuns = allRuns.filter((run) => ["queued", "running"].includes(run.status));
+  const activeRuns = allRuns.filter((run) => isLiveRunStatus(run.status));
   const failedRuns = allRuns.filter((run) => run.status === "failed");
   const completedRuns = allRuns.filter((run) => run.status === "completed");
   const rejectedRuns = allRuns.filter((run) => run.status === "rejected");
@@ -7289,17 +7351,17 @@ async function startSdkRun(run, payload, { workspace, prompt, agentRuntime }) {
         const failure = replyFailure(output.events, reply);
         if (failure) throw new Error(failure.message);
         if (!await finishRunChannelActions(run, payload, reply, run.trace)) return;
+        // Stop can land while channel actions settle (ADR-0296).
+        if (!moveRun(run, "completed")) return;
         run.exitCode = 0;
-        run.status = "completed";
         run.finishedAt = new Date().toISOString();
         emitRunFinished(run);
         appendLog(run, "system", "SDK run completed");
         recordUsageTelemetry("usage.recorded", usageMetadata({ payload, agentRuntime, transport: "sdk", status: run.status, trace: run.trace, command: run.command, startedAt: run.startedAt, completedAt: run.finishedAt, runId: run.id }));
       }
     } catch (error) {
-      if (run.status !== "stopped") {
+      if (moveRun(run, "failed")) {
         run.exitCode = 1;
-        run.status = "failed";
         run.finishedAt = new Date().toISOString();
         emitRunFinished(run);
         appendLog(run, "stderr", error.message || String(error));
@@ -7337,8 +7399,7 @@ async function startCliRun(run, args, workspace, agentRuntime, payload) {
   child.stdout.on("data", (chunk) => { stdout += chunk; appendLog(run, "stdout", chunk); });
   child.stderr.on("data", (chunk) => { stderr += chunk; appendLog(run, "stderr", chunk); });
   child.on("error", (error) => {
-    if (run.status === "stopped") return;
-    run.status = "failed";
+    if (!moveRun(run, "failed")) return;
     run.finishedAt = new Date().toISOString();
     emitRunFinished(run);
     appendLog(run, "system", error.message);
@@ -7356,11 +7417,9 @@ async function startCliRun(run, args, workspace, agentRuntime, payload) {
     try {
       run.trace = await buildChatTrace({ agentHome: agentRuntime.agentHome, startedAt: Date.parse(run.startedAt), stdout, stderr, prompt: String(payload.prompt || ""), command: run.command, exitCode: code });
       if (code === 0 && !await finishRunChannelActions(run, payload, formatChatReply(stdout, stderr, String(payload.prompt || "")), run.trace)) return;
-      if (run.status === "stopped") return;
-      run.status = code === 0 ? "completed" : "failed";
+      if (!moveRun(run, code === 0 ? "completed" : "failed")) return;
     } catch (error) {
-      if (run.status === "stopped") return;
-      run.status = "failed";
+      if (!moveRun(run, "failed")) return;
       run.exitCode = 1;
       appendLog(run, "stderr", error.message || String(error));
     }
@@ -7454,7 +7513,7 @@ async function chatOnceWithSdk(payload, { workspace, prompt, agentRuntime, timeo
       throw decorateStallError(error, agentRuntime);
     }
     const failure = routingFailure(error);
-    if (failure && (failure.immediate || normalizeModelRouting(payload.agent?.modelRouting).fallbacks.length)) throw error;
+    if (failure && (failure.immediate || turnFallbacks(payload).length)) throw error;
     if (!started || eventCount === 0) {
       throw new SdkBridgeStartupError(`SDK prompt failed before producing events: ${error.message}`, error);
     }
@@ -7602,7 +7661,7 @@ async function streamChatWithSdk(payload, { workspace, prompt, agentRuntime, tim
       throw decorateStallError(error, agentRuntime);
     }
     const failure = routingFailure(error);
-    if (failure && (failure.immediate || normalizeModelRouting(payload.agent?.modelRouting).fallbacks.length)) throw error;
+    if (failure && (failure.immediate || turnFallbacks(payload).length)) throw error;
     if (!started || eventCount === 0) {
       stream.send("sdk", {
         type: "status",
@@ -7698,7 +7757,12 @@ async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
       access,
       effort,
       efforts: Array.isArray(readiness.efforts) ? readiness.efforts : [],
-      ...(codexInstructions ? { appendSystemPrompt: stableProfile, turnContext, resendInstructions: codexInstructions.changed } : { appendSystemPrompt: profile }),
+      ...(codexInstructions ? {
+        appendSystemPrompt: stableProfile,
+        turnContext: resume && !codexInstructions.changed && !isUtilityAgent(agentRuntime.agentId)
+          ? [memberReplyVoice(agentRuntime.agent), turnContext].filter(Boolean).join("\n\n") : turnContext,
+        resendInstructions: codexInstructions.changed,
+      } : { appendSystemPrompt: profile }),
       addDirs,
       resumeId: resume,
       launchArgs: Array.isArray(readiness.launchArgs) ? readiness.launchArgs : [],
@@ -8017,8 +8081,8 @@ async function startExternalHarnessRun(payload) {
         run.trace.harness = adapter.id;
         run.trace.sessionId = output.resumeId || "";
         if (!output.error && !await finishRunChannelActions(run, payload, sdkReplyFromEvents(output.events, ""), run.trace)) return;
+        if (!moveRun(run, output.error ? "failed" : "completed")) return;
         run.exitCode = output.exitCode;
-        run.status = output.error ? "failed" : "completed";
         run.finishedAt = new Date().toISOString();
         emitRunFinished(run);
         if (output.error) appendLog(run, "stderr", output.error);
@@ -8026,9 +8090,8 @@ async function startExternalHarnessRun(payload) {
         recordUsageTelemetry("usage.recorded", usageMetadata({ payload, agentRuntime: { ...agentRuntime, effectiveModel: run.effectiveModel }, transport: adapter.id, status: run.status, trace: run.trace, command: run.command, startedAt: run.startedAt, completedAt: run.finishedAt }));
       }
     } catch (error) {
-      if (run.status !== "stopped") {
+      if (moveRun(run, "failed")) {
         run.exitCode = 1;
-        run.status = "failed";
         run.finishedAt = new Date().toISOString();
         emitRunFinished(run);
         appendLog(run, "stderr", error.message || String(error));
@@ -8075,7 +8138,8 @@ async function startPreparedRun(payload) {
   payload = { ...payload, _messageAttachments: await resolveAttachments(squadStateDir, payload.attachments) };
   const id = payload._computerUseWorkId;
   await memberAvailability.assertCanWork(payload);
-  if (normalizeModelRouting(payload.agent?.modelRouting).fallbacks.length && payload.mode !== "permissions") {
+  // A held member takes the same path, so its work fails with a reason too.
+  if ((turnFallbacks(payload).length || modelSecurityFor(payload.agent, payload.workspace || payload.agent?.workspace)) && payload.mode !== "permissions") {
     const startedAt = Date.now();
     const run = beginChatRun(payload, id, startedAt);
     run.mode = payload.mode || "prompt";
@@ -8357,7 +8421,7 @@ async function executeChatTurn(payload, { stream, signal, startedAt = Date.now()
   const workId = preparedRun?.id || randomUUID();
   // Always-on (ADR-0125): a person's message stops whatever the agenda
   // started for this member; the agenda route listens for this.
-  emitBridgeEvent("chat.started", { memberId, requestId: String(payload.requestId || ""), person: isPersonTurn(payload), channelId: String(channelContextFromPayload(payload)?.id || "") });
+  emitBridgeEvent("chat.started", { memberId, requestId: String(payload.requestId || ""), person: isPersonTurn(payload) && !answersTeammate(payload), channelId: String(channelContextFromPayload(payload)?.id || "") });
   // What the member is doing, read off this turn's own stream, for a paired
   // phone's lock screen and widgets (ADR-0329).
   const activity = memberActivity.begin(memberId, { quiet: quietRun(payload) || payload.dryRun === true });
@@ -8415,6 +8479,10 @@ async function executeChatTurn(payload, { stream, signal, startedAt = Date.now()
     return completed;
   } catch (error) {
     activity.finish(runSignal.aborted ? "stopped" : "failed");
+    // A held turn has no fallback, so it says why it stopped and where to
+    // change that (ADR-0301). The engine's own words stay first: sign-in and
+    // quota handling read them.
+    if (!runSignal.aborted && error?.message) try { error.message = modelSecurityFailure(payload, error.message); } catch { /* a frozen error keeps its own words */ }
     finishChatRun(run, { error, aborted: runSignal.aborted });
     throw error;
   } finally {
@@ -8465,12 +8533,18 @@ function beginChatRun(payload, workId, startedAt) {
     typed: typedByOwner(payload),
     // What the person pasted into that message: Dreaming never quotes it (ADR-0293).
     personPasted: boundedPasted(payload.personPasted),
+    // What was attached, as references (never bytes or paths), so the
+    // transcript can show it on any window and on the phone (ADR-0325).
+    attachments: attachmentReferences(payload._messageAttachments),
     mode: "chat",
     kind: "chat",
     // The caller's id for this turn (a channel reply's message id), so a
     // reply whose stream was lost can be settled from the run (bug hunt 2026-10).
     requestId: String(payload.requestId || "").slice(0, 200),
     channel: channelContextFromPayload(payload),
+    // Which member's message this turn answers: recall tells only those two
+    // members of it (ADR-0316).
+    teamMessage: payload.teamMessage?.fromId ? { fromId: String(payload.teamMessage.fromId) } : null,
     recipeId: null,
     canvasId: null,
     workspace: String(payload.workspace || ""),
@@ -8573,12 +8647,16 @@ function appendErrorOnce(run, message) {
 
 function finishChatRun(run, { result = null, error = null, aborted = false } = {}) {
   if (!run) return;
+  // A stopped turn still takes the late result's details (trace, duration,
+  // what the engine said, as `lateReply`), but it stays stopped (ADR-0296):
+  // stopRun already told routines, notifications and the phone so.
   const stoppedAlready = run.status === "stopped";
   if (!stoppedAlready && !isLiveRun(run)) return;
   const finishedAt = new Date().toISOString();
   if (result) {
     run.command = String(result.command || run.command || "");
-    run.reply = String(result.reply || "");
+    if (stoppedAlready) run.lateReply = String(result.reply || "");
+    else run.reply = String(result.reply || "");
     run.trace = result.trace || run.trace || null;
     run.workspace = String(result.workspace || run.workspace || "");
     if (result.effectiveModel) run.effectiveModel = result.effectiveModel;
@@ -8592,20 +8670,22 @@ function finishChatRun(run, { result = null, error = null, aborted = false } = {
     // the run shows the same one in the Execution panel.
     if (run.kind !== "run" && result.contextLayers && typeof result.contextLayers === "object") run.contextLayers = result.contextLayers;
     const gaveUp = result.declined ? "" : engineGaveUp(result.reply);
-    run.status = result.declined ? "stopped" : gaveUp ? "failed" : "completed";
-    run.exitCode = result.declined ? null : gaveUp ? 1 : 0;
-    if (gaveUp) appendErrorOnce(run, gaveUp);
+    if (moveRun(run, result.declined ? "stopped" : gaveUp ? "failed" : "completed")) {
+      run.exitCode = result.declined ? null : gaveUp ? 1 : 0;
+      if (gaveUp) appendErrorOnce(run, gaveUp);
+    }
   } else {
     const details = error instanceof ChatRuntimeError ? error.details : null;
     if (details?.command) run.command = String(details.command);
     if (details?.trace) run.trace = details.trace;
     if (details?.sessionId) run.sessionId = String(details.sessionId);
     run.durationMs = Date.parse(finishedAt) - Date.parse(run.startedAt);
-    run.status = stoppedAlready || aborted || isAbortError(error) ? "stopped" : "failed";
-    run.exitCode = run.status === "failed" ? 1 : null;
-    if (error && run.status === "failed") appendErrorOnce(run, error.message || String(error));
+    if (moveRun(run, aborted || isAbortError(error) ? "stopped" : "failed")) {
+      run.exitCode = run.status === "failed" ? 1 : null;
+      if (error && run.status === "failed") appendErrorOnce(run, error.message || String(error));
+    }
   }
-  run.finishedAt = finishedAt;
+  if (!stoppedAlready || !run.finishedAt) run.finishedAt = finishedAt;
   if (run.kind === "run") emitRunFinished(run);
   else run.finishedEventAt = finishedAt; // chat.finished already reaches the audit trail
   appendLog(run, "system", `${run.harness || "member"} reply ${run.status}`);
@@ -8718,6 +8798,11 @@ function isPersonTurn(payload) {
   return !/^(goal|routine|observer|agenda|draft|run)-/.test(String(payload.requestId || ""));
 }
 
+/** Another member's message (squad_message): isPersonTurn says yes to it. */
+function answersTeammate(payload) {
+  return Boolean(payload?.teamMessage?.fromId);
+}
+
 // Every member chat launched with the CLI's --yes policy (ADR-0114: full
 // access by default), which also answered the ladder's "Ask first" rules
 // without asking: the Permissions page promised a prompt for write_file and
@@ -8751,7 +8836,7 @@ const AUTOMATION_NUDGE_TTL_MS = 24 * 60 * 60_000;
 function previousPersonPrompts(memberId, excludeId) {
   const since = Date.now() - 14 * 24 * 60 * 60_000;
   return [...runs.values()]
-    .filter((run) => run.id !== excludeId && run.agentId === memberId && run.kind === "chat" && run.status === "completed" && !run.channel && Date.parse(run.startedAt) >= since && run.prompt)
+    .filter((run) => run.id !== excludeId && run.agentId === memberId && run.kind === "chat" && run.status === "completed" && !run.channel && !run.teamMessage && Date.parse(run.startedAt) >= since && run.prompt)
     .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))
     .slice(0, 40)
     .map((run) => run.prompt);
@@ -8759,7 +8844,7 @@ function previousPersonPrompts(memberId, excludeId) {
 
 function noteAutomationNudge(payload, result, workId) {
   const memberId = String(payload.agentId || payload.agent?.id || "");
-  if (!memberId || !isPersonTurn(payload) || !result || result.declined) return;
+  if (!memberId || !isPersonTurn(payload) || answersTeammate(payload) || !result || result.declined) return;
   if (replyProposedSchedule(result.channelActions)) {
     automationNudges.delete(memberId);
     return;
@@ -8773,7 +8858,7 @@ function noteAutomationNudge(payload, result, workId) {
 function takeAutomationNudge(payload) {
   const memberId = String(payload.agentId || payload.agent?.id || "");
   const nudge = automationNudges.get(memberId);
-  if (!nudge || !isPersonTurn(payload)) return null;
+  if (!nudge || !isPersonTurn(payload) || answersTeammate(payload)) return null;
   automationNudges.delete(memberId);
   return Date.now() - nudge.at <= AUTOMATION_NUDGE_TTL_MS ? nudge : null;
 }
@@ -8826,7 +8911,7 @@ async function executeChatTurnInner(payload, options = {}) {
     if (memberId && payload?.dryRun !== true) void memberFiles.recordTurn({ memberId, roots: memberFileRoots(payload), since }).catch(error => logEvent(SEVERITY.WARN, `member files not recorded: ${error.message}`, { "event.name": "member.files.warn" }));
     // After every turn or once memory is nearly full, per the member's Dreaming setting (ADR-0293);
     // a moment later, so the finished turn no longer reads as work in progress.
-    if (memberId && payload?.dryRun !== true && isPersonTurn(payload) && privateOwnerContext.canWrite) setTimeout(() => void dreamScheduler.noteTurn(memberId).catch(() => {}), 2000).unref?.();
+    if (memberId && payload?.dryRun !== true && isPersonTurn(payload) && privateOwnerContext.canWrite && backgroundWorkAllowed("dreaming")) setTimeout(() => void dreamScheduler.noteTurn(memberId).catch(() => {}), 2000).unref?.();
   }
 }
 
@@ -8919,6 +9004,7 @@ function shellQuote(value) {
 }
 
 async function openTerminal(payload) {
+  if (payload.agent?.id || payload.agentId) payload = await withSavedMember(payload);
   const workspace = await cleanWorkspace(payload.workspace);
   const prompt = String(payload.prompt || "").trim();
   const profile = String(payload.profile || "").trim().slice(0, 12000);
@@ -8974,17 +9060,28 @@ async function ownedBrokerRequest(path,init={}) {
   assertOwnerRead();
   if(typeof path!=='string'||!path.startsWith('/api/'))throw Error('Internal requests must use the owned broker API.');
   const headers=new Headers(init.headers);headers.set('x-squad-context',privateOwnerContext.generation);
+  for (const [name, value] of Object.entries(internalHeaders())) headers.set(name, value);
   const response=await fetch(new URL(path,privateOwnerContext.publicUrl),{...init,headers});
   assertOwnerRead();return response;
 }
 
 function routeContext() {
   return {
+    readPhoneHistory: ownedData && (async memberId => {
+      const [state, channels] = await Promise.all([
+        ownedData.repository.readState("browser-state.json", {}),
+        ownedData.repository.channels(),
+      ]);
+      assertOwnerRead();
+      return { saved: state.messagesByAgent?.[memberId] || [],
+        conversationStartedAt: channels.agentChannelAccess?.[memberId]?.agent?.conversationStartedAt || "" };
+    }),
     announcements,
     rootDir,
     squadStateDir,
     appStateDir,
     ownedBrokerOrigin: privateOwnerContext.publicUrl,
+    internalHeaders,
     mobileRelayIdentity: () => {
       assertOwnerExecution();
       return { token: readOwnerCredential(userConfigPath).token, actorID: privateOwnerContext.actor.id,
@@ -9126,6 +9223,13 @@ async function handleApi(req, res, url) {
     return true;
   }
 
+  // Who the broker took this caller for, and whether the bridge's own calls
+  // reach it as itself (ADR-0305): what a window shows when it can't save.
+  if (url.pathname === "/api/system/caller" && req.method === "GET") {
+    const own = await ownedBrokerRequest("/api/ownership/caller").then((response) => response.json()).catch(() => null);
+    json(res, 200, { success: true, data: { kind: String(req.headers["x-squad-caller-kind"] || ""), bridge: String(own?.data?.kind || "") } });
+    return true;
+  }
   if (url.pathname === "/api/runtime" && req.method === "GET") {
     json(res, 200, { success: true, data: getRuntime() });
     return true;
@@ -9148,7 +9252,7 @@ async function handleApi(req, res, url) {
   // (42 s measured against 4 s warm, ADR-0030).
   if (url.pathname === "/api/chat/warm" && req.method === "POST") {
     try {
-      let payload = { ...await withSavedMember(await readBody(req)), _warmSession: true, ephemeralSession: false };
+      let payload = { ...await withSavedMember(await readTurnBody(req)), _warmSession: true, ephemeralSession: false };
       // The warm session must be the one the conversation will use: a
       // different launch policy is a different session key, and the warm-up
       // would only pay for a cold start the first message pays again.
@@ -9189,6 +9293,9 @@ async function handleApi(req, res, url) {
   // card (ADR-0161). Only once/session scopes are accepted here.
   if (url.pathname === "/api/chat/permission" && req.method === "POST") {
     try {
+      // The member asking must not be the one answering: a process its engine
+      // started is refused (ADR-0303; traced as ADR-0301 traces saves).
+      if (await calledByMember(req)) throw new PermissionApprovalError("Only you can answer a member's permission request. A member's own processes can't; answer it in Squad.", 403);
       const payload = await readBody(req);
       const decided = await permissionApprovals.decide(String(payload.requestId || ""), payload.decision);
       logEvent(SEVERITY.INFO, `permission ${decided.decision} for ${decided.tool} (${decided.agentId})`, { "event.name": "chat.permission.decided", "autohand.member.id": decided.agentId, "autohand.tool": decided.tool, "autohand.decision": decided.decision });
@@ -9207,6 +9314,8 @@ async function handleApi(req, res, url) {
   // The person's answer to a member's question (squad_ask, ADR-0161 §2.1).
   if (url.pathname === "/api/chat/question" && req.method === "POST") {
     try {
+      // The person answers a member's question, never the member (ADR-0303).
+      if (await calledByMember(req)) throw new PersonQuestionError("Only you can answer a member's question. A member's own processes can't; answer it in Squad.", 403);
       const payload = await readBody(req);
       const answered = personQuestions.answer(String(payload.requestId || ""), payload.answer);
       logEvent(SEVERITY.INFO, `question answered for ${answered.agentId}`, { "event.name": "chat.question.answered", "autohand.member.id": answered.agentId });
@@ -9614,7 +9723,7 @@ async function handleApi(req, res, url) {
 
   if (url.pathname === "/api/agents/provision" && req.method === "POST") {
     try {
-      const payload = await readBody(req);
+      const payload = await withSavedMember(await readTurnBody(req));
       const workspace = await cleanWorkspace(payload.workspace);
       const agentRuntime = await ensureAgentRuntime(payload, workspace);
       json(res, 200, {
@@ -9649,7 +9758,7 @@ async function handleApi(req, res, url) {
   if (url.pathname === "/api/chat" && req.method === "POST") {
     let admission;
     try {
-      const payload = ownerTurnPayload(req, withRemoteDefaultWorkspace(req, await readBody(req)));
+      const payload = ownerTurnPayload(req, await readTurnBody(req));
       await memberAvailability.assertCanWork(payload);
       const remote = await resolveRemote(routeContext(), payload.agentId, { req });
       const pursuingGoal = payload.mode === "goal" || payload.goal === true;
@@ -9694,7 +9803,7 @@ async function handleApi(req, res, url) {
   if (url.pathname === "/api/chat/stream" && req.method === "POST") {
     let admission;
     try {
-      const payload = ownerTurnPayload(req, withRemoteDefaultWorkspace(req, await readBody(req)));
+      const payload = ownerTurnPayload(req, await readTurnBody(req));
       await memberAvailability.assertCanWork(payload);
       const remote = await resolveRemote(routeContext(), payload.agentId, { req });
       const pursuingGoal = payload.mode === "goal" || payload.goal === true;
@@ -9763,10 +9872,10 @@ async function handleApi(req, res, url) {
   // Goal 08: preview a context pack before launch without starting a run.
   if (url.pathname === "/api/context-pack" && req.method === "POST") {
     try {
-      const payload = await readBody(req);
+      const payload = await readTurnBody(req);
       const mode = payload.mode || "prompt";
       const workspace = await cleanWorkspace(payload.workspace);
-      const agentRuntime = await ensureAgentRuntime(payload, workspace);
+      const agentRuntime = await ensureAgentRuntime(payload.agent?.id || payload.agentId ? await withSavedMember(payload) : payload, workspace);
       const pack = generateContextPack(mode, payload, agentRuntime, workspace);
       json(res, 200, { success: true, data: pack });
     } catch (error) {
@@ -9777,7 +9886,7 @@ async function handleApi(req, res, url) {
 
   if (url.pathname === "/api/runs" && req.method === "POST") {
     try {
-      const payload = withRemoteDefaultWorkspace(req, await readBody(req));
+      const payload = await readTurnBody(req);
       await memberAvailability.assertCanWork(payload);
       const remote = await resolveRemote(routeContext(), payload.agentId, { req });
       if (remote) {
@@ -9797,20 +9906,30 @@ async function handleApi(req, res, url) {
   if (url.pathname === "/api/shell" && req.method === "POST") {
     try {
       const payload = await readBody(req);
+      if (payload.channelId) {
+        const channel = (await readChannelsState()).channels.find(row => row.id === payload.channelId);
+        if (!channel?.projects?.some(project => project.path === payload.workspace)) throw new Error("Choose a project saved in this channel.");
+      }
       const workspace = await cleanWorkspace(payload.workspace);
-      const command = String(payload.command || "").trim().slice(0, 2000);
+      const command = String(payload.command || "").trim();
+      if (command.length > 2000) throw new Error("Commands can contain up to 2,000 characters.");
       if (!command) throw new Error("command is required");
       const timeoutMs = Math.min(Math.max(Number(payload.timeoutMs) || 60000, 1000), 300000);
       const startedAt = Date.now();
       const shell = process.platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", command]] : ["/bin/bash", ["-lc", command]];
-      const result = spawnSync(shell[0], shell[1], {
+      // Keep message delivery and other windows responsive during a command.
+      const result = await new Promise(resolve => execFile(shell[0], shell[1], {
         cwd: workspace,
         env: { ...process.env, AUTOHAND_SQUAD_SHELL: "1" },
         encoding: "utf8",
         timeout: timeoutMs,
         maxBuffer: 4 * 1024 * 1024,
         windowsHide: true,
-      });
+      }, (error, stdout, stderr) => resolve({
+        status: !error ? 0 : Number.isInteger(error.code) ? error.code : null,
+        signal: error?.signal, timedOut: Boolean(error?.killed && error.signal === "SIGTERM"),
+        stdout, stderr: stderr || (error && !Number.isInteger(error.code) ? error.message : ""),
+      })));
       const cap = (text) => {
         const value = stripAnsi(text || "");
         return value.length > 64 * 1024 ? `${value.slice(0, 64 * 1024)}\n… (truncated)` : value;
@@ -9835,7 +9954,7 @@ async function handleApi(req, res, url) {
           workspace,
           exitCode: result.status,
           signal: result.signal || "",
-          timedOut: Boolean(result.error && result.error.code === "ETIMEDOUT"),
+          timedOut: result.timedOut,
           stdout: cap(result.stdout),
           stderr: cap(result.stderr),
           durationMs: Date.now() - startedAt,
@@ -10035,7 +10154,7 @@ async function handleApi(req, res, url) {
 
   if (url.pathname === "/api/terminal" && req.method === "POST") {
     try {
-      const payload = await readBody(req);
+      const payload = await readTurnBody(req);
       json(res, 200, { success: true, data: await openTerminal(payload) });
     } catch (error) {
       json(res, 400, { success: false, error: error.message });
@@ -10072,6 +10191,24 @@ async function serveStatic(req, res, url) {
     json(res, 403, { success: false, error: "forbidden" });
     return;
   }
+  if (pageFiles) {
+    const name = relativePath.replace(/\\/g, "/") || "index.html";
+    const code = pageFiles.get(name);
+    if (!code && isPageCode(name) && existsSync(filePath)) {
+      // On disk now, but not when this worker started: not part of the page.
+      res.writeHead(404);
+      res.end("not found");
+      return;
+    }
+    const shell = !code && !name.startsWith("assets/") && !(existsSync(filePath) && (await stat(filePath)).isFile());
+    const bytes = code || (shell ? pageFiles.get("index.html") : null);
+    if (bytes) {
+      const path = code ? name : "index.html";
+      res.writeHead(200, { "content-type": mimeTypes.get(extname(path)) || "application/octet-stream", "content-length": bytes.length, ...pageHeaders(path, bytes) });
+      res.end(bytes);
+      return;
+    }
+  }
   try {
     let fileStat = existsSync(filePath) ? await stat(filePath) : null;
     if (!fileStat || !fileStat.isFile()) {
@@ -10088,6 +10225,7 @@ async function serveStatic(req, res, url) {
     res.writeHead(200, {
       "content-type": mimeTypes.get(extname(filePath)) || "application/octet-stream",
       "content-length": fileStat.size,
+      ...pageHeaders(filePath, extname(filePath) === ".html" ? await readFile(filePath, "utf8") : ""),
     });
     const stream = createReadStream(filePath);
     stream.on("error", () => {
@@ -10254,8 +10392,10 @@ server.listen(port, host, () => {
   process.send?.({ type: 'ownership-ready', port: server.address().port, generation: privateOwnerContext.generation });
   console.log(`autohandSWE listening on http://${host}:${port}`);
   loadRoutePlugins(routeContext(), { log: console.log }).catch((error) => console.error(`route plug-ins failed: ${error?.message || error}`));
-  if (privateOwnerContext.canWrite) projectObserver.start().catch(error => console.error(`project observer could not start: ${error.message}`));
-  if (privateOwnerContext.canWrite) { dreamTimer = setInterval(() => void dreamScheduler.tick().catch(() => {}), 60_000); dreamTimer.unref?.(); }
+  const checkNotice = checkSwitchNotice();
+  if (checkNotice) console.log(checkNotice);
+  if (privateOwnerContext.canWrite && backgroundWorkAllowed("observer")) projectObserver.start().catch(error => console.error(`project observer could not start: ${error.message}`));
+  if (privateOwnerContext.canWrite && backgroundWorkAllowed("dreaming")) { dreamTimer = setInterval(() => void dreamScheduler.tick().catch(() => {}), 60_000); dreamTimer.unref?.(); }
   logEvent(SEVERITY.INFO, `bridge listening on http://${host}:${port}`, {
     "server.address": host,
     "server.port": port,

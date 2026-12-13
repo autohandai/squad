@@ -11,7 +11,10 @@ export async function sha256File(filename) {
 }
 
 export function readSourceIdentity(rootDir) {
-  const git = (args) => spawnSync('git', ['-C', rootDir, ...args], { encoding: 'utf8', timeout: 5000 });
+  // --no-optional-locks: `git status` otherwise takes index.lock to refresh the
+  // index, and the 5 s timeout killing it on a loaded Mac left that lock behind
+  // in the checkout, blocking the developer's next commit (local-auth lane).
+  const git = (args) => spawnSync('git', ['--no-optional-locks', '-C', rootDir, ...args], { encoding: 'utf8', timeout: 5000 });
   const head = git(['rev-parse', 'HEAD']);
   const commitHash = head.status === 0 && /^[a-f0-9]{40}$/i.test(head.stdout.trim()) ? head.stdout.trim() : null;
   const status = git(['status', '--porcelain', '--untracked-files=normal', '--', '.',

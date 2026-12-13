@@ -25,7 +25,15 @@ function accepted<T>(result: ControlResult<T>): T {
 }
 type CapabilityRow = { hash: string; pairing_id: string; device_id: string | null; expires_at: number };
 interface Pending { host: WebSocket; packet: Packet; resolve: (result: ForwardResult) => void; timer: ReturnType<typeof setTimeout> }
-const hostAttachment = z.object({ leaseUntil: z.number(), connectedAt: z.number() });
+const hostAttachment = z.object({ leaseUntil: z.number(), connectedAt: z.number(), mailbox: z.boolean().optional() });
+/**
+ * The mailbox (ADR-0300): sealed messages a phone leaves for a computer that
+ * is away. The relay can't read them; it keeps them per approved device, for a
+ * day at most, and deletes each when the computer acknowledges it. Exactly
+ * once comes from the computer's receipts, not from here.
+ */
+export const MAILBOX = Object.freeze({ ttlMs: 24 * 3600_000, maxBytes: 64 * 1024, perDevice: 100, perRoomBytes: 2 * 1024 * 1024, perMinute: 120 });
+type MailRow = { id: number; device_id: string; request_id: string; packet: string; size: number; created_at: number };
 
 /** One actor/owner/dataset/computer route. Encryption keys stay on the devices. */
 export class MobileRelay extends DurableObject<Env> {
@@ -34,6 +42,7 @@ export class MobileRelay extends DurableObject<Env> {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS scope (id INTEGER PRIMARY KEY CHECK(id=1), roomID TEXT NOT NULL, principalID TEXT NOT NULL, ownerKey TEXT NOT NULL, computerID TEXT NOT NULL, teamID TEXT)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS capabilities (hash TEXT PRIMARY KEY, pairing_id TEXT NOT NULL UNIQUE, device_id TEXT, expires_at INTEGER NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS mail (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, request_id TEXT NOT NULL, packet TEXT NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE(device_id, request_id))");
     // When this computer last asked to notify each phone (ADR-0324).
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS pushes (device_id TEXT NOT NULL, at INTEGER NOT NULL)");
   }
@@ -69,6 +78,70 @@ export class MobileRelay extends DurableObject<Env> {
     if ((recent.minute || 0) >= 20 || (recent.hour || 0) >= 300) return failure(429, "push_rate_limited", "Too many Live Activity updates to this phone. Try again later.");
     this.ctx.storage.sql.exec("INSERT INTO activity_pushes(device_id,at) VALUES (?,?)", deviceID, now);
     return { success: true, data: { allowed: true } };
+  }
+  /** Recent mail requests per device, for the rate limit. Lost on eviction, which only resets it. */
+  private mailRate = new Map<string, number[]>();
+  /** The approved device a grant belongs to; never a pairing capability. */
+  private device(hash: string): string | null {
+    const row = this.ctx.storage.sql.exec<CapabilityRow>("SELECT * FROM capabilities WHERE hash=?", hash).toArray()[0];
+    return row?.device_id ?? null;
+  }
+  /** How long mail is kept: a day, or less where set (tests); never more. */
+  private get mailTtl(): number { return Math.min(MAILBOX.ttlMs, Math.max(1000, Number(this.env.SQUAD_MAILBOX_TTL_MS) || MAILBOX.ttlMs)); }
+  /** What this room holds, for tests; changes nothing. */
+  mailCount(): number { return this.ctx.storage.sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM mail").one().count; }
+  private dropExpiredMail(): void {
+    if (this.env.SQUAD_MAILBOX === "off") this.ctx.storage.sql.exec("DELETE FROM mail");
+    else this.ctx.storage.sql.exec("DELETE FROM mail WHERE created_at<?", Date.now() - this.mailTtl);
+  }
+  leaveMail(hash: string, packet: Packet): ControlResult<{ waiting: number }> {
+    const scope = this.ctx.storage.sql.exec<{ computerID: string }>("SELECT computerID FROM scope WHERE id=1").toArray()[0];
+    const device = this.device(hash);
+    if (!device || packet.kind !== "device" || packet.peerID !== device || scope?.computerID !== packet.computerID) return failure(403, "relay_unavailable", "The encrypted request could not be accepted.");
+    const now = Date.now(), recent = (this.mailRate.get(device) || []).filter(at => at > now - 60_000);
+    if (recent.length >= MAILBOX.perMinute) return failure(429, "mailbox_busy", "Too many messages at once. Try again in a minute.");
+    this.mailRate.set(device, [...recent, now]);
+    this.dropExpiredMail();
+    const text = JSON.stringify(packet), size = new TextEncoder().encode(text).byteLength;
+    const known = this.ctx.storage.sql.exec("SELECT id FROM mail WHERE device_id=? AND request_id=?", device, packet.requestID).toArray()[0];
+    if (!known) {
+      const { count } = this.ctx.storage.sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM mail WHERE device_id=?", device).one();
+      const room = this.ctx.storage.sql.exec<{ bytes: number | null }>("SELECT SUM(size) AS bytes FROM mail").one().bytes || 0;
+      if (count >= MAILBOX.perDevice || room + size > MAILBOX.perRoomBytes) return failure(429, "mailbox_full", "The relay is holding as much as it can for this computer.");
+      this.ctx.storage.sql.exec("INSERT INTO mail(device_id,request_id,packet,size,created_at) VALUES (?,?,?,?,?)", device, packet.requestID, text, size, now);
+      // The earliest expiry wins; the alarm sets the next one.
+      void this.ctx.storage.getAlarm().then(at => { if (at === null || at > now + this.mailTtl) return this.ctx.storage.setAlarm(now + this.mailTtl); });
+      this.deliverMail();
+    }
+    return { success: true, data: { waiting: this.waitingMail(device) } };
+  }
+  private waitingMail(device: string): number {
+    return this.ctx.storage.sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM mail WHERE device_id=? AND created_at>=?", device, Date.now() - this.mailTtl).one().count;
+  }
+  mailStatus(hash: string): ControlResult<{ waiting: number }> {
+    const device = this.device(hash);
+    if (!device) return failure(403, "relay_unavailable", "The encrypted request could not be accepted.");
+    return { success: true, data: { waiting: this.waitingMail(device) } };
+  }
+  takeBackMail(hash: string, requestID: string): ControlResult<{ removed: boolean }> {
+    const device = this.device(hash);
+    if (!device) return failure(403, "relay_unavailable", "The encrypted request could not be accepted.");
+    const removed = this.ctx.storage.sql.exec("DELETE FROM mail WHERE device_id=? AND request_id=?", device, requestID).rowsWritten > 0;
+    return { success: true, data: { removed } };
+  }
+  /** Hands every waiting message, oldest first, to a connected computer that reads mail. */
+  private deliverMail(): void {
+    const host = this.host();
+    if (!host || !hostAttachment.parse(host.deserializeAttachment()).mailbox) return;
+    this.dropExpiredMail();
+    for (const row of this.ctx.storage.sql.exec<MailRow>("SELECT * FROM mail ORDER BY id").toArray()) {
+      try { host.send(JSON.stringify({ type: "mail", id: row.id, packet: JSON.parse(row.packet) })); } catch { return; }
+    }
+  }
+  async alarm(): Promise<void> {
+    this.dropExpiredMail();
+    const next = this.ctx.storage.sql.exec<{ oldest: number | null }>("SELECT MIN(created_at) AS oldest FROM mail").one().oldest;
+    if (next) await this.ctx.storage.setAlarm(next + this.mailTtl);
   }
   configure(scope: RelayScope): ControlResult<{ roomID: string }> {
     const saved = this.ctx.storage.sql.exec<RelayScope>("SELECT roomID,principalID,ownerKey,computerID,teamID FROM scope WHERE id=1").toArray()[0];
@@ -111,11 +184,15 @@ export class MobileRelay extends DurableObject<Env> {
   revoke(deviceID: string): { removed: true } {
     this.ctx.storage.sql.exec("DELETE FROM capabilities WHERE device_id=?", deviceID);
     this.ctx.storage.sql.exec("DELETE FROM pushes WHERE device_id=?", deviceID);
+    this.ctx.storage.sql.exec("DELETE FROM mail WHERE device_id=?", deviceID);
     return { removed: true };
   }
   synchronize(deviceIDs: string[]): { synchronized: true } {
-    if (!deviceIDs.length) this.ctx.storage.sql.exec("DELETE FROM capabilities WHERE device_id IS NOT NULL");
-    else this.ctx.storage.sql.exec(`DELETE FROM capabilities WHERE device_id IS NOT NULL AND device_id NOT IN (${deviceIDs.map(() => "?").join(",")})`, ...deviceIDs);
+    if (!deviceIDs.length) { this.ctx.storage.sql.exec("DELETE FROM capabilities WHERE device_id IS NOT NULL"); this.ctx.storage.sql.exec("DELETE FROM mail"); }
+    else {
+      this.ctx.storage.sql.exec(`DELETE FROM capabilities WHERE device_id IS NOT NULL AND device_id NOT IN (${deviceIDs.map(() => "?").join(",")})`, ...deviceIDs);
+      this.ctx.storage.sql.exec(`DELETE FROM mail WHERE device_id NOT IN (${deviceIDs.map(() => "?").join(",")})`, ...deviceIDs);
+    }
     return { synchronized: true };
   }
   renew(): { renewed: boolean; leaseUntil: number } {
@@ -160,9 +237,12 @@ export class MobileRelay extends DurableObject<Env> {
     const pair = new WebSocketPair(), client = pair[0], server = pair[1];
     this.ctx.acceptWebSocket(server, ["host"]);
     const leaseUntil = Date.now() + 10 * 60_000;
-    server.serializeAttachment({ leaseUntil, connectedAt: Date.now() });
+    // Only a computer that says it reads mail is sent any (an older one would close on it).
+    server.serializeAttachment({ leaseUntil, connectedAt: Date.now(), mailbox: request.headers.get("x-squad-mailbox") === "1" });
     const scope = this.ctx.storage.sql.exec<{ computerID: string }>("SELECT computerID FROM scope WHERE id=1").one();
     server.send(JSON.stringify({ type: "relay.ready", protocolVersion: 1, computerID: scope.computerID, leaseUntil }));
+    this.dropExpiredMail();
+    this.deliverMail();
     return new Response(null, { status: 101, webSocket: client });
   }
   webSocketMessage(socket: WebSocket, input: string | ArrayBuffer): void {
@@ -171,7 +251,9 @@ export class MobileRelay extends DurableObject<Env> {
       const message = z.discriminatedUnion("type", [
         z.object({ type: z.literal("packet.reply"), id: z.uuid(), packet: packetSchema }).strict(),
         z.object({ type: z.literal("packet.error"), id: z.uuid(), status: z.union([z.literal(400), z.literal(401), z.literal(403), z.literal(409), z.literal(429), z.literal(503)]) }).strict(),
+        z.object({ type: z.literal("mail.ack"), id: z.number().int().positive() }).strict(),
       ]).parse(JSON.parse(input));
+      if (message.type === "mail.ack") { this.ctx.storage.sql.exec("DELETE FROM mail WHERE id=?", message.id); return; }
       const pending = this.pending.get(message.id);
       if (!pending || pending.host !== socket) return;
       if (message.type === "packet.error") { this.finish(message.id, { status: message.status }); return; }
@@ -187,6 +269,8 @@ export class MobileRelay extends DurableObject<Env> {
 }
 
 export async function publicMobileRelay(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response | null> {
+  const mailbox = url.pathname.match(/^\/mobile\/([a-f0-9]{64})\/v1\/mailbox(?:\/(status)|\/([A-Za-z0-9_-]{1,100}))?$/);
+  if (mailbox) return phoneMailbox(request, env, ctx, mailbox[1], mailbox[2], mailbox[3]);
   const match = url.pathname.match(/^\/mobile\/([a-f0-9]{64})\/v1\/mobile$/);
   if (!match || request.method !== "POST") return null;
   requireValue(!request.headers.has("origin"), 403, "native_required", "Use the native phone connection.");
@@ -196,6 +280,25 @@ export async function publicMobileRelay(request: Request, env: Env, url: URL, ct
   requireValue(registered, 403, "relay_unavailable", "The encrypted request could not be accepted.");
   const result = await ctx.exports.MobileRelay.getByName(match[1]).forward(await digest(input.relayToken), input.packet);
   return Response.json(result.packet || { error: "The computer could not accept this request. Reconnect and try again." }, { status: result.status, headers: { "cache-control": "no-store" } });
+}
+
+/** Leave (POST), count (POST …/status) or take back (DELETE …/<requestID>) sealed mail (ADR-0300). */
+async function phoneMailbox(request: Request, env: Env, ctx: ExecutionContext, roomID: string, status?: string, requestID?: string): Promise<Response | null> {
+  if (request.method !== (requestID ? "DELETE" : "POST")) return null;
+  // Off: answer as a relay without a mailbox, so phones keep their messages.
+  // Each room deletes what it holds when its computer next connects or its
+  // alarm fires (`deliverMail`, `alarm`).
+  requireValue(env.SQUAD_MAILBOX !== "off", 404, "route_not_found", "Squad API route not found.");
+  requireValue(!request.headers.has("origin"), 403, "native_required", "Use the native phone connection.");
+  const registered = await env.DB.prepare("SELECT id FROM mobile_relay_routes WHERE id=?").bind(roomID).first();
+  requireValue(registered, 403, "relay_unavailable", "The encrypted request could not be accepted.");
+  const room = ctx.exports.MobileRelay.getByName(roomID);
+  if (status || requestID) {
+    const input = await body(request, z.object({ relayToken: z.string().regex(/^[a-f0-9]{64}$/) }).strict());
+    return ok(accepted(status ? await room.mailStatus(await digest(input.relayToken)) : await room.takeBackMail(await digest(input.relayToken), requestID!)));
+  }
+  const input = await body(request, z.object({ relayToken: z.string().regex(/^[a-f0-9]{64}$/), packet: packetSchema }).strict(), MAILBOX.maxBytes);
+  return ok(accepted(await room.leaveMail(await digest(input.relayToken), input.packet)), 202);
 }
 
 interface RouteRow { id: string; principal_id: string; owner_key: string; computer_id: string; team_id: string | null }
@@ -234,7 +337,7 @@ export async function mobileRelayRoutes(request: Request, env: Env, user: Princi
   const access = await accessOwner(request, env, user, row.team_id || undefined, true);
   requireValue(access.key === row.owner_key, 404, "relay_not_found", "Computer relay not found.");
   const room = ctx.exports.MobileRelay.getByName(row.id), path = match[2];
-  if (path === "/host" && request.method === "GET") return room.fetch(new Request("https://relay.internal/host", { headers: { upgrade: request.headers.get("upgrade") || "" } }));
+  if (path === "/host" && request.method === "GET") return room.fetch(new Request("https://relay.internal/host", { headers: { upgrade: request.headers.get("upgrade") || "", "x-squad-mailbox": request.headers.get("x-squad-mailbox") === "1" ? "1" : "0" } }));
   if (path === "/lease" && request.method === "POST") return ok(await room.renew());
   if (path === "/name" && request.method === "PUT") {
     const input = await body(request, z.object({ computerName: z.string().trim().min(1).max(120) }).strict());

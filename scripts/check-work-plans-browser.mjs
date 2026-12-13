@@ -20,6 +20,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { initialAgents, initialChannels } from "../src/data.js";
+import { spawnBridge } from './lib/hermetic.mjs';
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const shotsDir = (() => {
@@ -153,9 +154,9 @@ let logs = "";
 const savedConfig=JSON.parse(await readFile(join(directory,"config.json"),"utf8").catch(()=>"{}"));
 await writeFile(join(directory,"config.json"),JSON.stringify({...savedConfig,auth:{token:"fixture-no-provider",email:"reliability@example.test",expiresAt:"2099-01-01T00:00:00Z"}}));
 const ownership=await createOwnedBridgeFixture({serviceRoot:join(directory,"squad"),appRoot:join(directory,"app")});
-const bridge = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
+const bridge = await spawnBridge(directory, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
   cwd: root,
-  env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json") },
+  env: { ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, "squad"), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, "app"), AUTOHAND_HOME: join(directory, "autohand"), AUTOHAND_USER_CONFIG_PATH: join(directory, "config.json") },
   stdio: ["ignore", "pipe", "pipe"],
 });
 bridge.stdout.on("data", (d) => { logs += d; }); bridge.stderr.on("data", (d) => { logs += d; });

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { createOwnedBridgeFixture, ownedFixtureHeaders } from './lib/owned-bridge-fixture.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { boundMessages, buildChatRecord, chatSummary, chatTitleFrom, MAX_MESSAGES_PER_CHAT } from '../server/chats/store.mjs';
@@ -25,6 +25,7 @@ import { archivePayload, chatMetaLine, conversationHasWork, messagesForTransfer,
 import { applySharedConversationEvent } from '../src/lib/shared-conversations.js';
 import { continuationPrompt, deniedFolders, folderFromDeniedPath, folderNeedsYouRows, foldersNeedingAccess, mentionedPaths, pendingFolderRequests, projectsWithFolder } from '../src/lib/folder-access.js';
 import { effortLevelsFor } from '../src/lib/harness.js';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 // ---------- pure checks ----------
 const msg = (i, role, body, extra = {}) => ({ id: `m${i}`, role, body, startedAt: `2026-10-13T0${i % 10}:00:00.000Z`, ...extra });
@@ -76,12 +77,11 @@ assert.equal(turnTitle('Pursue this explicit goal until it is achieved or you ne
 assert.equal(turnTitle('Plain question'), 'Plain question');
 const recallSources = { memberId: 'alex', members: [{ id: 'alex', name: 'Alex' }, { id: 'noah', name: 'Noah' }],
   ownChats: [{ memberId: 'alex', title: 'Plan the week', turns: 2, endedAt: '2026-10-13T01:00:00.000Z', digest: { lastReply: 'Here is the plan, api_key=sk-abcdef123456 kept' } }],
-  otherChats: [{ memberId: 'noah', title: 'Fix the build', turns: 1, endedAt: '2026-10-13T00:00:00.000Z', digest: { lastReply: 'Green.' } }],
   otherTurns: [{ agentId: 'noah', title: 'Check CI', reply: 'CI is green.', finishedAt: '2026-10-13T02:00:00.000Z' }, { agentId: 'alex', title: 'mine', reply: 'x', finishedAt: '2026-10-13T02:00:00.000Z' }],
   channels: [{ id: 'c1', name: 'leads', memberIds: ['alex', 'noah'] }, { id: 'c2', name: 'private', memberIds: ['noah'] }],
   messages: [{ channelId: 'c1', role: 'user', authorName: 'Igor', body: 'Any update?', createdAt: '2026-10-13T02:30:00.000Z' }, { channelId: 'c1', role: 'agent', agentId: 'noah', body: 'Working on it', createdAt: '2026-10-13T02:31:00.000Z' }, { channelId: 'c2', role: 'user', authorName: 'Igor', body: 'secret channel', createdAt: '2026-10-13T02:32:00.000Z' }] };
 const built = buildRecall(recallSources, { now: Date.parse('2026-10-13T03:00:00.000Z') });
-assert.deepEqual(built.counts, { ownChats: 1, otherChats: 1, otherTurns: 1, channels: 1 });
+assert.deepEqual(built.counts, { ownChats: 1, otherTurns: 1, channels: 1 });
 assert.ok(built.text.includes('"Plan the week" (2 turns)') && built.text.includes('2 h ago'), built.text);
 assert.ok(built.text.includes('api_key=[redacted]'), 'secrets in digests are redacted');
 assert.ok(built.text.includes('Noah, 1 h ago: asked "Check CI", replied "CI is green."'), built.text);
@@ -116,7 +116,8 @@ assert.equal(rows.length, 1); assert.equal(rows[0].title, 'Alex needs /a'); asse
 console.log('Chat pure checks passed: bounds, record, sessions, history, restore event, recall, folder access, effort levels, folder mentions.');
 
 // ---------- bridge ----------
-const directory = await mkdtemp(join(tmpdir(), 'squad-chats-'));
+// The bridge's HOME is this folder (ADR-0302), not the person's.
+const directory = await realpath(await mkdtemp(join(tmpdir(), 'squad-chats-')));
 const callsFile = join(directory, 'calls.jsonl');
 const fake = join(directory, 'fixture-claude');
 const rootDir = resolve(new URL('..', import.meta.url).pathname);
@@ -146,9 +147,9 @@ const sessionsFile = () => join(ownership.paths.appRoot, 'agents', 'alex', 'harn
 const sessions = async () => JSON.parse(await readFile(sessionsFile(), 'utf8').catch(() => '{}'));
 const resumeIdOnDisk = async () => Object.values((await sessions()).claude || {})[0]?.resumeId || '';
 async function startBridge() {
-  bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
+  bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
     cwd: rootDir,
-    env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
+    env: { ...ownership.env, PATH: join(directory, 'bin'), AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   bridge.stdout.on('data', (d) => { logs += d; }); bridge.stderr.on('data', (d) => { logs += d; });
@@ -183,6 +184,17 @@ emit({type:'result',subtype:'success',result:'Inspected the readme.',session_id:
 process.exit(0);
 `);
   await chmod(fake, 0o700);
+  // The global listing reads the claude on PATH, which used to be the
+  // machine's own. This one only answers what that listing asks.
+  await mkdir(join(directory, 'bin'), { recursive: true });
+  await writeFile(join(directory, 'bin', 'claude'), `#!${process.execPath}
+const args=process.argv.slice(2);
+if(args[0]==='--version')console.log('claude 1.0.0');
+else if(args[0]==='--help')console.log('--effort <level> choices: low, medium, high');
+else if(args[0]==='auth')console.log(JSON.stringify({loggedIn:true,authMethod:'claude.ai',email:'fixture@example.test'}));
+else{console.error('the listing fixture runs no turns');process.exit(64);}
+`);
+  await chmod(join(directory, 'bin', 'claude'), 0o700);
   await startBridge();
   for (const id of ['alex', 'bob']) {
     const registered = await api(`/api/members/${id}/channel-access`, { agent: member(id), profile: '', profilePatch: {} }, 'PUT');
@@ -230,7 +242,7 @@ process.exit(0);
   assert.equal((await calls()).at(-1).resume, '', 'after New chat the engine is not resumed');
 
   // 3a. Recall (ADR-0115): the new turn is told about the chat that was put away,
-  //     and another member is told what Alex was asked.
+  //     and another member is not told what Alex was asked.
   const newTurnArgs = (await calls()).at(-1).args;
   const systemPrompt = newTurnArgs[newTurnArgs.indexOf('--append-system-prompt') + 1] || '';
   assert.ok(systemPrompt.includes('Earlier conversations'), 'the turn after New chat carries the recall block');
@@ -245,10 +257,10 @@ process.exit(0);
   await chat('bob', 'Hello from bob');
   const bobArgs = (await calls()).at(-1).args;
   const bobPrompt = bobArgs[bobArgs.indexOf('--append-system-prompt') + 1] || '';
-  assert.ok(bobPrompt.includes('What other members were asked recently'), 'another member hears what Alex was asked');
-  assert.ok(bobPrompt.includes('Something new'), 'including the live turn that never left the browser');
+  // The person's one-to-one chats with another member stay with that member (ADR-0316).
+  assert.ok(!bobPrompt.includes('Something new') && !bobPrompt.includes('Look at the readme'), 'another member is not told what Alex was asked');
   const bobRecall = (await api('/api/members/bob/recall')).data;
-  assert.equal(bobRecall.counts.ownChats, 0); assert.ok(bobRecall.counts.otherTurns >= 1); assert.equal(bobRecall.counts.otherChats, 2, 'alex\'s put-away chat and the heavy member\'s');
+  assert.deepEqual([bobRecall.counts.ownChats, bobRecall.counts.otherTurns], [0, 0]);
   const chatOnlyRun = (await api('/api/runs')).data.find((run) => run.agentId === 'bob');
   assert.equal(chatOnlyRun.status, 'completed');
   const secondSession = await resumeIdOnDisk();
@@ -300,16 +312,16 @@ process.exit(0);
   assert.ok(await readFile(join(plansDir, '..', 'plans', '.keep')).catch(() => true), 'the folder exists (created by the bridge)');
   const readiness = (await api('/api/harnesses')).data.harnesses.find((h) => h.id === 'claude');
   assert.ok(Array.isArray(readiness.accessModes) && readiness.accessModes.includes('plan'), 'readiness lists access modes');
-  assert.ok(Array.isArray(readiness.efforts), 'readiness carries an effort list (the global listing probes the machine\'s own claude, not the member fixture)');
+  assert.ok(Array.isArray(readiness.efforts), 'readiness carries an effort list (the global listing probes the claude on PATH, not the member fixture)');
 
   // 3e. Folder mentions (ADR-0120): the bridge says what a path is, and a
   //     request reaches the notification feed like a vault request.
   const checkedFolders = (await api('/api/folders/check', { paths: ['~/x/y.md', rootDir, '/etc'] })).data.folders;
-  assert.equal(checkedFolders[0].folder, join(process.env.HOME, 'x'), 'a file under ~ resolves to its folder');
+  assert.equal(checkedFolders[0].folder, join(directory, 'x'), 'a file under ~ resolves to its folder');
   assert.equal(checkedFolders[0].allowed, true);
   assert.equal(checkedFolders[1].directory, true); assert.equal(checkedFolders[1].folder, rootDir);
   assert.equal(checkedFolders[2].allowed, false, 'outside the home directory is never allowed');
-  const requested = await api('/api/folders/request', { memberId: 'alex', memberName: 'Alex', folder: join(process.env.HOME, 'x'), prompt: 'look at ~/x/y.md' });
+  const requested = await api('/api/folders/request', { memberId: 'alex', memberName: 'Alex', folder: join(directory, 'x'), prompt: 'look at ~/x/y.md' });
   assert.equal(requested.status, 200);
   const feed = await until(async () => { const r = await api('/api/notifications'); const items = r.data?.items || r.data || []; return (Array.isArray(items) ? items : []).find((item) => item.kind === 'folder.request.pending') || null; }, 'folder request in the notification feed');
   assert.ok(feed.title.includes('needs a folder'), feed.title);

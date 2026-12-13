@@ -12,6 +12,15 @@ import { createRemoteAccessBridge } from "../remote-access/bridge.mjs";
 
 export const name = "remote-access";
 
+/**
+ * The code pairs a Telegram account with this computer, so only the owner reads
+ * it (ADR-0305). The broker sets both headers, and drops a caller's own.
+ */
+export function statusFor(status, headers = {}) {
+  const owner = headers["x-squad-caller-kind"] === "owner" || ["legacy", "dev"].includes(headers["x-squad-gate"]);
+  return owner || !status.pairing ? status : { ...status, pairing: { code: "", link: "", hidden: true } };
+}
+
 export function createRemoteAccessPlugin(options = {}) {
   let bridge = null;
 
@@ -29,7 +38,7 @@ export function createRemoteAccessPlugin(options = {}) {
     bridge.rememberAppUrl(req.headers?.host);
     try {
       if (path === "/api/remote-access/status" && method === "GET") {
-        json(res, 200, { success: true, data: bridge.status() });
+        json(res, 200, { success: true, data: statusFor(bridge.status(), req.headers) });
         return true;
       }
       if (path === "/api/remote-access/token" && method === "PUT") {

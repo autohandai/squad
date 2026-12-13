@@ -17,6 +17,7 @@
 //
 // Storage: `<squadStateDir>/always-on.json` via server/agenda/store.mjs.
 
+import { backgroundWorkAllowed } from "../check-switches.mjs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
@@ -210,6 +211,7 @@ export async function tickAgenda(ctx = bridgeContext, { now = Date.now() } = {})
 
 function schedule() {
   if (timer) clearTimeout(timer);
+  if (!backgroundWorkAllowed("agenda")) return;
   timer = setTimeout(() => {
     timer = null;
     void tickAgenda().catch(() => {}).finally(schedule);

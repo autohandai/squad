@@ -421,7 +421,8 @@ fn work_metrics(
     runs: &[Value],
     live_status: Option<&LiveStatusSnapshot>,
 ) -> WorkMetrics {
-    let running_statuses = ["queued", "running"];
+    // Daemon queue items (not member runs) keep their own two live states.
+    let active_queue_statuses = ["queued", "running"];
     let mut active_agent_ids = HashSet::new();
     let mut running_runs = 0;
     let mut completed_runs = 0;
@@ -431,7 +432,7 @@ fn work_metrics(
     for run in runs {
         let status = string_field(run, &["status"]).unwrap_or_default();
         match status.as_str() {
-            "queued" | "running" => {
+            live if crate::daemon::LIVE_RUN_STATUSES.contains(&live) => {
                 running_runs += 1;
                 if let Some(agent_id) = string_field(run, &["agentId", "agent_id"]) {
                     if !agent_id.trim().is_empty() {
@@ -458,7 +459,7 @@ fn work_metrics(
         .count();
     let queue_active = queue
         .iter()
-        .filter(|item| running_statuses.contains(&item.status.as_str()))
+        .filter(|item| active_queue_statuses.contains(&item.status.as_str()))
         .count();
     let active_work = running_runs + queue_active;
     let live_queue_depth = live_status.map(|status| status.queue_depth).unwrap_or(0);
@@ -562,10 +563,10 @@ fn usage_metrics(runs: &[Value], events: &[Value]) -> UsageMetrics {
     let active_sessions = records
         .iter()
         .filter(|record| {
-            matches!(
-                record.status.as_deref(),
-                Some("queued" | "running" | "launching")
-            )
+            record
+                .status
+                .as_deref()
+                .is_some_and(|status| crate::daemon::LIVE_RUN_STATUSES.contains(&status))
         })
         .count();
     let total_tokens = records.iter().map(|record| record.tokens).sum();

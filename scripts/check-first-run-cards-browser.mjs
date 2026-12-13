@@ -8,13 +8,14 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { initialAgents } from '../src/data.js';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
+import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 
 const artifact = '.codex-artifacts/first-run-cards';
 await mkdir(artifact, { recursive: true });
 const bridge = await startBridge();
 let browser;
 try {
-  const member = { ...initialAgents[0], id: 'first-run-cards-fixture', name: 'Chief of Staff', role: 'Chief of Staff', workspace: bridge.directory, projects: [{ path: bridge.directory }] };
+  const member = { ...initialAgents[0], id: 'first-run-cards-fixture', name: 'Chief of Staff', role: 'Chief of Staff', workspace: bridge.project, projects: [{ path: bridge.project }] };
   const start = '2026-11-02T05:00:00.000Z';
   const running = [
     { type: 'status', status: 'agent_start', timestamp: start },
@@ -34,11 +35,10 @@ try {
   // once the decision has been posted, like the bridge does.
   const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   browser = await startBrowser();
+  // Members and conversations live in the signed-in owner's storage (da55919a);
+  // an unscoped key is never read back, so they go through the bridge.
+  await seedOwnedBrowserFixture(bridge, browser, { members: [member], messages: { [member.id]: messages } });
   await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
-    localStorage.setItem('autohandSquad.v1.agents', ${JSON.stringify(JSON.stringify([member]))});
-    localStorage.setItem('autohandSquad.v1.removedAgents', ${JSON.stringify(JSON.stringify(initialAgents.filter(a => a.id !== member.id).map(a => a.id)))});
-    localStorage.setItem('autohandSquad.v1.onboarding', '{"version":1,"status":"skipped"}');
-    localStorage.setItem('autohandSquad.v1.messages', ${JSON.stringify(JSON.stringify({ [member.id]: messages }))});
     window.permissionPosts = [];
     const originalFetch = window.fetch.bind(window);
     window.fetch = (input, options) => {
@@ -52,12 +52,12 @@ try {
       if (path === '/api/chat/stream') {
         const encoder = new TextEncoder();
         const body = new ReadableStream({ start(controller) {
-          controller.enqueue(encoder.encode(${JSON.stringify(frame('start', { startedAt: start, workspace: bridge.directory }))}));
+          controller.enqueue(encoder.encode(${JSON.stringify(frame('start', { startedAt: start, workspace: bridge.project }))}));
           for (const event of ${JSON.stringify(running)}) controller.enqueue(encoder.encode('event: sdk\\ndata: ' + JSON.stringify(event) + '\\n\\n'));
           window.releaseStream = () => {
             controller.enqueue(encoder.encode(${JSON.stringify(frame('sdk', { type: 'permission_resolved', requestId: 'perm-fixture-1', tool: 'write_file', decision: 'allow_once', source: 'person', timestamp: start }))}));
             controller.enqueue(encoder.encode(${JSON.stringify(frame('sdk', { type: 'message_end', content: 'Wrote docs/plan.md.', timestamp: start }))}));
-            controller.enqueue(encoder.encode(${JSON.stringify(frame('done', { reply: 'Wrote docs/plan.md.', workspace: bridge.directory, transport: 'sdk', startedAt: start, completedAt: start, durationMs: 3000, trace: { events: [], toolCalls: [] } }))}));
+            controller.enqueue(encoder.encode(${JSON.stringify(frame('done', { reply: 'Wrote docs/plan.md.', workspace: bridge.project, transport: 'sdk', startedAt: start, completedAt: start, durationMs: 3000, trace: { events: [], toolCalls: [] } }))}));
             controller.close();
           };
         } });

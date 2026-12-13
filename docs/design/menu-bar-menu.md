@@ -545,7 +545,7 @@ the app is deliberately not copied.
    the CLI and the Autohand dashboard show.
 
 4. **Absolute reset times** (`resets Fri 9:00 am`), not relative ones (`in 5d
-   8h`). The menu is rebuilt about once a minute, and relative text goes
+   8h`). Status refreshes every five seconds and usage about once a minute. On macOS an open menu keeps its rows until it closes, then the latest refresh is applied. Relative text goes
    stale while the menu is open. Absolute times also say whether a reset lands
    tonight or during work hours. Under 24 hours, show the time only (`4:10
    pm`). Six days or more, show the date (`Dec 9`). Follow the system's

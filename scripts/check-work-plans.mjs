@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { buildWorkPlanBlock, detectRecurringWork, dueLabel, replyProposedSchedule, workDotStatus } from '../src/lib/work-plans.js';
 import { scheduleActionInstruction, taskActionInstruction } from '../src/lib/routines.js';
 import { findByTitle, normalizeDue, normalizeTask, taskInputFrom, validateTask } from '../server/work/store.mjs';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 let checks = 0;
 const check = (label, ok, detail = '') => { checks += 1; assert.ok(ok, `${label}${detail ? `: ${detail}` : ''}`); };
@@ -133,9 +134,9 @@ async function chat(id, prompt, extra) {
 }
 const tasksFor = async (id) => (await api(`/api/work?memberId=${id}`)).data.tasks;
 async function startBridge() {
-  bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
+  bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
     cwd: rootDir,
-    env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
+    env: { ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   bridge.stdout.on('data', (d) => { logs += d; }); bridge.stderr.on('data', (d) => { logs += d; });

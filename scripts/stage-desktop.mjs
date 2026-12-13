@@ -116,7 +116,7 @@ async function stageRuntime() {
   if (!isWindows) await chmod(join(cliDestination, cliName), 0o755);
   if (process.platform === 'darwin') {
     const identity = releaseSigningIdentity(process.env);
-    signMacCode(join(cliDestination, cliName), { identity, entitlements: join(tauriDir, 'entitlements.plist') });
+    signMacCode(join(cliDestination, cliName), { identity, entitlements: join(tauriDir, 'signing', 'autohand-cli.plist') });
     const signedDigest = createHash('sha256').update(await readFile(join(cliDestination, cliName))).digest('hex');
     info.upstreamSha256 = { ...info.sha256 };
     info.sha256 = { ...info.sha256, [cliName]: signedDigest };

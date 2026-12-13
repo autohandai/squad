@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs';
-import { normalizeModelRouting, primaryRoute, routeKey } from '../../src/lib/model-routing.js';
+import { primaryRoute, routeKey, turnFallbacks } from '../../src/lib/model-routing.js';
 import { harnessLabel } from '../../src/lib/harness.js';
 
 export const FALLBACK_COOLDOWN_MS = 5 * 60_000;
@@ -47,7 +47,8 @@ export function createFallbackRouter({ stateDir, now = Date.now, cooldownMs = FA
     async health(memberId) { return (await read()).members[memberId]?.routes || {}; },
     async reset(memberId) { await mutate(state => { delete state.members[memberId]; }); },
     async execute(payload, { execute, stream, signal, history = [] }) {
-      const config = normalizeModelRouting(payload.agent?.modelRouting);
+      // None while Model Security holds this turn (ADR-0299).
+      const config = { fallbacks: turnFallbacks(payload) };
       if (!config.fallbacks.length) return execute(payload, { stream, signal });
       const memberId = String(payload.agentId || payload.agent?.id || '');
       const primary = primaryRoute(payload);

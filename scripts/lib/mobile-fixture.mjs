@@ -5,7 +5,7 @@ import { startBridge } from './reliability-browser.mjs';
 import { createServer } from 'node:http';
 
 /** Real owner-bound bridge/queue, isolated home and an offline fixture engine. */
-export async function startMobileFixture({ announcements = [], relayApiUrl, env = {} } = {}) {
+export async function startMobileFixture({ announcements = [], relayApiUrl, env = {}, background = [] } = {}) {
   let member, counter;
   const announcementCalls = [];
   const upstream = createServer(async (request, response) => {
@@ -17,7 +17,7 @@ export async function startMobileFixture({ announcements = [], relayApiUrl, env 
   await new Promise((resolve, reject) => { upstream.once('error', reject); upstream.listen(0, '127.0.0.1', resolve); });
   let bridge;
   try {
-  bridge = await startBridge({ cwd: fileURLToPath(new URL('../../', import.meta.url)), development: false, prepare: async directory => {
+  bridge = await startBridge({ background, cwd: fileURLToPath(new URL('../../', import.meta.url)), development: false, prepare: async directory => {
     await mkdir(join(directory, 'home'), { recursive: true });
     // macOS exposes its temporary directory through /var -> /private/var.
     // The fake home and repository analysis must share one physical spelling.
@@ -29,8 +29,22 @@ export async function startMobileFixture({ announcements = [], relayApiUrl, env 
     await writeFile(engine, `#!${process.execPath}
 const args=process.argv.slice(2);if(args[0]==='--version'){console.log('codex 1.0.0');process.exit(0)}if(args[0]==='login'){console.log('Logged in using fixture');process.exit(0)}
 require('node:fs').appendFileSync(${JSON.stringify(counter)},'turn\\n');
+require('node:fs').appendFileSync(${JSON.stringify(counter + '.args')},JSON.stringify(args)+'\\n');
 console.log(JSON.stringify({type:'thread.started',thread_id:'mobile-fixture-thread'}));
 const prompt=args.join(' ');let text='Message received on this computer.';
+if (prompt.includes('CHECK_PHONE_VOICE')) {
+  const voice = args.at(-1);
+  text = voice.includes('Speak in short ship logs.') ? 'Ship log.' :
+    voice.includes('Speak in numbered field notes.') ? 'Field note.' : 'No voice instruction.';
+}
+if (prompt.includes('WAIT_FOR_PHONE')) {
+  const gate = ${JSON.stringify(join(directory, 'phone-turn-release'))};
+  const deadline = Date.now() + 20000;
+  while (!require('node:fs').existsSync(gate)) {
+    if (Date.now() > deadline) throw Error('The phone did not observe the running turn.');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+  }
+}
 if(prompt.includes('PROPOSE_TEAM'))text+='\\nSQUAD_ACTION: '+JSON.stringify({type:'team',name:'Launch crew',objective:'Ship the launch page.',members:[{name:'Ada',role:'Frontend Developer',purpose:'Owns the pages.'},{name:'Lin',role:'QA Engineer',purpose:'Tests every flow.'}]});
 // A scheduled job's run (ADR-0326): its reply, and whether the prompt said it started late.
 if(prompt.includes('is due now'))text='Overnight summary: 2 new issues, none urgent.'+(/starting .* late, because/.test(prompt)?' (This ran late.)':'');

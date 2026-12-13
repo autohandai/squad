@@ -38,6 +38,7 @@ mod dock_badge;
 #[cfg(target_os = "macos")]
 mod menu_bar_access;
 mod native_notifications;
+mod owner_key;
 #[cfg(all(test, target_os = "macos"))]
 mod ownership_test_support;
 mod quick_chat;
@@ -48,6 +49,7 @@ mod share_services;
 mod system_reset;
 mod tray_art;
 mod tray_bridge;
+mod tray_refresh;
 mod update_swap;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
@@ -132,7 +134,8 @@ fn main() {
             system_reset::squad_set_system_reset_stage,
             artifact_preview::squad_open_artifact_in_browser,
             text_exports::squad_save_text_export,
-            titlebar::squad_titlebar_double_click
+            titlebar::squad_titlebar_double_click,
+            owner_key::squad_owner_key
         ])
         // With its deep-link feature, single-instance hands a second launch's
         // `squad://` argument (Windows, Linux) to the deep-link plugin below.
@@ -264,6 +267,13 @@ fn main() {
                     Ok(BootstrapOutcome::Ready { url }) => {
                         computer_use_grant::clear_bridge_secret_env();
                         *lock(&shell.app_url) = Some(url.clone());
+                        // Squad's keys from its daemon, for this app's own
+                        // requests and its windows (ADR-0305). A refusal is
+                        // told to the window when it asks.
+                        owner_key::bind(&url);
+                        if let Err(error) = owner_key::refresh() {
+                            eprintln!("owner key unavailable: {error}");
+                        }
                         // Opened by a squad:// link: the first page is that
                         // agent in the Marketplace dialog (ADR-0246). Opened
                         // by Handoff: the chat the phone was showing (ADR-0327).
@@ -425,6 +435,7 @@ async fn squad_quit_for_update(
             base.trim_end_matches('/')
         ))
         .header("x-squad-context", &owned.generation)
+        .header("x-squad-owner", crate::owner_key::owner_header())
         .send()
         .await
         .map_err(|e| e.to_string())?
@@ -1419,51 +1430,55 @@ fn refresh_tray(handle: AppHandle, shell: Arc<Shell>, refresh_usage: bool) {
         let apply_handle = handle.clone();
         let apply_shell = shell.clone();
         let _ = handle.run_on_main_thread(move || {
-            if !native_scope_current(owned.as_ref()) {
-                return;
-            }
-            match tray_menu(&apply_handle, &model, &portraits, generation.as_deref()) {
-                Ok((menu, facts)) => {
-                    // In Agent avatars mode the member who is waiting carries
-                    // the dot on their own icon too.
-                    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-                    let mut icons = icons;
-                    #[cfg(target_os = "macos")]
-                    for id in &facts.waiting {
-                        if let Some(icon) = icons.get_mut(id) {
-                            let (width, height) = (icon.width(), icon.height());
-                            *icon = tauri::image::Image::new_owned(
-                                tray_art::with_attention_dot(icon.rgba(), width, height, tray_art::YOU),
-                                width,
-                                height,
-                            );
+            // AppKit tracks a menu in a nested event loop. Swap only when
+            // normal events resume, and recheck ownership at that point.
+            tray_refresh::when_idle(move || {
+                if !native_scope_current(owned.as_ref()) {
+                    return;
+                }
+                match tray_menu(&apply_handle, &model, &portraits, generation.as_deref()) {
+                    Ok((menu, facts)) => {
+                        // In Agent avatars mode the member who is waiting carries
+                        // the dot on their own icon too.
+                        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+                        let mut icons = icons;
+                        #[cfg(target_os = "macos")]
+                        for id in &facts.waiting {
+                            if let Some(icon) = icons.get_mut(id) {
+                                let (width, height) = (icon.width(), icon.height());
+                                *icon = tauri::image::Image::new_owned(
+                                    tray_art::with_attention_dot(icon.rgba(), width, height, tray_art::YOU),
+                                    width,
+                                    height,
+                                );
+                            }
+                        }
+                        quick_chat_preferences::apply(
+                            &apply_handle,
+                            &apply_shell,
+                            &model,
+                            &icons,
+                            owned.as_ref(),
+                        );
+                        if let Some(tray) = lock(&apply_shell.tray).clone() {
+                            if let Err(error) = tray.set_menu(Some(menu)) {
+                                eprintln!("tray menu update failed: {error}");
+                            }
+                            menu_bar_shown(&apply_shell, &tray, &facts);
                         }
                     }
-                    quick_chat_preferences::apply(
-                        &apply_handle,
-                        &apply_shell,
-                        &model,
-                        &icons,
-                        owned.as_ref(),
-                    );
-                    if let Some(tray) = lock(&apply_shell.tray).clone() {
-                        if let Err(error) = tray.set_menu(Some(menu)) {
-                            eprintln!("tray menu update failed: {error}");
-                        }
-                        menu_bar_shown(&apply_shell, &tray, &facts);
+                    Err(error) => {
+                        eprintln!("tray menu build failed: {error}");
+                        quick_chat_preferences::apply(
+                            &apply_handle,
+                            &apply_shell,
+                            &model,
+                            &icons,
+                            owned.as_ref(),
+                        );
                     }
                 }
-                Err(error) => {
-                    eprintln!("tray menu build failed: {error}");
-                    quick_chat_preferences::apply(
-                        &apply_handle,
-                        &apply_shell,
-                        &model,
-                        &icons,
-                        owned.as_ref(),
-                    );
-                }
-            }
+            });
         });
         shell
             .tray_refreshing

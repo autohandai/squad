@@ -116,7 +116,12 @@ export function RemoteAccessSettings({ status = {}, onConnect, onDisconnect, onU
         ) : null}
       </div>
 
-      {pairing ? (
+      {pairing?.hidden ? (
+        <Row
+          title={copy.remotePairing || "Pair your account"}
+          description={copy.remotePairingHidden || "The pairing code shows in the Squad app, or in a browser paired with it."}
+        />
+      ) : pairing ? (
         <Row
           title={copy.remotePairing || "Pair your account"}
           description={copy.remotePairingDetail || "Open the link on your phone and tap Start, or send /pair with this code to the bot. One account only; a wrong code issues a new one."}

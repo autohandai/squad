@@ -48,7 +48,9 @@ function exec(command, args, { cwd, timeout, env, spawnSync = nodeSpawnSync } = 
 }
 
 function git(repoPath, args, options = {}) {
-  return exec("git", ["-C", repoPath, ...args], { timeout: GIT_TIMEOUT_MS, ...options });
+  // --no-optional-locks: a status or diff killed at its timeout must not
+  // leave index.lock in the person's repository; writes still lock as git needs.
+  return exec("git", ["--no-optional-locks", "-C", repoPath, ...args], { timeout: GIT_TIMEOUT_MS, ...options });
 }
 
 function gh(repoPath, args, options = {}) {

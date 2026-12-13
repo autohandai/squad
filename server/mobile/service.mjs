@@ -17,10 +17,24 @@ const RECEIPTED = ['message', 'delegate', 'group.message', 'card.act', 'question
 // Commands that only read; they run alongside other phone requests (ADR-0320).
 const READS = new Set(['snapshot', 'conversation', 'group.conversation', 'inbox', 'tasks', 'announcements', 'avatar', 'member.profile', 'member.skills',
   'member.runtime', 'member.runtime.models', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.mine', 'marketplace.publish.context']);
+// A receipt lives from accepted to answered (ADR-0211, ADR-0294). A receipt
+// older than this, or past the store's limit (oldest first), is pruned on the
+// next write.
+const RECEIPT_MS = 30 * 24 * 60 * 60 * 1000;
+// What a failed command may do on Retry (ADR-0294 amendment). These are safe
+// to run again with the same request id: each one finds the work its first
+// attempt recorded (the queue's clientRequestId, the assignment's request key,
+// the add card's id) or is a delete. Any other command runs again only when
+// it failed before its first effect (`effects.begin()` was never called);
+// otherwise its outcome is unknown and only a new message sends it again.
+const SAFE_TO_RERUN = new Set(['message', 'delegate', 'marketplace.add', 'marketplace.unpublish']);
+const UNKNOWN_OUTCOME = 'It may have partly happened. Check on your computer before you send it again.';
+const unknownReply = error => ({ ok: false, outcome: 'unknown', error: `${String(error || 'This didn’t finish on your computer.').replace(/[.\s]*$/, '.')} ${UNKNOWN_OUTCOME}` });
+const MAILBOX_AGE_S = 24 * 3600;
 const deny = () => Object.assign(Error('This device is not connected. Pair it again in Squad.'), { status: 401 });
 
 /** Owner-scoped device credentials. No native OS grants or general API proxy. */
-export async function createMobileService({ directory, computerName, assertCurrent, execute, routes = async () => undefined, beforeApprove = async () => {}, afterRevoke = async () => {}, afterApprove = async () => {}, afterPushToken = async () => ({ delivery: 'unavailable' }), now = Date.now }) {
+export async function createMobileService({ directory, computerName, assertCurrent, execute, routes = async () => undefined, beforeApprove = async () => {}, afterRevoke = async () => {}, afterApprove = async () => {}, afterPushToken = async () => ({ delivery: 'unavailable' }), now = Date.now, receiptLimit = 10_000 }) {
   const file = join(directory, 'mobile-devices.json');
   const initial = { version: 1, computerID: randomUUID(), devices: {}, receipts: {} };
   let state = await readPersistentJson(file, initial);
@@ -32,6 +46,14 @@ export async function createMobileService({ directory, computerName, assertCurre
   const freshOffer = () => offer && offer.expiresAt > now() / 1000;
   const serial = fn => { const result = chain.then(fn); chain = result.catch(() => {}); return result; };
   async function save(next) { await writePersistentJson(file, next); state = next; }
+  /** Receipts still worth replaying, leaving room for one more. */
+  function liveReceipts(receipts) {
+    const cutoff = now() - RECEIPT_MS;
+    const live = Object.entries(receipts).filter(([, receipt]) => Date.parse(receipt.acceptedAt) >= cutoff)
+      .sort(([, a], [, b]) => Date.parse(a.acceptedAt) - Date.parse(b.acceptedAt));
+    return Object.fromEntries(live.slice(Math.max(0, live.length - (receiptLimit - 1))));
+  }
+  const withoutDevice = (receipts, deviceID) => Object.fromEntries(Object.entries(receipts).filter(([id]) => !id.startsWith(`${deviceID}:`)));
 
   // When each phone last reached this computer and how. Held in memory and
   // written to its own small file at most once a minute per phone, so a
@@ -97,7 +119,12 @@ export async function createMobileService({ directory, computerName, assertCurre
     if (device && !watch) notePresence(packet.peerID, via);
     const respond = body => sealPacket(body, key, { kind: packet.kind, computerID: packet.computerID, peerID: packet.peerID, requestID: packet.requestID });
     try {
-      if (Math.abs(now() / 1000 - command.issuedAt) > 120) throw Error('Your phone’s clock is out of sync. Set its time automatically and retry.');
+      // Mail left in the relay may be a day old; it must say so in its sealed
+      // body, and only a message may (ADR-0300). Receipts last 30 days, so a
+      // replay inside the day is answered from its receipt.
+      const deferred = via === 'mailbox' && command.deferred === true && ['message', 'group.message'].includes(command.command);
+      const age = now() / 1000 - command.issuedAt;
+      if (age < -120 || age > (deferred ? MAILBOX_AGE_S : 120)) throw Error(deferred ? 'This message waited more than a day, so it was not run.' : 'Your phone’s clock is out of sync. Set its time automatically and retry.');
       await assertCurrent();
       let { parameters } = command;
       if (watch) assertWatchAllows(command.command, parameters);
@@ -112,7 +139,7 @@ export async function createMobileService({ directory, computerName, assertCurre
         return respond({ ok: true, data: { state: approved ? 'approved' : rejected ? 'rejected' : 'pending' } });
       }
       if (command.command === 'device.disconnect') {
-        const next = structuredClone(state); delete next.devices[packet.peerID]; await save(next); lastSeen.delete(packet.peerID); sync.forget(packet.peerID);
+        const next = structuredClone(state); delete next.devices[packet.peerID]; next.receipts = withoutDevice(next.receipts, packet.peerID); await save(next); lastSeen.delete(packet.peerID); sync.forget(packet.peerID);
         await afterRevoke(packet.peerID);
         return respond({ ok: true, data: { removed: true } });
       }
@@ -124,7 +151,7 @@ export async function createMobileService({ directory, computerName, assertCurre
         const delivery = await afterPushToken(packet.peerID).catch(() => ({ delivery: 'unavailable' }));
         return respond({ ok: true, data: { registered: Boolean(value.token), ...delivery } });
       }
-      if (!['snapshot', 'conversation', 'message', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'question.answer', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link', 'activity.register', 'jobs', 'job.preview', 'job.save', 'job.delete', 'job.run'].includes(command.command)) throw Error('This action is unavailable from a phone.');
+      if (!['snapshot', 'conversation', 'message', 'queue.resume', 'delegate', 'tasks', 'announcements', 'announcement.act', 'avatar', 'group.conversation', 'group.message', 'card.act', 'question.answer', 'inbox', 'feedback.send', 'member.voice', 'member.profile', 'member.update', 'member.skills', 'member.avatar.set', 'member.runtime', 'member.runtime.models', 'member.runtime.set', 'marketplace.home', 'marketplace.list', 'marketplace.listing', 'marketplace.requests', 'marketplace.add', 'marketplace.publish.context', 'marketplace.publish.preview', 'marketplace.publish', 'marketplace.mine', 'marketplace.unpublish', 'onboarding.link', 'activity.register', 'jobs', 'job.preview', 'job.save', 'job.delete', 'job.run', 'attachment.begin', 'attachment.chunk', 'attachment.finish'].includes(command.command)) throw Error('This action is unavailable from a phone.');
       const meta = { deviceID: packet.peerID, requestID: packet.requestID, ...(watch ? { watch: true } : {}) };
       // A phone that knows this computer syncs (contract 0.15, ADR-0320) says
       // which reply it holds; the command itself never sees `since`.
@@ -149,14 +176,33 @@ export async function createMobileService({ directory, computerName, assertCurre
       const previous = state.receipts[receiptID];
       if (previous) {
         if (previous.hash !== hash) throw Error('This receipt belongs to a different message.');
-        if (!previous.reply) throw Error('Delivery was interrupted and is unconfirmed. Check the conversation on your computer before sending another copy.');
-        return respond(previous.reply);
+        // Accepted with no answer: the computer stopped mid-command. A command
+        // that finds its own first attempt runs again (ADR-0300).
+        if (!previous.reply && !SAFE_TO_RERUN.has(command.command)) return respond({ ok: false, outcome: 'unknown', error: 'Delivery was interrupted and is unconfirmed. Check the conversation on your computer before sending another copy.' });
+        if (previous.reply) return respond(previous.reply);
       }
-      if (Object.keys(state.receipts).length >= 10000) throw Error('This computer’s mobile receipt store is full. Messages are preserved; manage connections on your computer.');
       const accepted = structuredClone(state);
-      accepted.receipts[receiptID] = { hash, acceptedAt: new Date(now()).toISOString() };
+      accepted.receipts = liveReceipts(accepted.receipts);
+      accepted.receipts[receiptID] = { hash, acceptedAt: previous?.acceptedAt || new Date(now()).toISOString() };
       await save(accepted);
-      const data = await execute(command.command, parameters, meta);
+      let data, started = false;
+      const effects = { begin: () => { started = true; }, refused: () => { started = false; } };
+      try {
+        data = await execute(command.command, parameters, { ...meta, effects });
+      } catch (failure) {
+        const failed = structuredClone(state);
+        if (SAFE_TO_RERUN.has(command.command) || !started) {
+          // Nothing happened, or running it again finds what did: Retry runs it.
+          delete failed.receipts[receiptID];
+          await save(failed).catch(() => {});
+          throw failure;
+        }
+        // Part of it may have happened: Retry must not repeat it unseen.
+        const reply = unknownReply(failure instanceof z.ZodError ? '' : failure?.message);
+        failed.receipts[receiptID].reply = reply;
+        await save(failed).catch(() => {});
+        return respond(reply);
+      }
       const completed = structuredClone(state), reply = { ok: true, data };
       completed.receipts[receiptID].reply = reply;
       await save(completed);
@@ -184,6 +230,8 @@ export async function createMobileService({ directory, computerName, assertCurre
     /** The key a phone's notifications are sealed with, derived from its device key. */
     pushKeyFor: deviceID => state.devices[deviceID] ? pushKey(state.devices[deviceID].key) : null,
     savePushToken,
+    // Pending route/presence writes can outlive the request that queued them.
+    flush: () => chain,
     status: () => ({ computerID: state.computerID, computerName, devices: Object.entries(state.devices).map(([id, device]) => ({ id, name: device.name, pairedAt: device.pairedAt, ...(lastSeen.has(id) ? { lastSeenAt: lastSeen.get(id).at, lastSeenVia: lastSeen.get(id).via } : {}) })),
       pending: freshOffer() && claim && !approved && !rejected ? { pairingID: offer.pairingID, deviceName: claim.deviceName, code: confirmationCode(offer, claim.deviceID, claim.deviceKey), expiresAt: offer.expiresAt } : null }),
     createOffer: endpoint => serial(async () => {
@@ -212,6 +260,8 @@ export async function createMobileService({ directory, computerName, assertCurre
     reject: () => serial(async () => { rejected = true; }),
     /** Standing relay routes per approved device, scoped to one relay room. */
     relayGrant: (deviceID, roomID) => { const grant = state.devices[deviceID]?.relayGrant; return grant?.roomID === roomID ? grant.token : undefined; },
+    /** The grant a phone holds from the last relay room, whether or not it is connected now. */
+    lastRelayGrant: deviceID => state.devices[deviceID]?.relayGrant,
     relayGrants: roomID => Object.entries(state.devices).map(([deviceID, device]) => ({ deviceID, token: device.relayGrant?.roomID === roomID ? device.relayGrant.token : undefined })),
     saveRelayGrants: (roomID, grants) => serial(async () => {
       const next = structuredClone(state);
@@ -220,7 +270,7 @@ export async function createMobileService({ directory, computerName, assertCurre
     }),
     revoke: deviceID => serial(async () => {
       await assertCurrent();
-      const next = structuredClone(state); delete next.devices[deviceID]; await save(next); lastSeen.delete(deviceID); sync.forget(deviceID);
+      const next = structuredClone(state); delete next.devices[deviceID]; next.receipts = withoutDevice(next.receipts, deviceID); await save(next); lastSeen.delete(deviceID); sync.forget(deviceID);
       await afterRevoke(deviceID);
       if (claim?.deviceID === deviceID) { offer = null; claim = null; }
       return { removed: true };

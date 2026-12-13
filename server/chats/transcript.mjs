@@ -23,11 +23,13 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-/** A direct message from a person: no channel, no goal, no automation. */
+/** A direct message from a person: no channel, no goal, no automation, no teammate. */
 export function isPersonRun(run) {
   if (!isPlainObject(run)) return false;
   if (run.kind !== "chat" && run.mode !== "chat") return false;
   if (run.channel) return false;
+  // Another member's message (ADR-0316), whatever the flag says.
+  if (run.teamMessage) return false;
   if (typeof run.person === "boolean") return run.person;
   // Records written before the flag existed: the request id's prefix says
   // what started the turn, the same test the bridge uses live.
@@ -88,6 +90,7 @@ export function transcriptFromRuns(runs, { memberId, memberName = "", since = ""
       id: `${requestId}-u`,
       role: "user",
       body: String(run.personPrompt || run.prompt || ""),
+      ...(Array.isArray(run.attachments) && run.attachments.length ? { attachments: run.attachments } : {}),
       status: "complete",
       startedAt: run.startedAt || "",
       requestId,

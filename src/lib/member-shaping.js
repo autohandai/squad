@@ -37,6 +37,9 @@ const LAUNCH_POLICY_BY_MODE = Object.freeze({ interactive: "ask", restricted: "r
 export function withLaunchForLevel(next, previous) {
   const mode = next?.permissions?.permissionMode;
   const policy = LAUNCH_POLICY_BY_MODE[mode];
+  // A first registration can explicitly ask for less than its mode allows.
+  // Keep that restriction until the person changes levels.
+  if (!previous && next?.launch?.policy === "restricted") return next;
   if (!policy || mode === previous?.permissions?.permissionMode || next?.launch?.policy === policy) return next;
   return { ...next, launch: { ...(next.launch || {}), policy } };
 }

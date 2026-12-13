@@ -10,6 +10,9 @@ import { ensureDataset } from '../server/ownership/datasets.mjs';
 import { writePersistentJson } from '../server/persistent-json.mjs';
 import { until } from './lib/reliability-browser.mjs';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const directory = await mkdtemp(join(tmpdir(), 'squad-team-notifications-'));
 const serviceRoot = join(directory, 'squad'), configPath = join(directory, 'config.json');
 const provider = createServer((req, res) => {

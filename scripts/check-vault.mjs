@@ -18,6 +18,7 @@ import { VAULT_TOOL_NAMES, WORKSTATION_REFUSAL } from "../server/vault/service.m
 import { notificationFor, settingKeyFor, shouldNotify } from "../server/notify/policy.mjs";
 import { vaultToolsAllowed, builtInPoliciesForRank } from "../src/lib/permission-policy.js";
 import { vaultNeedsYouRows } from "../src/lib/vault.js";
+import { spawnBridge } from './lib/hermetic.mjs';
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const directory = await mkdtemp(join(tmpdir(), "squad-vault-"));
@@ -61,11 +62,11 @@ async function until(operation) {
   }
   throw Error(`Bridge fixture timed out: ${logs.slice(-1500)}`);
 }
-function start() {
-  bridge = spawn(process.execPath, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
+async function start() {
+  bridge = await spawnBridge(directory, ["server.mjs", "--host", "127.0.0.1", "--port", String(port)], {
     cwd: root,
     env: {
-      ...process.env,...ownership.env,
+      ...ownership.env,
       AUTOHAND_SQUAD_NATIVE_GRANT_TOKEN: "",
       AUTOHAND_SQUAD_HOME: serviceRoot,
       AUTOHAND_SQUAD_APP_STATE_DIR: appRoot,
@@ -223,7 +224,7 @@ try {
 
   // --- items: add, list hints only, ciphertext on disk -------------------
   ownership=await createOwnedBridgeFixture({serviceRoot,appRoot});state=ownership.paths.dataRoot;app=ownership.paths.appRoot;
-  start();
+  await start();
   await until(async () => (await api("/api/vault")).success);
   let vault = await api("/api/vault");
   assert.deepEqual(vault.data.items, []);
@@ -281,7 +282,7 @@ try {
   await stop();
   const keyBytes = await readFile(keyFile);
   await rm(keyFile);
-  start();
+  await start();
   await until(async () => (await api("/api/vault")).success);
   vault = await api("/api/vault");
   assert.equal(vault.data.locked, true, "a missing key with items is reported, not replaced");
@@ -292,7 +293,7 @@ try {
   await assert.rejects(stat(keyFile), { code: "ENOENT" }, "no new key was written");
   await writeFile(keyFile, keyBytes, { mode: 0o600 });
   await stop();
-  start();
+  await start();
   await until(async () => (await api("/api/vault")).success);
   assert.equal((await api("/api/vault")).data.locked, false);
 
@@ -347,7 +348,7 @@ try {
   assert.equal(pending[0].memberId, member.id);
   assert.equal(pending[0].request.label, "GitHub login");
   await stop();
-  start();
+  await start();
   await until(async () => (await api("/api/vault")).success);
   pending = (await api("/api/vault/requests?status=pending")).data.requests;
   assert.equal(pending.length, 1, "pending requests survive a restart");

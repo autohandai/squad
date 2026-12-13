@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { tarCreateArgs } from './release-archive.mjs';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const serverStartupTimeoutMs = 20_000;
@@ -79,10 +80,9 @@ async function assertPackagedServerCreatesState() {
   let child;
 
   try {
-    child = spawn(process.execPath, [join(repositoryRoot, 'server.mjs'), '--host', '127.0.0.1', '--port', '0'], {
+    child = await spawnBridge(root, [join(repositoryRoot, 'server.mjs'), '--host', '127.0.0.1', '--port', '0'], {
       cwd: repositoryRoot,
       env: {
-        ...process.env,
         AUTOHAND_HOME: join(root, 'autohand-home'),
         AUTOHAND_SQUAD_APP_STATE_DIR: appStateDir,
         AUTOHAND_SQUAD_HOME: join(root, 'squad-home'),

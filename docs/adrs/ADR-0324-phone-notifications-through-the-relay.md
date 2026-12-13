@@ -223,3 +223,8 @@ first unlock, or sending Watch answers through a Watch app of its own
 - The first version of the migration split on `;` inside a SQL comment and
   failed in Miniflare ("SQL code did not contain a statement"); migration
   comments here must not contain semicolons.
+
+
+## Match reply notifications to the sending phone's receipt
+
+A paired phone can send twice while a member also works on a desktop turn. In the notifier regression, the old member-wide watch sent the desktop turn’s preview and consumed both awaited replies. Register the device, member and request before dispatch. The queue’s terminal event settles only that receipt. Duplicate or unrelated completions leave other watches intact. The in-memory watch still ends if the host restarts. The durable conversation remains readable after reconnecting. The push test opens the sealed payloads and compares both previews.

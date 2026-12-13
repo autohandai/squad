@@ -110,15 +110,23 @@ in one place. Direct messages stay available for one-to-one work.
   deployment). The teammate starts in the same folder. A delegated review
   keeps the original task and returns its verdict to the conversation that
   asked for it; the asking member stays active until its handoffs come back.
-  Depth is capped at two hops for delegation and three hops per channel
-  thread, and a reply is never relayed back to the member who just spoke.
-  Every `@mention` dispatches immediately, so ordered work mentions only the
-  next teammate.
+  Delegation is capped at two hops and channel relays at three. To send
+  a review back, name the asker explicitly, for example `@Tūī`. A member's
+  `@here` and self-mentions do not start more work.
+- **Returning to an earlier review.** A new thread includes recent published
+  messages from the same channel. A member can look up more with
+  `squad_channel_messages` using the channel ID, name or `#name`. If names
+  collide, use the ID. The member must belong to the channel.
 - **Members can propose channels.** A member may ask to create a channel. Its
   `squad_create_channel` permission decides: ask shows an approval row, allow
   creates it, block refuses.
 - **Channel projects.** Channel settings list the folders the channel works
   in. Mention one as `@project-name` to scope a message to that folder.
+- **Run a command.** In the channel composer, type `!pwd` for the first
+  project or `!@Roster pwd` for the project named Roster. Check the folder
+  above the composer before pressing Enter. The command runs on the computer
+  hosting Squad. Everyone in the channel can see the command and its output.
+  Keep secrets out of both. Members receive no task from a command.
 - **Auto mode** (self-judge) is off by default, so members ask before
   irreversible actions unless a channel turns it on.
 - **Retries.** Handoffs retry from a checkpoint by default
@@ -128,9 +136,8 @@ in one place. Direct messages stay available for one-to-one work.
   check the saved evidence before retrying. A busy member declines extra
   handoffs until its current request finishes.
 
-Channel state is stored locally in `~/.autohand/squad/channels.json` and
-survives restarts. Execution coordination needs Squad to stay open: saved
-tasks are not continued in the background on their own.
+The selected Squad's [local service saves channels and conversations](storage-and-recovery.md).
+Keep the service running to coordinate work.
 
 ## Memory, skills and routines
 
@@ -177,7 +184,8 @@ picture. New members get a bird nobody on the team has yet.
 ## Menu bar and Quick Chat
 
 On the Mac, Squad lives in the menu bar as well as in its window. Closing the
-window keeps your squad running; Quit stops the services.
+window keeps your squad running. Quit stops the services. Right-click the
+menu bar icon to read the member list. Updates appear on the next opening.
 
 The menu shows your squad first: one small hexagon per member, anything
 waiting on you (a question or an approval, which opens that chat), and up to

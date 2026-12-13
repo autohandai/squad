@@ -25,7 +25,7 @@ try{
  await file(join(web,'package.json'),JSON.stringify({type:'module'}));
  await cp(new URL('../src/lib/',import.meta.url),join(web,'src/lib'),{recursive:true});
  // The route and the server modules it imports (the change signal, ADR-0322).
- for(const name of ['routes/workflows.route.mjs','changes.mjs','events.mjs'])await file(join(web,'server',name),await readFile(new URL(`../server/${name}`,import.meta.url),'utf8'));
+ for(const name of ['routes/workflows.route.mjs','changes.mjs','events.mjs','check-switches.mjs'])await file(join(web,'server',name),await readFile(new URL(`../server/${name}`,import.meta.url),'utf8'));
  for(const name of ['@autohandai/agent-sdk/package.json','@autohandai/agent-sdk/dist/index.js','toml/package.json','yaml/package.json'])await file(join(root,'node_modules',name));
  for(const name of ['yaml','zod'])await cp(new URL(`../node_modules/${name}/`,import.meta.url),join(root,'node_modules',name),{recursive:true,dereference:true});
  await cp(new URL('../packages/squad-portable/',import.meta.url),join(root,'packages/squad-portable'),{recursive:true});

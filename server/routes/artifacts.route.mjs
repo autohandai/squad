@@ -17,8 +17,9 @@ export async function handle(req, res, url, ctx) {
     if (action === 'products') { ctx.json(res, 200, { success: true, data: { preview: await ctx.artifacts.previewProducts(id) } }); return true; }
     if (!action) { ctx.json(res, 200, { success: true, data: await ctx.artifacts.get(id) }); return true; }
     const { record, bytes } = await ctx.artifacts.content(id);
-    // srcdoc does not inherit response headers. Keep its resource policy
-    // first in the document, while downloads retain the exact saved bytes.
+    // Also in the document, so a saved copy opened elsewhere keeps its policy;
+    // downloads retain the exact saved bytes. The preview frames this response
+    // by URL: a srcdoc would inherit the page's own policy and run no script.
     const metaPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; media-src data: blob:; base-uri 'none'; form-action 'none'";
     const body = action === 'content' && record.kind === 'html' ? Buffer.concat([Buffer.from(`<!doctype html><meta http-equiv="Content-Security-Policy" content="${metaPolicy}">`), bytes]) : bytes;
     const filename = encodeURIComponent(record.filename).replace(/['()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);

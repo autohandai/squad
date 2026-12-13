@@ -8,7 +8,7 @@ const artifact='.codex-artifacts/chat-latency-20261028';
 await mkdir(artifact,{recursive:true});
 const bridge=await startBridge();let browser;
 try {
- const member={...initialAgents[0],id:'chat-progress-fixture',name:'Eva',workspace:bridge.directory,projects:[{path:bridge.directory}]};
+ const member={...initialAgents[0],id:'chat-progress-fixture',name:'Eva',workspace:bridge.project,projects:[{path:bridge.project}]};
  const start='2026-10-28T03:41:11.000Z',end='2026-10-28T03:41:53.000Z';
  const events=[
   {type:'status',status:'session_peer_joined',label:'session peer joined',timestamp:start},

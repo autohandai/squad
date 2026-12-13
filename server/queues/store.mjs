@@ -5,8 +5,9 @@
 // An item is one message the person sent while the member was busy. The
 // dispatcher (./dispatcher.mjs) runs items strictly in order, one at a time,
 // as bridge-owned turns. Restart recovery mirrors ADR-0066: a running item is
-// marked failed with the interruption explanation, nothing is re-sent, and the
-// member's queue stays paused until the person resumes it.
+// marked failed with the interruption explanation and is never re-sent, and that
+// member's queue stays paused until the person resumes it. Messages the person
+// typed that never started run when the bridge is back (ADR-0300).
 
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -15,8 +16,21 @@ import { readPersistentJson, writePersistentJson } from "../persistent-json.mjs"
 import { noteChange } from "../changes.mjs";
 
 export const QUEUE_STATUSES = ["queued", "running", "done", "failed", "cancelled"];
+// The only moves an item makes (ADR-0295). done, failed and cancelled are
+// final: a late result never rewrites a cancelled item.
+const QUEUE_MOVES = { queued: ["running", "failed", "cancelled"], running: ["done", "failed", "cancelled"], done: [], failed: [], cancelled: [] };
+export function canMoveQueueItem(from, to) { return Boolean(QUEUE_MOVES[from]?.includes(to)); }
+const isFinished = (status) => QUEUE_MOVES[status]?.length === 0;
+// Finished items stay for the conversation and for receipt dedupe, but not
+// forever: 30 days (the phone receipt window, ADR-0294) and 200 per member.
+const FINISHED_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const FINISHED_KEEP_PER_MEMBER = 200;
+const PROGRESS_SAVE_MS = 1000;
 export const RESTART_REASON = "This follow-up was interrupted when Squad restarted. No final update was received. Queue it again to continue.";
 export const RESTART_PAUSE_REASON = "The bridge restarted. Resume the queue when you are ready to continue.";
+/** A follow-up waiting longer than this across a restart asks before it runs (ADR-0300). */
+export const STALE_QUEUE_MS = 24 * 60 * 60 * 1000;
+export const STALE_PAUSE_REASON = "A follow-up here waited more than a day while Squad was closed. Resume the queue to run it.";
 export const STOP_PAUSE_REASON = "Stopped by you. Resume the queue to continue.";
 export const BREAK_PAUSE_REASON = "Member is on a break. End the break, then resume the queue.";
 const MAX_TEXT = 60_000;
@@ -58,6 +72,9 @@ export class QueueStore {
     this.now = now;
     this.items = new Map();
     this.members = new Map();
+    // Only a new request from the paired phone can enter a restart-held queue.
+    // Reloading or replaying a receipt never grants that request another turn.
+    this.freshPhoneMessages = new WeakMap();
     this.context = new Map();
     this.writing = Promise.resolve();
     this.ready = this.load();
@@ -83,19 +100,52 @@ export class QueueStore {
       if (!memberId || !record || typeof record !== "object") continue;
       this.members.set(memberId, { paused: Boolean(record.paused), pauseReason: String(record.pauseReason || ""), updatedAt: String(record.updatedAt || "") });
     }
-    // A waiting automatic retry (ADR-0274) is not work a person queued, so it
-    // does not pause the member after a restart.
-    for (const memberId of new Set([...interrupted, ...[...this.items.values()].filter((item) => item.status === "queued" && !item.automaticRetry).map((item) => item.memberId)])) {
+    // Follow-ups the person typed that never started run when the computer is
+    // back (ADR-0300). A member waits for a person when a turn was interrupted,
+    // so what waits behind it isn't built on half-done work; when anything
+    // waiting was not typed by the person (an automation, another member, an
+    // assigned task); or when one has waited so long its words may be out of
+    // date. A waiting automatic retry (ADR-0274) is not work a person queued.
+    const waiting = [...this.items.values()].filter((item) => item.status === "queued" && !item.automaticRetry);
+    const untyped = new Set(waiting.filter((item) => !item.typedByPerson || item.workTaskId).map((item) => item.memberId));
+    const stale = new Set(waiting.filter((item) => this.now() - Date.parse(item.createdAt) > STALE_QUEUE_MS).map((item) => item.memberId));
+    for (const memberId of new Set([...interrupted, ...untyped, ...stale])) {
       const member = this.members.get(memberId) || { paused: false, pauseReason: "", updatedAt: "" };
-      if (!member.paused || member.pauseReason !== RESTART_PAUSE_REASON) {
-        this.members.set(memberId, { paused: true, pauseReason: RESTART_PAUSE_REASON, updatedAt: this.at() }); changed = true;
+      if (!member.paused) {
+        this.members.set(memberId, { paused: true, pauseReason: interrupted.has(memberId) || untyped.has(memberId) ? RESTART_PAUSE_REASON : STALE_PAUSE_REASON, updatedAt: this.at() }); changed = true;
       }
     }
     for (const [memberId, record] of Object.entries(saved.context || {})) if (memberId && record && typeof record === "object") this.context.set(memberId, record);
     if (changed) await this.save();
   }
 
+  /** Drops finished items past their age or their member's count, oldest first. */
+  prune() {
+    const cutoff = this.now() - FINISHED_KEEP_MS;
+    const finishedAt = (item) => Date.parse(item.finishedAt || item.updatedAt) || 0;
+    const byMember = new Map();
+    for (const item of this.items.values()) {
+      if (!isFinished(item.status)) continue;
+      if (finishedAt(item) < cutoff) { this.items.delete(item.id); continue; }
+      byMember.set(item.memberId, [...(byMember.get(item.memberId) || []), item]);
+    }
+    for (const finished of byMember.values()) {
+      if (finished.length <= FINISHED_KEEP_PER_MEMBER) continue;
+      finished.sort((a, b) => finishedAt(a) - finishedAt(b));
+      for (const item of finished.slice(0, finished.length - FINISHED_KEEP_PER_MEMBER)) this.items.delete(item.id);
+    }
+  }
+
+  /** A save soon, for changes that come in bursts (progress events). */
+  saveSoon() {
+    if (this.soon) return;
+    this.soon = setTimeout(() => { this.soon = null; this.save().catch(() => {}); }, PROGRESS_SAVE_MS);
+    this.soon.unref?.();
+  }
+
   save() {
+    if (this.soon) { clearTimeout(this.soon); this.soon = null; }
+    this.prune();
     const snapshot = {
       version: 1,
       items: structuredClone([...this.items.values()]),
@@ -123,7 +173,10 @@ export class QueueStore {
     const queues = {};
     for (const id of ids) {
       const state = this.memberState(id);
-      queues[id] = { memberId: id, paused: state.paused, pauseReason: state.pauseReason, updatedAt: state.updatedAt, items: this.itemsFor(id).map(publicItem) };
+      queues[id] = { memberId: id, paused: state.paused, pauseReason: state.pauseReason, updatedAt: state.updatedAt, items: this.itemsFor(id).map(item => ({
+        ...publicItem(item),
+        ...(item.status === "queued" ? { pauseReason: this.pauseReasonFor(item) } : {}),
+      })) };
     }
     return queues;
   }
@@ -135,7 +188,7 @@ export class QueueStore {
     return item;
   }
 
-  async enqueue(payload) {
+  async enqueue(payload, { phoneMessage = false } = {}) {
     await this.ready;
     const memberId = idOf(payload.agentId || payload.agent?.id || payload.memberId);
     const text = String(payload.text ?? payload.prompt ?? "").trim().slice(0, MAX_TEXT);
@@ -158,7 +211,7 @@ export class QueueStore {
     }
     const at = this.at();
     const item = {
-      id: randomUUID(), memberId, ...(workTaskId ? { workTaskId } : {}), ...(clientRequestId ? { clientRequestId } : {}), workspace: String(payload.workspace || ""), text,
+      id: randomUUID(), memberId, ...(workTaskId ? { workTaskId } : {}), ...(clientRequestId ? { clientRequestId } : {}), ...(payload.typedBy === "person" ? { typedByPerson: true } : {}), workspace: String(payload.workspace || ""), text,
       attachments: attachmentReferences(payload.attachments), status: "queued",
       createdAt: at, updatedAt: at, startedAt: null, finishedAt: null, reply: "", error: "", progress: null,
       launch: privateLaunch(payload),
@@ -169,6 +222,8 @@ export class QueueStore {
       ...(Number.isFinite(Date.parse(payload.notBefore)) ? { notBefore: new Date(payload.notBefore).toISOString() } : {}),
       ...(payload.retryOfRunId ? { retryOfRunId: String(payload.retryOfRunId).slice(0, 120), automaticRetry: payload.automaticRetry === true } : {}),
     };
+    // A stop or pause after admission must still hold this item.
+    if (phoneMessage) this.freshPhoneMessages.set(item, this.members.get(memberId));
     this.items.set(item.id, item);
     try { await this.save(); } catch (error) { this.items.delete(item.id); throw error; }
     return publicItem(item);
@@ -236,6 +291,19 @@ export class QueueStore {
     return cleared;
   }
 
+  pauseReasonFor(item) {
+    const state = this.memberState(item.memberId);
+    if (!state.paused) return "";
+    const holdsEarlierWork = state.pauseReason === RESTART_PAUSE_REASON || state.pauseReason === STOP_PAUSE_REASON;
+    if (holdsEarlierWork && this.freshPhoneMessages.get(item) === state) return "";
+    return state.pauseReason || "Paused by you.";
+  }
+
+  nextRunnable(memberId, now = Date.now()) {
+    return this.itemsFor(memberId).find(item => item.status === "queued" &&
+      !(Date.parse(item.notBefore) > now) && !this.pauseReasonFor(item)) || null;
+  }
+
   nextQueued(memberId, now = Date.now()) {
     return this.itemsFor(memberId).find((item) => item.status === "queued" && !(Date.parse(item.notBefore) > now)) || null;
   }
@@ -244,7 +312,10 @@ export class QueueStore {
     return this.itemsFor(memberId).find((item) => item.status === "running") || null;
   }
 
+  /** Moves an item; a move the table doesn't allow, or any change to a finished item, is ignored. */
   async transition(item, patch) {
+    const to = patch.status ?? item.status;
+    if (isFinished(item.status) || (to !== item.status && !canMoveQueueItem(item.status, to))) return item;
     Object.assign(item, patch, { updatedAt: this.at() });
     await this.save();
     return item;

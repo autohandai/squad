@@ -15,7 +15,10 @@ import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, 
 import { createPhoneMarketplace } from './marketplace.mjs';
 import { memberActivity } from '../member-activity.mjs';
 import { jobTurns, latestJobResults, phoneJob, scheduleFromPhone } from './jobs.mjs';
+import { phoneHistory } from './history.mjs';
 import { withPhoneWords } from '../memory/owner-turn.mjs';
+import { FILES_PER_MESSAGE, LIMITS as ATTACHMENT_LIMITS, createUploadStore } from './uploads.mjs';
+import { ATTACHMENT_ID, attachmentOnlyPrompt } from '../../src/lib/attachments.js';
 
 const AVATAR_BYTES = 512 * 1024;
 const PICTURE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
@@ -28,6 +31,12 @@ export function phoneAvatar(avatar) {
 }
 const groupID = z.object({ groupID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/) });
 const messageStatus = status => status === 'loading' || status === 'queued' || status === 'running' ? 'loading' : status === 'error' || status === 'failed' ? 'error' : 'complete';
+/** What the phone shows of a stored attachment: never a path on this computer. */
+const phoneAttachment = file => ({ id: String(file.id), name: String(file.name || 'file').slice(0, 180), mime: String(file.mime || ''), kind: file.kind === 'image' ? 'image' : 'file', size: Number(file.size) || 0 });
+const phoneAttachments = list => (Array.isArray(list) ? list : []).filter(file => ATTACHMENT_ID.test(file?.id || '')).slice(0, 20).map(phoneAttachment);
+/** `message` and `group.message` take text, attachments or both (Squad ADR-0325). */
+const withAttachments = schema => schema.extend({ text: z.string().trim().max(20000).default(''), attachments: z.array(z.string().regex(ATTACHMENT_ID)).max(FILES_PER_MESSAGE).optional() }).strict()
+  .refine(input => input.text.length > 0 || input.attachments?.length, { message: 'Write a message or attach a file.' });
 const clip = (text, limit) => { const value = String(text || '').replace(/\s+/g, ' ').trim(); return value.length > limit ? `${value.slice(0, limit - 1)}…` : value; };
 
 // The zone a job runs in when the phone sends none: this computer's.
@@ -50,9 +59,18 @@ function phoneProfile(id, profile, context, avatar = '') {
   };
 }
 /** The phone uses the same roster, transcripts and durable queue as MCP/CLI. */
-export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), artifacts, assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null, enqueue = null, log = message => console.warn(message) }) {
+export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, preferences = () => ({ confirmPhoneAdds: true }), origin, computerID, version, computerName = hostname(), artifacts, assignTask, announcements, rootDir = '', cards = null, emit = () => {}, activity = memberActivity, activityPush = () => null, directory = '', enqueue = null, log = message => console.warn(message) }) {
   let directFailed = false;
-  const bridge = createBridgeClient(origin), tools = createTools(bridge);
+  const bridge = createBridgeClient(origin, { headers: brokerHeaders() }), tools = createTools(bridge);
+  // Photos and files from the phone, kept in the desktop's attachment store
+  // (Squad ADR-0325): the same file a member gets from the desktop's composer.
+  const uploads = directory ? createUploadStore({ directory, store: (bytes, name, mime) => bridge.upload('/api/attachments', bytes, mime, { 'x-file-name': encodeURIComponent(name) }) }) : null;
+  /** The phone's own uploads named by a message, as the references a queue item or run carries. */
+  async function attached(deviceID, ids = []) {
+    if (!ids.length) return [];
+    if (!uploads) throw Error('This action is unavailable from a phone.');
+    return (await uploads.owned(deviceID, [...new Set(ids)])).map(file => ({ id: file.id, name: file.name, mime: file.mime, kind: file.kind, size: file.size }));
+  }
   // The marketplace (contract 0.5, ADR-0256): reads through this computer,
   // an Add the Squad window carries out.
   const marketplace = createPhoneMarketplace({ bridge, cards, emit, confirmOnComputer: () => preferences().confirmPhoneAdds !== false,
@@ -251,12 +269,12 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
       harnessCatalog(), bridge.get(`/api/members/${encodeURIComponent(id)}/model-routing`).catch(() => null)]);
     const harness = normalizeHarnessAssignment(profile.harness);
     const configuration = normalizeModelRouting(routing?.configuration ?? profile.modelRouting);
-    const using = engineInUse({ agent: { harness: profile.harness, modelRouting: configuration }, routing: configuration, health: routing?.health || {}, harnesses });
+    const using = engineInUse({ agent: { harness: profile.harness, modelRouting: configuration, permissions: profile.permissions, workspace: profile.workspace, projects: profile.projects }, routing: configuration, health: routing?.health || {}, harnesses });
     return { memberID: id, revision: Number(profile.revision) || 0, harness: harness.id, label: harnessLabel(harness.id), model: harness.model, effort: harness.effort,
       engines: harnesses.map(phoneEngine), fallbacks: configuration.fallbacks.map(route => ({ harness: route.harness.id, label: harnessLabel(route.harness.id), model: route.harness.model || '' })),
       engine: phoneEngineStatus(using), canEdit: Boolean(context?.canWrite), ...extra };
   }
-  async function execute(command, parameters, { deviceID, requestID }) {
+  async function execute(command, parameters, { deviceID, requestID, effects = { begin() {}, refused() {} } }) {
       if (command === 'snapshot') {
         z.object({}).strict().parse(parameters);
         const [{ members }, remotes, context, channels, status, settings] = await Promise.all([tools.list_members(), bridge.get('/api/remote/members'), bridge.get('/api/ownership/context'), bridge.get('/api/channels').catch(() => null), bridge.get('/api/status/snapshot').catch(() => null), bridge.get('/api/system/settings').catch(() => null)]);
@@ -291,7 +309,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const jobResults = latestJobResults((await bridge.get('/api/routines').catch(() => null))?.routines || []);
         for (const [id, result] of jobResults) if (!lastTurns.get(id) || String(result.at) > String(lastTurns.get(id))) lastTurns.set(id, result.at);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'dream-words', 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', ...(cards ? ['questions', 'watch'] : [])],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'dream-words', 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', 'queues', 'mailbox', ...(cards ? ['questions', 'watch'] : []), ...(uploads ? ['attachments'] : [])],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
@@ -299,7 +317,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
               harness: typeof row.harness === 'string' ? row.harness : row.harness?.id || '',
               executionMode: remote ? 'remoteComputer' : 'workspace', computerName: remote?.label || computerName,
               workspace: remote?.workspace || row.lastWorkspace || '', ...(engines.get(row.id) ? { engine: engines.get(row.id) } : {}), ...(activity.forPhone(row.id, deviceID) ? { activity: activity.forPhone(row.id, deviceID) } : {}), ...(previews.get(row.id) ? { lastMessage: previews.get(row.id) } : {}), ...(avatars.has(row.id) ? { avatar: avatars.get(row.id) } : {}), ...(voices.get(row.id) ? { voice: voices.get(row.id) } : {}), ...(lastTurns.get(row.id) ? { lastMessageAt: lastTurns.get(row.id) } : {}), ...(jobResults.has(row.id) ? { latestJob: jobResults.get(row.id) } : {}) };
-          }), ...(channels ? { groups } : {}), ...(avatarStyle ? { appearance: { avatarStyle } } : {}) };
+          }), ...(channels ? { groups } : {}), ...(avatarStyle ? { appearance: { avatarStyle } } : {}), ...(uploads ? { attachmentLimits: ATTACHMENT_LIMITS } : {}) };
       }
       // A Live Activity's push token (contract 0.19, ADR-0329): kept by the
       // relay, so this computer can update the activity while Squad is closed.
@@ -313,10 +331,13 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         // send it and see what they always saw.
         const { memberID: id, jobs: withJobs = false } = memberID.extend({ jobs: z.boolean().optional() }).strict().parse(parameters);
         const recipient = await member(id);
-        const transcript = await tools.get_conversation({ member_id: id, limit: 30 });
-        const messages = transcript.messages || [];
+        const state = await readHistory?.(id) || {};
+        const transcript = await tools.get_conversation({ member_id: id, limit: 60, since: state.conversationStartedAt || '' });
+        const { messages, turns, acknowledgedRequests } = phoneHistory({
+          member: { ...recipient, conversationStartedAt: state.conversationStartedAt },
+          attachmentsForPhone: phoneAttachments, saved: state.saved, incoming: transcript.messages, queue: state.queue, deviceID,
+        });
         const byTurn = await cardsFor(id, recipient.name || id, messages);
-        const turns = [];
         // Prefer links in the newest replies. Older messages may precede them in this page.
         const previewLinks = new Map();
         if (artifacts) for (const row of messages.toReversed()) {
@@ -325,42 +346,59 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           if (link) previewLinks.set(row.requestId, link[1]);
           if (previewLinks.size >= 4) break;
         }
-        for (const message of messages) {
-          if (message.role !== 'user') continue;
-          const reply = messages.find(row => row.requestId === message.requestId && row.role === 'agent');
-          const attached = byTurn.get(message.requestId);
-          const linkedArtifact = previewLinks.get(message.requestId);
-          const productPreview = linkedArtifact
-            ? await artifacts.previewProducts(linkedArtifact, { memberId: id }).catch(() => null) : null;
-          turns.push({ id: message.requestId, prompt: message.body || '', reply: reply?.body || '', ...(productPreview ? { productPreview } : {}), status: reply?.status || 'queued', error: '', ...(withJobs ? { at: message.startedAt || '' } : {}), ...(attached?.length ? { cards: attached } : {}) });
+        for (const turn of turns) {
+          const attached = byTurn.get(turn.id);
+          if (attached?.length) turn.cards = attached;
+          const artifact = previewLinks.get(turn.id);
+          if (artifact) {
+            const preview = await artifacts.previewProducts(artifact, { memberId: id }).catch(() => null);
+            if (preview) turn.productPreview = preview;
+          }
         }
-        if (!withJobs) return { turns };
+        const queue = state.queue || await bridge.get(`/api/queues/${encodeURIComponent(id)}`).catch(() => null);
+        const receipts = {
+          ...(state.queue ? { acknowledgedRequests } : {}),
+          ...(queue?.paused ? { queue: { paused: true, reason: clip(queue.pauseReason, 300), waiting: (queue.items || []).filter(item => item.status === 'queued').length } } : {}),
+        };
+        if (!withJobs) return { turns, ...receipts };
         const routines = (await bridge.get(`/api/routines?memberId=${encodeURIComponent(id)}`).catch(() => null))?.routines || [];
-        const oldest = turns.length === 30 ? turns[0].at : '';
-        const results = jobTurns(routines, id).filter(turn => !oldest || String(turn.at) >= oldest);
-        return { turns: [...turns, ...results].sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))) };
+        const results = jobTurns(routines, id, { since: state.conversationStartedAt });
+        const savedJobIds = new Set(results.map(turn => `automation-result-${turn.job.runID}`));
+        return { turns: [...turns.filter(turn => !savedJobIds.has(turn.id)), ...results]
+          .sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-60), ...receipts };
+      }
+      // Lets a paused member's accepted messages run (contract 0.16, ADR-0300).
+      if (command === 'queue.resume') {
+        const { memberID: id } = memberID.strict().parse(parameters);
+        const context = await bridge.get('/api/ownership/context');
+        if (!context?.canWrite) throw Error('This Squad is read-only here; resume the queue on the computer.');
+        await member(id);
+        const queue = await bridge.post(`/api/queues/${encodeURIComponent(id)}/resume`, {});
+        return { memberID: id, paused: Boolean(queue.paused) };
       }
       if (command === 'message') {
         // `typed` (contract 0.18, capability dream-words): the phone typed this
         // message itself, and `pasted` is what it pasted. Shared or forwarded
         // text comes without it and teaches no dream (ADR-0293).
-        const { memberID: id, text, typed } = memberID.extend({ text: z.string().trim().min(1).max(20000), typed: z.object({ pasted: z.array(z.string().max(20000)).max(20) }).strict().optional() }).strict().parse(parameters);
+        const { memberID: id, text: caption, attachments: ids, typed } = withAttachments(memberID.extend({ typed: z.object({ pasted: z.array(z.string().max(20000)).max(20) }).strict().optional() })).parse(parameters);
         const recipient = await member(id);
         await requireLocalExecution(id);
         if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
+        const files = await attached(deviceID, ids);
+        const text = caption || attachmentOnlyPrompt(files);
         // The turn that answers this is this phone's: its lock screen follows
         // it (0.19). Said before the queue takes it, which can start the turn at once.
         activity.expect(id, deviceID);
-        const body = { text, workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` };
-        // A typed message is queued in process; if that fails for any reason it
+        const body = { text, typedBy: 'person', ...(files.length ? { attachments: files } : {}), workspace: recipient.lastWorkspace, clientRequestId: `mobile_${deviceID}_${requestID}` };
+        // Paired DMs are admitted in process. If that path fails the message
         // still goes, over HTTP and untyped (teaching nothing), and the bridge
         // says so once. A half-done direct enqueue is safe: the same receipt
         // id makes the store return the item it already holds.
         let item = null;
-        if (typed && enqueue) {
-          try { item = await enqueue(id, withPhoneWords(body, text, typed.pasted)); }
-          catch (error) {
-            if (!directFailed) { directFailed = true; log(`Phone messages are being queued without their typed words: ${String(error?.message || error).slice(0, 200)}`); }
+        if (enqueue) {
+          try { item = await enqueue(id, typed && caption ? withPhoneWords(body, text, typed.pasted) : body); }
+          catch {
+            if (!directFailed) { directFailed = true; log("Phone delivery fell back to the HTTP queue. No typed words were attached."); }
           }
         }
         item ||= await bridge.post(`/api/queues/${encodeURIComponent(id)}/items`, body).catch(failure => { activity.unexpect(id, deviceID); throw failure; });
@@ -414,13 +452,16 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         if (!groupsOf(state).some(group => group.id === id)) throw Error('This group chat is no longer on the computer.');
         return { messages: groupMessages(state, id).slice(-60).map(message => ({ id: message.id, role: message.role === 'user' ? 'person' : 'member',
           ...(message.role === 'user' ? {} : { memberID: message.agentId || '' }), authorName: message.role === 'user' ? 'You' : message.authorName || message.agentId || 'Member',
-          body: String(message.body || '').slice(0, 20000), status: messageStatus(message.status), createdAt: message.createdAt || '' })) };
+          body: String(message.body || '').slice(0, 20000), status: messageStatus(message.status), createdAt: message.createdAt || '',
+          ...(phoneAttachments(message.attachments).length ? { attachments: phoneAttachments(message.attachments) } : {}) })) };
       }
       if (command === 'group.message') {
-        const { groupID: id, text } = groupID.extend({ text: z.string().trim().min(1).max(20000) }).strict().parse(parameters);
+        const { groupID: id, text: typed, attachments: ids } = withAttachments(groupID).parse(parameters);
         const state = await bridge.get('/api/channels');
         const group = groupsOf(state).find(item => item.id === id);
         if (!group) throw Error('This group chat is no longer on the computer.');
+        const files = await attached(deviceID, ids);
+        const text = typed || attachmentOnlyPrompt(files);
         const { members } = await tools.list_members();
         const roster = members.filter(row => group.memberIds.includes(row.id));
         // Who answers, by the desktop's rules (ADR-0108): mentions and @here
@@ -436,9 +477,11 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const remotes = await bridge.get('/api/remote/members').catch(() => []);
         const remoteIds = new Set((Array.isArray(remotes) ? remotes : remotes?.members || []).map(row => row.memberId));
         const messageID = `mobile-${randomUUID()}`, threadId = `thread-${randomUUID()}`, at = new Date().toISOString();
+        // From here the post exists; a throw after this must not repost it on Retry (ADR-0294 amendment).
+        effects.begin();
         await bridge.put('/api/channels/sync', {
           threads: [{ id: threadId, channelId: id, parentMessageId: messageID, title: text.slice(0, 160), creatorId: 'person', memberIds: recipients, createdAt: at, updatedAt: at }],
-          messages: { [id]: [{ id: messageID, role: 'user', body: text, authorName: 'You', threadId, targetMemberIds: recipients, status: 'complete', createdAt: at, updatedAt: at }] },
+          messages: { [id]: [{ id: messageID, role: 'user', body: text, authorName: 'You', threadId, targetMemberIds: recipients, status: 'complete', createdAt: at, updatedAt: at, ...(files.length ? { attachments: files } : {}) }] },
         });
         const deliveries = await Promise.all(recipients.map(async memberId => {
           if (remoteIds.has(memberId)) return { memberID: memberId, status: 'skipped', reason: 'Runs on another computer.' };
@@ -446,7 +489,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
           const workspace = (await bridge.get(`/api/control-plane/members/${encodeURIComponent(memberId)}`).catch(() => null))?.workspace || row?.lastWorkspace || '';
           if (!workspace) return { memberID: memberId, status: 'skipped', reason: 'Choose this member’s workspace in Squad on your computer first.' };
           try {
-            const run = await bridge.post('/api/runs', { agentId: memberId, prompt: text, workspace, title: text.slice(0, 120), channel: { channelId: id, channelName: group.name, threadId, parentMessageId: messageID, operatorReply: true } });
+            const run = await bridge.post('/api/runs', { agentId: memberId, prompt: text, workspace, title: text.slice(0, 120), ...(files.length ? { attachments: files.map(file => file.id) } : {}), channel: { channelId: id, channelName: group.name, threadId, parentMessageId: messageID, operatorReply: true } });
             return { memberID: memberId, status: run.status === 'running' ? 'running' : 'queued' };
           } catch (failure) { return { memberID: memberId, status: 'failed', reason: String(failure.message || failure) }; }
         }));
@@ -454,6 +497,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
       }
       if (command === 'card.act' && cards) {
         const { cardID, action } = z.object({ cardID: z.string().min(3).max(300), action: z.string().regex(/^[a-z_]{1,40}$/) }).strict().parse(parameters);
+        effects.begin();
         return { card: await decide(cardID, action) };
       }
       // The person's answer to a member's question (contract 0.20): the same
@@ -461,6 +505,7 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
       // retry is answered from the receipt and the member hears it once.
       if (command === 'question.answer' && cards) {
         const { questionID, answer } = z.object({ questionID: z.string().regex(/^ask-[A-Za-z0-9-]{1,80}$/), answer: z.string().trim().min(1).max(4000) }).strict().parse(parameters);
+        effects.begin();
         try { await bridge.post('/api/chat/question', { requestId: questionID, answer }); }
         catch (failure) { return { answered: false, reason: String(failure.message || 'This question is no longer waiting.').slice(0, 300) }; }
         return { answered: true };
@@ -570,6 +615,11 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const { linked } = await bridge.post('/api/onboarding/link', { installId });
         return { linked: linked === true };
       }
+      // Photos and files, in 64 KiB sealed chunks (contract 0.17, ADR-0325). Not
+      // receipt-protected: each step is idempotent by the phone's upload id.
+      if (command === 'attachment.begin' && uploads) return uploads.begin(deviceID, parameters);
+      if (command === 'attachment.chunk' && uploads) return uploads.chunk(deviceID, parameters);
+      if (command === 'attachment.finish' && uploads) return uploads.finish(deviceID, parameters);
       // Scheduled jobs (contract 0.16, ADR-0326): the member's routines.
       if (command === 'jobs') {
         const { memberID: id } = memberID.strict().parse(parameters);
@@ -592,11 +642,13 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         const schedule = input.schedule === undefined ? undefined : scheduleFromPhone(input.schedule, { fallbackTimeZone: existing?.schedule?.timeZone || macTimeZone() });
         if (existing) {
           const patch = { ...(input.title ? { title: input.title } : {}), ...(input.instructions ? { instructions: input.instructions } : {}), ...(schedule ? { schedule, trigger: 'schedule' } : {}), ...(input.enabled === undefined ? {} : { enabled: input.enabled }) };
+          effects.begin();
           return { job: phoneJob(await bridge.put(`/api/routines/${encodeURIComponent(existing.id)}`, patch)) };
         }
         if (!input.title || !input.instructions || !schedule) throw Error('A new job needs a name, what to do, and when.');
         await requireLocalExecution(recipient.id);
         if (!recipient.lastWorkspace) throw Error('Choose this member’s workspace in Squad on your computer first.');
+        effects.begin();
         const created = await bridge.post('/api/routines', { memberId: recipient.id, title: input.title, instructions: input.instructions, workspace: recipient.lastWorkspace, schedule, trigger: 'schedule', enabled: input.enabled !== false, timeZone: schedule.timeZone });
         return { job: phoneJob(created) };
       }
@@ -606,11 +658,12 @@ export function createMobileAdapter({ preferences = () => ({ confirmPhoneAdds: t
         await requireWritable();
         const existing = await bridge.get(`/api/routines/${encodeURIComponent(input.jobID)}`).catch(() => null);
         if (!existing || existing.memberId !== input.memberID) throw Error('This scheduled job is no longer on this computer.');
+        effects.begin();
         if (command === 'job.delete') { await bridge.delete(`/api/routines/${encodeURIComponent(existing.id)}`); return { deleted: true, jobID: existing.id }; }
         const started = await bridge.post(`/api/routines/${encodeURIComponent(existing.id)}/run`, {});
         return { job: phoneJob(started.routine) };
       }
-      if (marketplace.commands.includes(command)) return marketplace.execute(command, parameters, { deviceID, requestID });
+      if (marketplace.commands.includes(command)) return marketplace.execute(command, parameters, { deviceID, requestID, effects });
       throw Error('This action is unavailable from a phone.');
   }
   return {

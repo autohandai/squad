@@ -75,6 +75,12 @@ export function presenceFor(memberId, presenceMap, { bridgeReachable = true, mem
   return { state: override || "online", since: null, activeRuns: 0, sessionIdleMs: null };
 }
 
+/** A chat this window is still sending reads as working, unless the bridge is unreachable (Unknown wins). */
+export function sendingPresence(entry, sending) {
+  if (!sending || entry?.state === "unknown") return entry;
+  return { ...entry, state: "working" };
+}
+
 /** One sentence for tooltips: "Working · 2 runs" / "Idle for 4 min". */
 export function presenceDescription(entry, copy = {}, now = Date.now()) {
   const meta = presenceMeta(entry?.state, copy);

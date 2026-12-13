@@ -68,6 +68,7 @@ pub async fn squad_open_artifact_in_browser(
     let metadata: serde_json::Value = client
         .get(metadata)
         .header("x-squad-context", &context.generation)
+        .header("x-squad-owner", crate::owner_key::owner_header())
         .send()
         .await
         .map_err(|_| "The saved artifact is unavailable.")?

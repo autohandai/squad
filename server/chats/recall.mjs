@@ -3,9 +3,9 @@
 //
 // Sources, all already on the bridge:
 //   - the member's own previous chats (server/chats/store.mjs index digests)
-//   - other members' previous chats (same store, other member folders)
-//   - other members' latest replies (chat runs in the runs Map, which the
-//     app's live conversations do not reach the bridge in any other way)
+//   - other members' turns this member may know of (ADR-0316): in channels
+//     and groups it is in now, and messages it sent them. Never the owner's
+//     one-to-one chats with another member, live or saved
 //   - recent channel messages in channels this member belongs to
 //
 // The block is plain text under one heading with a character budget, so a
@@ -14,7 +14,7 @@
 import { redactSecrets } from "../control-plane/control-plane.mjs";
 
 export const RECALL_BUDGET_CHARS = 7000;
-export const RECALL_LIMITS = Object.freeze({ ownChats: 6, otherChats: 5, otherTurns: 5, channels: 3, messagesPerChannel: 4 });
+export const RECALL_LIMITS = Object.freeze({ ownChats: 6, otherTurns: 5, channels: 3, messagesPerChannel: 4 });
 export const RECALL_HEADING = "Earlier conversations";
 
 // A goal turn's prompt starts with the bridge's own instruction (goal-manager);
@@ -48,14 +48,14 @@ const byNewest = (key) => (a, b) => Date.parse(b?.[key] || 0) - Date.parse(a?.[k
 
 /**
  * Pure. `sources` is { memberId, memberName, members: [{id,name}], ownChats,
- * otherChats (summaries with memberId and digest), otherTurns (chat runs of
- * other members), channels: [{ id, name, memberIds }], messages: channel
+ * otherTurns (turns of other members this member may know of), channels:
+ * [{ id, name, memberIds }], messages: channel
  * messages }. Returns { text, counts }.
  */
 export function buildRecall(sources, { now = Date.now(), budget = RECALL_BUDGET_CHARS, limits = RECALL_LIMITS } = {}) {
   const nameOf = (id) => sources.members?.find((member) => member.id === id)?.name || id || "a member";
   const sections = [];
-  const counts = { ownChats: 0, otherChats: 0, otherTurns: 0, channels: 0 };
+  const counts = { ownChats: 0, otherTurns: 0, channels: 0 };
 
   const own = [...(sources.ownChats || [])].sort(byNewest("endedAt")).slice(0, limits.ownChats);
   if (own.length) {
@@ -65,13 +65,10 @@ export function buildRecall(sources, { now = Date.now(), budget = RECALL_BUDGET_
   }
 
   const otherTurns = [...(sources.otherTurns || [])].filter((run) => run.agentId && run.agentId !== sources.memberId && (run.reply || run.title)).sort(byNewest("finishedAt")).slice(0, limits.otherTurns);
-  const otherChats = [...(sources.otherChats || [])].filter((chat) => chat.memberId !== sources.memberId).sort(byNewest("endedAt")).slice(0, limits.otherChats);
-  if (otherTurns.length || otherChats.length) {
+  if (otherTurns.length) {
     counts.otherTurns = otherTurns.length;
-    counts.otherChats = otherChats.length;
-    sections.push(["What other members were asked recently:",
-      ...otherTurns.map((run) => `- ${nameOf(run.agentId)}, ${relativeAge(run.finishedAt || run.startedAt, now)}: asked "${clip(turnTitle(run.title), 120)}"${run.reply ? `, replied "${clip(run.reply, 160)}"` : ""}`),
-      ...otherChats.map((chat) => `- ${nameOf(chat.memberId)}, earlier chat ${relativeAge(chat.endedAt, now)}: "${clip(chat.title, 90)}"${chat.digest?.lastReply ? `, last reply "${clip(chat.digest.lastReply, 140)}"` : ""}`)].join("\n"));
+    sections.push(["Other members' recent turns in your channels, or answering you:",
+      ...otherTurns.map((run) => `- ${nameOf(run.agentId)}, ${relativeAge(run.finishedAt || run.startedAt, now)}: asked "${clip(turnTitle(run.title), 120)}"${run.reply ? `, replied "${clip(run.reply, 160)}"` : ""}`)].join("\n"));
   }
 
   const memberChannels = (sources.channels || []).filter((channel) => Array.isArray(channel.memberIds) && channel.memberIds.includes(sources.memberId));
@@ -102,15 +99,22 @@ export async function collectRecallSources({ memberId, store, runs, readChannels
     typeof readStatus === "function" ? readStatus().catch(() => null) : null,
   ]);
   const members = Array.isArray(status?.members) ? status.members.map((member) => ({ id: String(member.id || ""), name: String(member.name || "") })) : [];
-  const otherTurns = runs ? [...runs.values()].filter((run) => run && run.mode === "chat" && run.status === "completed" && run.agentId !== id).map((run) => ({ agentId: run.agentId, title: run.title, reply: run.reply, finishedAt: run.finishedAt, startedAt: run.startedAt })) : [];
+  const channels = Array.isArray(state?.channels) ? state.channels : [];
+  // ADR-0316: a turn in a channel or group is known to its members now, a
+  // member's message to another and the answer to those two. A turn whose
+  // origin isn't recorded, the owner's one-to-one chats included, is known to
+  // the member that ran it and nobody else.
+  const knows = (run) => run.channel?.channelId
+    ? channels.some((item) => item.id === run.channel.channelId && Array.isArray(item.memberIds) && item.memberIds.includes(id))
+    : Boolean(id) && run.teamMessage?.fromId === id;
+  const otherTurns = runs ? [...runs.values()].filter((run) => run && run.mode === "chat" && run.status === "completed" && run.agentId !== id && knows(run)).map((run) => ({ agentId: run.agentId, title: run.title, reply: run.reply, finishedAt: run.finishedAt, startedAt: run.startedAt })) : [];
   return {
     memberId: id,
     memberName: members.find((member) => member.id === id)?.name || id,
     members,
     ownChats: index.filter((chat) => chat.memberId === id),
-    otherChats: index.filter((chat) => chat.memberId !== id),
     otherTurns,
-    channels: Array.isArray(state?.channels) ? state.channels : [],
+    channels,
     messages: Array.isArray(state?.messages) ? state.messages : [],
   };
 }

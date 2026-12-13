@@ -43,11 +43,13 @@ async function usableRoot(root, home) {
   return real;
 }
 
+// --no-optional-locks: these run in the person's own repositories, and a
+// status killed by its timeout would otherwise leave their index.lock behind.
 async function gitCandidates(root) {
-  const inside = await run('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], 2000);
+  const inside = await run('git', ['--no-optional-locks', '-C', root, 'rev-parse', '--is-inside-work-tree'], 2000);
   if (inside.error || inside.stdout.trim() !== 'true') return null;
-  const top = (await run('git', ['-C', root, 'rev-parse', '--show-toplevel'], 2000)).stdout.trim();
-  const status = await run('git', ['-C', root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.'], 4000);
+  const top = (await run('git', ['--no-optional-locks', '-C', root, 'rev-parse', '--show-toplevel'], 2000)).stdout.trim();
+  const status = await run('git', ['--no-optional-locks', '-C', root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.'], 4000);
   if (status.error) return null;
   const paths = [];
   const parts = status.stdout.split('\0');

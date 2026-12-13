@@ -18,6 +18,8 @@
 // Pure, apart from the small shared pulse below; checked by
 // scripts/check-bridge-pace.mjs.
 
+import { isLiveRunStatus } from "./run-status.js";
+
 export const IDLE_POLL_MS = 30_000;
 
 /** The delay before a poll runs again. */
@@ -26,13 +28,11 @@ export function pollDelay(activeMs, { busy = false, live = false } = {}) {
   return Math.max(activeMs, IDLE_POLL_MS);
 }
 
-const LIVE_RUN_STATUSES = new Set(["queued", "running", "launching"]);
-
 /** Whether anything the window mirrors is in flight. */
 export function bridgeBusy({ presence = {}, runs = [], streams = 0, extra = false } = {}) {
   if (extra || streams > 0) return true;
   for (const entry of Object.values(presence || {})) if (entry?.state === "working" || entry?.activeRuns > 0) return true;
-  for (const run of Array.isArray(runs) ? runs : []) if (LIVE_RUN_STATUSES.has(String(run?.status || "").toLowerCase())) return true;
+  for (const run of Array.isArray(runs) ? runs : []) if (isLiveRunStatus(run?.status)) return true;
   return false;
 }
 

@@ -2,6 +2,8 @@
 
 Date: 2026-11-06
 
+The system-typography decision is replaced by [ADR-0315](ADR-0315-quick-chat-in-the-product-typeface.md).
+
 ## Context and evidence
 
 The Quick Chat screenshot showed reply paragraphs cut off at the panel edge.

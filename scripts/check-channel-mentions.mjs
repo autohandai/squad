@@ -84,3 +84,15 @@ assert.deepEqual(resolveChannelMentionTargets("@Eva look", channel, taken).targe
 assert.deepEqual(resolveMentions("@Eva look", taken.filter((agent) => everyone.includes(agent.id))).targetMemberIds, ["eva"]);
 
 console.log("Channel mentions passed: addresses, canvases, files and projects are not recipients; unreached mentions are said; members cannot @here; mention alerts are for the person; a target already on screen gets no second chip; former names still reach a renamed member.");
+
+const team = [{ id: 'one', name: 'Tūī' }, { id: 'two', name: 'Kōtare' }, { id: 'three', name: '李' }];
+const group = { memberIds: team.map(member => member.id) };
+for (const [text, id, label] of [['@Tūī', 'one', '@Tūī'], ['@Tui', 'one', '@Tūī'], ['@Kōtare', 'two', '@Kōtare'], ['@kotare', 'two', '@Kōtare'], ['@李', 'three', '@李']]) {
+  const result = resolveChannelMentionTargets(text, group, team);
+  assert.equal(result.targetLabel, label);
+  assert.deepEqual(result.targetMemberIds, [id]);
+  assert.deepEqual(resolveMentions(text, team).targetMemberIds, [id]);
+  assert.deepEqual(mentionedSquadMembers(text, team).map(member => member.id), [id]);
+}
+assert.deepEqual(mentionTokens('tūī@Kea.example @src/file @canvas:plan'), []);
+assert.deepEqual(resolveMentions('@Tui', [...team, {id:'four',name:'Tui'}]).targetMemberIds, []);

@@ -8,6 +8,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import process from "node:process";
+import { checkSwitch, insideCheckFolder } from "../check-switches.mjs";
 
 const isWindows = process.platform === "win32";
 const home = homedir();
@@ -45,8 +46,15 @@ function versionedBinDirs(root) {
   });
 }
 
+// Checks set this so no engine outside their own PATH can be found
+// (ADR-0302). Ignored outside a check's isolated state (check-switches.mjs).
+export function enginePathOnly() {
+  return checkSwitch("AUTOHAND_SQUAD_ENGINE_PATH_ONLY") === "1";
+}
+
 export function wellKnownToolDirs() {
   const dirs = [];
+  if (enginePathOnly()) return dirs;
   if (isWindows) {
     dirs.push(join(home, ".local", "bin"), join(home, ".bun", "bin"), join(home, ".cargo", "bin"), join(home, ".autohand", "bin"));
     if (process.env.APPDATA) dirs.push(join(process.env.APPDATA, "npm"));
@@ -91,7 +99,9 @@ export function guiSafePath() {
     seen.add(value);
     entries.push(value);
   };
-  for (const dir of String(process.env.PATH || "").split(delimiter)) push(dir);
+  // A bridge the daemon starts gets Homebrew and the rest appended to its PATH,
+  // so a check's bridge counts only the folders of its own.
+  for (const dir of String(process.env.PATH || "").split(delimiter)) if (!enginePathOnly() || insideCheckFolder(dir)) push(dir);
   for (const dir of wellKnownToolDirs()) push(dir);
   cachedPath = entries.join(delimiter);
   return cachedPath;

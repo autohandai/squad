@@ -58,6 +58,7 @@ export async function createOwnedBridgeFixture({ serviceRoot, appRoot }) {
     const appNames=await names(appRoot),paths=await ensureDataset(serviceRoot,ownerKey(owner));
     for(const name of stateNames)await rename(join(serviceRoot,name),join(paths.dataRoot,name));
     for(const name of appNames)await rename(join(appRoot,name),join(paths.appRoot,name));
-    return {paths,owner,env:{AUTOHAND_SQUAD_IDENTITY_ORIGIN:issuer},close:()=>new Promise(resolve=>identity.close(resolve))};
+    // Checks keep trusting the context id unless they hand the bridge its owner key (ADR-0305).
+    return {paths,owner,env:{AUTOHAND_SQUAD_IDENTITY_ORIGIN:issuer,AUTOHAND_SQUAD_DEV_OWNER:'context'},close:()=>new Promise(resolve=>identity.close(resolve))};
   } catch(error){identity.close();throw error;}
 }

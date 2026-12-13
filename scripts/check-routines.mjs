@@ -176,6 +176,8 @@ await mkdir(".codex-artifacts", { recursive: true });
 const workspace = await mkdtemp(join(process.cwd(), ".codex-artifacts/routines-"));
 
 const bridge = await startBridge({
+  // The check is about the scheduler, which a check's bridge leaves off (ADR-0302).
+  background: ["scheduler"],
   prepare: async (directory) => {
     const entry = join(directory, "sdk.mjs");
     const calls = join(directory, "calls.jsonl");

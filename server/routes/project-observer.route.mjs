@@ -1,3 +1,5 @@
+import {backgroundWorkAllowed} from '../check-switches.mjs';
+
 export const name='project-observer';
 
 export async function handle(req,res,url,ctx){
@@ -16,6 +18,8 @@ export async function handle(req,res,url,ctx){
       ctx.json(res,200,{success:true,data:Number.isFinite(after)?snapshot.notices.filter(item=>Date.parse(item.createdAt)>after):snapshot.notices});return true;
     }
     if(url.pathname==='/api/project-observer/scan'&&req.method==='POST'){
+      // A check that didn't ask for the observer gets no cycle either (ADR-0302).
+      if(!backgroundWorkAllowed('observer')){ctx.json(res,409,{success:false,error:'Background work is off on this bridge.'});return true;}
       // This requests a scheduler cycle; it never overrides eligibility,
       // cooldown, deduplication or the persisted provider budget.
       void ctx.projectObserver.tick().catch(error=>ctx.emit?.('project.observer.error',{error:error.message}));

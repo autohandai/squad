@@ -129,8 +129,9 @@ export function resolveResponderRecipients({ mentions, channel, pick = null }) {
 // resolveChannelMentionTargets); this one serves the bridge, where members
 // arrive as { id, name } copies.
 
-const MENTION_PATTERN = /@([A-Za-z0-9][A-Za-z0-9._-]*)/g;
-const mentionKey = (value) => String(value || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+const MENTION_PATTERN = /(?<![\p{L}\p{M}\p{N}._%+-])@([\p{L}\p{N}][\p{L}\p{M}\p{N}._-]*)/gu;
+export const foldMention = value => String(value || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export const mentionKey = value => foldMention(value).replace(/[^\p{L}\p{N}]/gu, "");
 
 /**
  * The @tokens in a message that could name a member, deduplicated, in order.
@@ -143,7 +144,6 @@ export function mentionTokens(text) {
   const source = String(text || "");
   const tokens = [];
   for (const match of source.matchAll(MENTION_PATTERN)) {
-    if (/[A-Za-z0-9._%+-]/.test(source[match.index - 1] || "")) continue;
     if (/[:/@]/.test(source[match.index + match[0].length] || "")) continue;
     tokens.push(match[1]);
   }
@@ -218,7 +218,7 @@ export function namedMemberIds(text, members = []) {
     .replace(/`[^`]*`/g, " ")
     .replace(/\bhttps?:\/\/\S+/gi, " ")
     .replace(/\S+@\S+/g, " ")
-    .replace(/@[A-Za-z0-9][A-Za-z0-9._-]*/g, " ");
+    .replace(MENTION_PATTERN, " ");
   const words = nameWords(plain);
   if (!words.length) return [];
   const firstOwners = new Map();

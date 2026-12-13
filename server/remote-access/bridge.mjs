@@ -630,6 +630,8 @@ export function createRemoteAccessBridge({
         return notify(copy);
       }
       if (name === "chat.finished") {
+        // The person stopped it; nothing to tell them.
+        if (String(event.status) === "stopped") return;
         if (!shouldNotifyFinished({ status: event.status, durationMs: NaN, mode: state.notifyMode })) return;
         if (String(event.status) === "completed") {
           const member = names.memberNames[String(event.memberId || "")] || "A member";

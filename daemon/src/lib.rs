@@ -16,6 +16,7 @@ mod native_work_intents;
 pub mod otel;
 #[cfg(windows)]
 pub mod owned_windows;
+pub mod owner_keys;
 pub mod ownership;
 mod ownership_activity;
 pub mod preflight;

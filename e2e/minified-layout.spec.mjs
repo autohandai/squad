@@ -122,7 +122,7 @@ for (const [skin, theme] of [['default', 'light'], ['default', 'dark'], ['paper'
       expect(place.inset).toBeLessThan(40);
       // Every drawn face fills its tile, wherever it sits (ADR-0240): a
       // percentage padding once collapsed the profile sidebar face to 0px.
-      const faces = await page.locator('.member-face').evaluateAll(tiles => tiles.filter(tile => tile.getBoundingClientRect().width > 0).map(tile => (tile.querySelector('svg')?.getBoundingClientRect().width || 0) / tile.getBoundingClientRect().width));
+      const faces = await page.locator('.member-face').evaluateAll(tiles => tiles.filter(tile => tile.getBoundingClientRect().width > 0).map(tile => (tile.querySelector('svg, img')?.getBoundingClientRect().width || 0) / tile.getBoundingClientRect().width));
       expect(faces.length).toBeGreaterThan(0);
       for (const ratio of faces) expect(ratio).toBeGreaterThan(0.7);
       expect(place.underName).toBeLessThan(2);

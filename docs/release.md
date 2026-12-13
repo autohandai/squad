@@ -181,7 +181,47 @@ Public macOS releases require a Developer ID signature and Apple notarization. M
 | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Base64 `.pfx` Authenticode certificate imported into the runner store |
 | `WINDOWS_TIMESTAMP_URL` | Optional RFC 3161 timestamp server (default DigiCert) |
 
-The macOS preflight imports the certificate into a temporary keychain and authenticates to Apple before release builds. Each Mac build repeats that preparation, signs nested resource executables before the outer app, uses secure timestamps and the hardened runtime, and submits the actual bundle for notarization. The DMG that wraps it is then notarized and stapled on its own before its checksum is written, so a downloaded installer passes Gatekeeper as "Notarized Developer ID" too (ADR-0319). The mounted-DMG smoke must pass strict signature verification, stapler validation and Gatekeeper assessment. Preparation alone does not establish Apple's acceptance. Temporary keychains and private key files are removed after use; credentials never enter logs.
+The macOS preflight imports the certificate into a temporary keychain (random password) and authenticates to Apple before release builds. Each Mac build then, in this order (ADR-0307):
+
+1. compiles everything, with no Apple credential on the runner;
+2. imports the Developer ID and signs nested resource executables as it stages them;
+3. signs the app inside out with per-executable entitlements, notarizes and staples it, puts it in the disk image, and signs, notarizes and staples the image. The runtime job signs the five commands, then submits them with the unpacked portable archive;
+4. deletes the keychain (an `always()` step);
+5. runs `scripts/verify-macos-release.mjs` on the files to publish: strict signatures, the policy table, Gatekeeper's "Notarized Developer ID" and the stapled ticket. It writes `trust-desktop-darwin-<arch>.json` and `trust-darwin-<arch>.json` with their SHA-256;
+6. smoke tests them.
+
+The publish job refuses a macOS file no record names or whose bytes changed. A missing secret, a refused submission, a failed staple or a failed check fails the job, for stable, beta and canary alike; nothing ad-hoc or unnotarized is published. Pull requests and forks have no Apple secrets and publish nothing. Windows and Linux builds are not affected.
+
+Set or rotate the secrets (values from the owner's Apple Developer account; each command reads the value from a file or a prompt, so it never appears in shell history):
+
+```bash
+base64 -i <developer-id-application.p12> | gh secret set APPLE_CERTIFICATE -R autohandai/squad
+gh secret set APPLE_CERTIFICATE_PASSWORD -R autohandai/squad        # prompts
+gh secret set APPLE_TEAM_ID -R autohandai/squad                     # prompts; 10 characters
+gh secret set APPLE_API_KEY -R autohandai/squad < <AuthKey_XXXXXXXXXX.p8>
+gh secret set APPLE_API_KEY_ID -R autohandai/squad                  # prompts; 10 characters
+gh secret set APPLE_API_ISSUER -R autohandai/squad                  # prompts; a UUID
+```
+
+All six existed on 1 December 2026 (`gh secret list -R autohandai/squad`). They hold the same kind of values as Autohand Code Desktop's `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_TEAM_ID` and `APPLE_API_*`.
+
+The app and disk image carry their tickets and open offline. The portable archive and the separate commands are notarized but cannot hold a ticket, so a copy downloaded with a browser needs a network connection the first time it runs.
+
+To check a published download by hand:
+
+```bash
+spctl -a -vv -t open --context context:primary-signature <file.dmg>   # source=Notarized Developer ID
+xcrun stapler validate <file.dmg>
+codesign --verify --strict --check-notarization -R=notarized <squad-…-darwin-arm64>
+```
+
+When a release stops:
+
+- "Not in the macOS release policy": a new native file. Decide its identifier and entitlements in `scripts/lib/macos-release-policy.mjs`.
+- "Apple did not accept": Apple's log follows in the same step. Fix the cause and start a fresh run; never rerun a failed release.
+- Stapling fails on the Intel runner with `NSURLErrorDomain Code=-1005`: Autohand Code Desktop's workflow blocks QUIC there (actions/runner-images#14924); copy that step.
+
+On macOS 27, stripped proc-macro libraries fail to load, so a local release build of `src-tauri` needs `CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=false`. The macOS 26 runners do not need it.
 
 ### Nested Autohand Computer Use host
 

@@ -19,6 +19,7 @@
 // its state dir (~/.autohand/squad) and its ports are never touched.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { delay, startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
@@ -71,10 +72,26 @@ function processTable() {
     return { pid: Number(pid), ppid: Number(ppid), cpu: seconds, rss: Number(rss) * 1024, command };
   }).filter(Boolean);
 }
+// Linux ps prints whole seconds. At 90 seconds, one tick in that display is
+// already more than one percentage point. Read the kernel clock ticks for
+// the processes in the two measured trees.
+const ticksPerSecond = process.platform === 'linux' ? Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' })) : null;
+function measuredRow(row) {
+  if (ticksPerSecond === null) return row;
+  let stat;
+  try { stat = readFileSync(`/proc/${row.pid}/stat`, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT' || error.code === 'ESRCH') return null; throw error; }
+  // Fields 14 and 15 are user and system CPU ticks. Field 2 is a name
+  // in parentheses which can itself contain spaces and closing parentheses.
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  const cpu = (Number(fields[11]) + Number(fields[12])) / ticksPerSecond;
+  assert.ok(Number.isFinite(cpu), `missing CPU time for process ${row.pid}`);
+  return { ...row, cpu };
+}
 function tree(rootPid, table = processTable()) {
   const pids = new Set([rootPid]);
   for (let grew = true; grew;) { grew = false; for (const row of table) if (!pids.has(row.pid) && pids.has(row.ppid)) { pids.add(row.pid); grew = true; } }
-  const rows = table.filter((row) => pids.has(row.pid));
+  const rows = table.filter((row) => pids.has(row.pid)).map(measuredRow).filter(Boolean);
   return { cpu: rows.reduce((sum, row) => sum + row.cpu, 0), rss: rows.reduce((sum, row) => sum + row.rss, 0), processes: rows.length, rows };
 }
 // CPU % of each process over the window, by a short name for its command.
@@ -233,7 +250,7 @@ try {
   const perMinute = (count) => Math.round(count / probeMinutes * 10) / 10;
   const timers = diff(p1.timers, p0.timers), requests = diff(p1.requests, p0.requests);
   const report = {
-    method: `ps cumulative CPU over ${Math.round(wall)}s idle after ${warmupSeconds}s warm-up; ${MEMBER_COUNT} members, ${GROUPS.length} groups x ${HISTORY_PER_GROUP} messages; ${withBrowser ? 'headless Chrome on the app' : 'bridge only'}`,
+    method: `${ticksPerSecond === null ? 'ps' : '/proc'} cumulative CPU over ${Math.round(wall)}s idle after ${warmupSeconds}s warm-up; ${MEMBER_COUNT} members, ${GROUPS.length} groups x ${HISTORY_PER_GROUP} messages; ${withBrowser ? 'headless Chrome on the app' : 'bridge only'}`,
     node: process.version, platform: `${process.platform}-${process.arch}`,
     bridge: {
       cpuPercent: Math.round((b1.cpu - b0.cpu) / wall * 1000) / 10,

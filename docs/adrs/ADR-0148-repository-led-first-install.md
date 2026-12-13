@@ -121,3 +121,13 @@ command/results receipt is `.codex-artifacts/release-web-checks.json`.
 - Clearing browser storage is now a recovery exercise, not a fresh-install test;
   the bridge restores canonical state. Clean-install verification must isolate
   both browser storage and the runtime's data directories.
+
+## Amendment, 2026-12-01: the staged-runtime run is a live check
+
+`check-fresh-install.mjs --runtime=…` now needs `SQUAD_LIVE_CHECKS=1`, because
+a staged runtime brings a real CLI. The guard (ADR-0302) should refuse that CLI
+even then; this is from reading, not a run, so the mode may not work at all
+today, and no script or workflow calls it. Until that is settled nothing proves
+the staged runtime's onboarding, or that it finds its bundled CLI:
+`check-runtime-bootstrap.mjs` proves the vendored lookup with a fixture CLI in
+a copied tree, not with `src-tauri/runtime`.

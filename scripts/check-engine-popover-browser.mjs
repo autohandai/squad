@@ -35,7 +35,7 @@ try{
     const [x,y]=JSON.parse(await browser.evaluate("JSON.stringify((()=>{const r=document.querySelector('[data-testid=chat-engine-label]').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,r.width];})())"));
     assert.ok(x>0&&y>0,'the engine chip is visible in the header');
     for(const type of ['mousePressed','mouseReleased'])await browser.send('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1});
-    await until(()=>browser.evaluate("Boolean(document.querySelector('[data-slot=popover-content] #chat-harness'))"),'engine menu open');
+    await until(()=>browser.evaluate("Boolean(document.querySelector('[data-slot=popover-content] [data-testid=primary-engine]'))"),'engine menu open');
   };
   const turns=async engine=>(await readFile(join(bridge.directory,'model-calls.jsonl'),'utf8').catch(()=>'')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(row=>row.engine===engine&&row.kind==='turn');
   const closeMenu=async()=>{await key('Escape','Escape',27);await until(()=>browser.evaluate("!document.querySelector('[data-slot=popover-content]')"),'menu closed');};
@@ -203,7 +203,7 @@ try{
   await browser.navigate(bridge.origin+'/conversations/new?member='+secured.id);
   await until(()=>browser.evaluate("Boolean(document.querySelector('textarea[placeholder=\"Talk to Secured Member...\"]'))"),'secured member chat',60000);
   await openMenu();
-  await until(()=>browser.evaluate("document.querySelector('[data-testid=primary-engine]').innerText.includes('Model Security holds Secured Member to fixture-moa')"),'the hold is explained');
+  await until(()=>browser.evaluate("document.querySelector('[data-testid=primary-engine]').innerText.includes('Model Security holds Secured Member to Autohand AI, fixture-moa')"),'the hold is explained');
   assert.ok(!(await browser.evaluate(`Boolean(${combo('Model')})`)),'a held model has no picker');
   await closeMenu();
   await browser.navigate(bridge.origin+'/conversations/new?member='+member.id);

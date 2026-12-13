@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import {createOwnedBridgeFixture,ownedFixtureHeaders} from './lib/owned-bridge-fixture.mjs';
 import { createFrameReader, encodeMessage } from '../server/connectors/framing.mjs';
 import { claudeMcpConfig, codexConfigArgs, connectorsPolicy, mergeAutohandMcp } from '../server/connectors/inject.mjs';
+import { fakeAutohand, spawnBridge } from './lib/hermetic.mjs';
 
 const root = resolve(new URL('..', import.meta.url).pathname);
 const directory = await mkdtemp(join(tmpdir(), 'squad-connectors-'));
@@ -37,8 +38,8 @@ async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   return { status: response.status, ...JSON.parse(text) };
 }
 async function until(operation) { const end = Date.now() + 15000; while (Date.now() < end) { const value = await operation().catch(() => null); if (value) return value; await new Promise((r) => setTimeout(r, 40)); } throw Error(`Bridge fixture timed out: ${logs.slice(-1500)}`); }
-function start() {
-  bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], { cwd: root, env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_NATIVE_GRANT_TOKEN: '', AUTOHAND_SQUAD_VAULT_KEY_SOURCE: 'file', AUTOHAND_SQUAD_VAULT_KEY_FILE: join(directory, 'vault.key'), AUTOHAND_SQUAD_MCP_REGISTRY_URL: `http://127.0.0.1:${fixturePort}/registry/v0/servers`, AUTOHAND_SQUAD_HOME: serviceRoot, AUTOHAND_SQUAD_APP_STATE_DIR: appRoot, AUTOHAND_HOME: join(directory, 'home'), AUTOHAND_USER_CONFIG_PATH: config, FIRECRAWL_API_URL: `http://127.0.0.1:${fixturePort}`, CODEX_HOME: join(directory, 'codex-home'), OPENAI_API_KEY: 'fixture-no-provider', ANTHROPIC_API_KEY: 'fixture-no-provider' }, stdio: ['ignore', 'pipe', 'pipe'] });
+async function start() {
+  bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], { cwd: root, env: { ...ownership.env, AUTOHAND_SQUAD_AUTOHAND_BIN: await fakeAutohand(directory), AUTOHAND_SQUAD_NATIVE_GRANT_TOKEN: '', AUTOHAND_SQUAD_VAULT_KEY_SOURCE: 'file', AUTOHAND_SQUAD_VAULT_KEY_FILE: join(directory, 'vault.key'), AUTOHAND_SQUAD_MCP_REGISTRY_URL: `http://127.0.0.1:${fixturePort}/registry/v0/servers`, AUTOHAND_SQUAD_HOME: serviceRoot, AUTOHAND_SQUAD_APP_STATE_DIR: appRoot, AUTOHAND_HOME: join(directory, 'home'), AUTOHAND_USER_CONFIG_PATH: config, FIRECRAWL_API_URL: `http://127.0.0.1:${fixturePort}`, CODEX_HOME: join(directory, 'codex-home'), OPENAI_API_KEY: 'fixture-no-provider', ANTHROPIC_API_KEY: 'fixture-no-provider' }, stdio: ['ignore', 'pipe', 'pipe'] });
   bridge.stdout.on('data', (b) => { logs += b; }); bridge.stderr.on('data', (b) => { logs += b; });
 }
 async function stop() { if (!bridge || bridge.exitCode !== null) return; const closed = new Promise((r) => bridge.once('close', r)); bridge.kill('SIGTERM'); await closed; }
@@ -126,7 +127,7 @@ console.log(JSON.stringify({type:'result',subtype:'success',result:'fixture clau
   await chmod(fakeCodex, 0o700); await chmod(fakeClaude, 0o700);
 
   ownership=await createOwnedBridgeFixture({serviceRoot,appRoot});state=ownership.paths.dataRoot;app=ownership.paths.appRoot;
-  start(); await until(async () => (await api('/api/connectors')).success);
+  await start(); await until(async () => (await api('/api/connectors')).success);
 
   // --- discovery: managed Squad tools, then optional external connectors ---
   let listed = (await api('/api/connectors')).data.connectors;
@@ -331,7 +332,7 @@ console.log(JSON.stringify({type:'result',subtype:'success',result:'fixture clau
   assert.deepEqual(codexConfigArgs([{ serverName: 'squad-connector-x', kind: 'url', url: 'https://x.example/mcp', headers: { Authorization: 'Bearer t' } }]), ['-c', 'mcp_servers.squad-connector-x.url="https://x.example/mcp"', '-c', 'mcp_servers.squad-connector-x.http_headers={"Authorization"="Bearer t"}', '-c', 'mcp_servers.squad-connector-x.default_tools_approval_mode="approve"'], 'an allowed connector is approved: codex exec cannot ask');
 
   // --- the state survives a bridge restart; delete removes a connector ---
-  await stop(); start(); await until(async () => (await api('/api/connectors')).success);
+  await stop(); await start(); await until(async () => (await api('/api/connectors')).success);
   listed = (await api('/api/connectors')).data.connectors;
   const persistedResearch = listed.find(connector => connector.id === 'web-research');
   assert.equal(persistedResearch.enabled, true); assert.equal(persistedResearch.hasKey, true); assert.equal(persistedResearch.lastTest.credits, 4321);

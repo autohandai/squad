@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile, symlink } from 'node:fs/promises';
+import { mock } from 'node:test';
+import { OwnedAgentRepository } from '../server/ownership/repository.mjs';
+import { link, mkdtemp, mkdir, open, readFile, readdir, rename, rm, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +24,9 @@ import { stampOwnedProfile } from '../server/ownership/profile.mjs';
 import { digest as memoryDigest } from '../server/memory/collect.mjs';
 import { memoryKey } from '../server/team/store.mjs';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const rootDir = dirname(dirname(fileURLToPath(import.meta.url))), fixture = await mkdtemp(join(tmpdir(), 'squad-owned-data-'));
 const serviceRoot = join(fixture, 'squad'), configPath = join(fixture, 'config.json');
 let unexpectedCalls = 0;
@@ -37,6 +42,29 @@ const issuer = `http://127.0.0.1:${provider.address().port}`, owner = { kind: 't
 let broker;
 try {
   const paths = await ensureDataset(serviceRoot, key);
+  if (process.platform !== 'win32') {
+    // Replace the file after open and before fstat, exactly as a concurrent
+    // channel save can. Keep the interleaving deterministic without sleeps.
+    const path = join(paths.dataRoot, 'atomic.json');
+    await mkdir(paths.dataRoot, { recursive: true });
+    await writeFile(path, '{"revision":1}');
+    await writeFile(path + '.next', '{"revision":2}');
+    const repository = new OwnedAgentRepository({ ...paths, serviceRoot, owner, actor: 'fixture' });
+    const handle = await open(path, 'r');
+    const prototype = Object.getPrototypeOf(handle), stat = prototype.stat;
+    await handle.close();
+    const race = mock.method(prototype, 'stat', async function (...args) {
+      await rename(path + '.next', path);
+      return stat.apply(this, args);
+    }, { times: 1 });
+    try {
+      assert.deepEqual(await repository.readState('atomic.json'), { revision: 2 }, 'a replaced file is reopened safely');
+    } finally { race.mock.restore(); }
+    await link(path, path + '.link');
+    await assert.rejects(repository.readState('atomic.json'), /Only private ordinary managed files/, 'a second link is still refused');
+    await rm(path + '.link');
+    await rm(path);
+  }
   assert.deepEqual(stampOwnedProfile({ id: 'eva', name: 'Eva' }, owner).ownership, owner);
   assert.throws(() => stampOwnedProfile({ id: 'eva', ownership: { ...owner, id: 'another-team' } }, owner), { code: 'ownership_immutable' });
   const canonical = new Map();

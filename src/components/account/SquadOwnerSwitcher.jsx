@@ -1,7 +1,10 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { downloadDraft, draftOnDisk, saveFailedSentence } from "@/lib/conversation-drafts";
+import { MESSAGES_KEY, onStoragePressure, ownedLocalStorage } from "@/lib/owned-storage";
 import { ownershipFetch } from "@/lib/ownership-client";
 import { cn } from "@/lib/utils";
 
@@ -66,14 +69,29 @@ export async function switchSquadOwner(context, item) {
  * A backup sync failure, as one muted line. It used to ride along with the
  * sidebar switcher; the sidebar keeps only this line (ADR-0234).
  */
-export function SquadSyncNotice() {
+export function SquadSyncNotice({ className }) {
   const [error, setError] = useState("");
+  // The draft can stop fitting on disk after the save failed, so the line is
+  // worked out again whenever the cache reports pressure (ADR-0309).
+  const [onDisk, setOnDisk] = useState(true);
+  useEffect(() => {
+    if (!error) return undefined;
+    const look = () => setOnDisk(draftOnDisk(ownedLocalStorage));
+    look();
+    return onStoragePressure(look);
+  }, [error]);
   useEffect(() => {
     const show = (event) => setError(event.detail || "Current conversations could not be saved for backups.");
     window.addEventListener("squad:backup-sync-error", show);
     return () => window.removeEventListener("squad:backup-sync-error", show);
   }, []);
-  return error ? <p className="px-1.5 text-xs text-destructive" role="status">{error}</p> : null;
+  if (!error) return null;
+  return (
+    <div className={cn("px-1.5", className)} data-testid="squad-sync-notice">
+      <p className="text-xs text-destructive" role="status">{saveFailedSentence(error, onDisk)}</p>
+      {onDisk ? null : <Button type="button" variant="ghost" size="xs" className="-ml-2" onClick={() => downloadDraft(ownedLocalStorage.getItem(MESSAGES_KEY))}>Download messages</Button>}
+    </div>
+  );
 }
 
 /**

@@ -11,6 +11,9 @@ import { createRemoteRegistry } from '../server/remote/registry.mjs';
 import { mintToken } from '../server/remote/auth.mjs';
 import { until } from './lib/reliability-browser.mjs';
 
+// Exercise the unbundled context flow. check-local-gate covers the sealed runtime.
+process.env.AUTOHAND_SQUAD_DEV_OWNER = 'context';
+
 const address=Object.values(networkInterfaces()).flat().find(entry=>entry?.family==='IPv4'&&!entry.internal)?.address;
 assert(address,'A same-computer nonloopback interface is required to exercise the real socket boundary.');
 const directory=await mkdtemp(join(tmpdir(),'squad-owned-remote-')),serviceRoot=join(directory,'squad'),configPath=join(directory,'config.json'),rootDir=fileURLToPath(new URL('..',import.meta.url));
@@ -29,16 +32,16 @@ try {
   await until(()=>broker.context().state==='ready','real remote fixture ownership');
   const get=(path,headers={})=>fetch(remote+path,{headers,signal:AbortSignal.timeout(20_000)});
   const context=broker.context();
-  assert.equal((await get('/api/channels',{'x-squad-context':context.generation})).status,401,'a current context hash is not remote authentication');
-  assert.equal((await get('/api/runtime')).status,401,'remote readiness cannot reveal private account metadata');
+  assert.equal((await get('/api/channels',{'x-squad-context':context.generation})).status,403,'the nonloopback Host is refused even with a current context hash');
+  assert.equal((await get('/api/runtime')).status,403,'remote readiness cannot reveal private account metadata');
   assert.equal((await get('/api/ownership/context')).status,403,'ownership control remains loopback only');
-  const health=await(await get('/api/health')).json();assert.equal(health.stateDir,undefined);
+  const health=await get('/api/health');assert.equal(health.status,200);assert.equal((await health.json()).stateDir,undefined);
   const invalid=await get('/api/runtime',{authorization:'Bearer ahs_wrong','x-squad-context':context.generation});assert.equal(invalid.status,401,`actual worker rejects an invalid token even with a current generation: ${await invalid.text()}`);
   assert.equal((await get('/api/runtime',{authorization:`Bearer ${served}`})).status,200,'actual worker validates a current owned served token');
   assert.equal((await fetch(local+'/api/runtime',{headers:{authorization:'Bearer ahs_wrong'}})).status,401,'loopback bearer clients must also pass real served-token validation');
   assert.equal((await fetch(local+'/api/runtime',{headers:{authorization:`Bearer ${served}`}})).status,200,'two local bridges use bearer transport without sharing ownership generations');
   assert.equal((await fetch(local+'/api/owned/members',{headers:{authorization:`Bearer ${served}`}})).status,404,'loopback bearer transport cannot become operator authority');
-  assert.equal((await get('/api/owned/members',{authorization:`Bearer ${served}`})).status,404,'valid member-serving token cannot read operator-only owned data');
+  assert.equal((await get('/api/owned/members',{authorization:`Bearer ${served}`})).status,403,'valid member-serving token cannot read operator-only owned data');
   person='bob';token='fixture-bob-token';await auth();await until(()=>broker.context().actor?.id==='bob'&&broker.context().state==='ready','account switch while remote serving');
   assert.equal((await get('/api/runtime',{authorization:`Bearer ${served}`})).status,401,'previous owner’s valid token cannot reach the next owner');
   const selected=await fetch(local+'/api/ownership/select',{method:'POST',headers:{'content-type':'application/json','x-squad-context':broker.context().generation},body:JSON.stringify({owner:team,expectedGeneration:broker.context().generation})});assert.equal(selected.status,200);

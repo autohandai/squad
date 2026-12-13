@@ -30,7 +30,7 @@ async function launch(job) {
   const messages=[];child.on('message',message=>messages.push(message));
   await job.attached(child.pid);
   assert.equal(messages.some(message=>message.grandchild),false,'No workload can start before admission.');
-  child.send({type:'ownership-start',generation});
+  child.send({type:'ownership-start',generation,token:'a'.repeat(64)});
   const message=await until(()=>messages.find(message=>message.grandchild),'Windows admitted grandchild');
   return {child,grandchild:message.grandchild};
 }

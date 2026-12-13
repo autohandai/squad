@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { initialAgents } from '../src/data.js';
 import { SKINS } from '../src/lib/skins.js';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
+import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 
 await mkdir('.codex-artifacts/appearance',{recursive:true});
 const workspace=await mkdtemp(join(process.cwd(),'.codex-artifacts/appearance/quick-project-'));
@@ -21,8 +22,12 @@ async function connect(endpoint) {
 try {
   browser=await startBrowser();
   const agent={...initialAgents[0],id:'theme-eva',name:'Eva',workspace,projects:[{path:workspace}],skills:[]};
-  const storage={agents:[agent],removedAgents:initialAgents.map(member=>member.id),tasks:[],messages:{},channels:[],automations:[],onboarding:{version:1,status:'skipped',lastStep:'skipped'},skin:'soft',theme:{mode:'light',lightTheme:'autohand-light',darkTheme:'autohand-dark'}};
-  await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`if(!localStorage.getItem('themeProof.seeded')){localStorage.clear();for(const[key,value]of Object.entries(${JSON.stringify(storage)}))localStorage.setItem('autohandSquad.v1.'+key,key==='skin'?value:JSON.stringify(value));localStorage.setItem('themeProof.seeded','true');}`});
+  // Members and conversations live in the signed-in owner's storage (da55919a);
+  // an unscoped key is never read back, so they go through the bridge.
+  await seedOwnedBrowserFixture(bridge,browser,{members:[agent]});
+  // Skin and theme are this device's, not the owner's: they keep their plain keys.
+  const device={skin:'soft',theme:{mode:'light',lightTheme:'autohand-light',darkTheme:'autohand-dark'}};
+  await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.protocol==='http:'&&!localStorage.getItem('themeProof.seeded')){for(const[key,value]of Object.entries(${JSON.stringify(device)}))localStorage.setItem('autohandSquad.v1.'+key,key==='skin'?value:JSON.stringify(value));localStorage.setItem('themeProof.seeded','true');}`});
   await browser.navigate(`${bridge.origin}/conversations/new?member=${agent.id}`);
   await until(()=>browser.evaluate(`document.documentElement.dataset.skin==='soft'&&!!document.querySelector('textarea')`),'main app ready',30000);
   const target=await(await fetch(`${browser.debugOrigin}/json/new?${encodeURIComponent('about:blank')}`,{method:'PUT'})).json();
@@ -39,7 +44,8 @@ try {
     assert.deepEqual(await appearance(quick),await appearance(browser));
     assert.equal(await quick.evaluate('window.themeProofIdentity'),identity,'theme changes never reload the conversation');
     assert.equal(await quick.evaluate(`document.querySelector('textarea').value`),'Keep this unsent Quick Chat draft.');
-    if(skin==='grut') assert.ok(await quick.evaluate(`(() => {const avatar=document.querySelector('svg[viewBox="0 0 100 100"]');return avatar?.getBoundingClientRect().width>=32;})()`),'blob avatar fills its button rather than inheriting icon size');
+    // Every bird is a painted picture now (ADR-0271), so the face is an img.
+    if(skin==='grut') assert.ok(await quick.evaluate(`(() => {const avatar=document.querySelector('[data-slot="avatar"][data-bird] :is(svg,img)');return avatar?.getBoundingClientRect().width>=32;})()`),'blob avatar fills its button rather than inheriting icon size');
     await quick.evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(resolve,200))))`);
     const shot=await quick.send('Page.captureScreenshot',{format:'png'});
     const {writeFile}=await import('node:fs/promises');await writeFile(`.codex-artifacts/appearance/quick-${skin}-${mode}.png`,Buffer.from(shot.data,'base64'));

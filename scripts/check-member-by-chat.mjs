@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import { BLANK_MEMBER_NAME, asksForRole, blankGreeting, blankMemberDraft, isBlankMember, isPlaceholderName, memberShapingInstruction, namesSelf, needsShapingInstruction, profileChangeLine, profileReceipts, replyWithoutReceipts, validateProfileAction, profileNoteFor, unappliedProfileReceipts } from '../src/lib/member-shaping.js';
 import { queueItemMessagePatch } from '../src/lib/member-queue.js';
 import { patchedMemberCopy, patchedProfileText } from '../server/routes/member-shaping.route.mjs';
+import { spawnBridge } from './lib/hermetic.mjs';
 
 let checks = 0;
 const check = (label, condition, detail = '') => { checks += 1; assert.ok(condition, `${label}${detail ? `: ${detail}` : ''}`); };
@@ -125,9 +126,9 @@ async function chat(id, prompt, extra) {
 }
 const registered = async (id) => JSON.parse(await readFile(join(ownership.paths.dataRoot, 'channels.json'), 'utf8')).agentChannelAccess?.[id]?.agent || null;
 async function startBridge() {
-  bridge = spawn(process.execPath, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
+  bridge = await spawnBridge(directory, ['server.mjs', '--host', '127.0.0.1', '--port', String(port)], {
     cwd: rootDir,
-    env: { ...process.env, ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
+    env: { ...ownership.env, AUTOHAND_SQUAD_HOME: join(directory, 'squad'), AUTOHAND_SQUAD_APP_STATE_DIR: join(directory, 'app'), AUTOHAND_HOME: join(directory, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(directory, 'config.json'), CLAUDE_CONFIG_DIR: join(directory, 'claude'), ANTHROPIC_API_KEY: 'fixture-only-no-provider' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   bridge.stdout.on('data', (d) => { logs += d; }); bridge.stderr.on('data', (d) => { logs += d; });

@@ -10,6 +10,7 @@ import { EffortSlider } from "@/components/chat/EffortSlider";
 import { HarnessModelSelect } from "./HarnessModelSelect";
 import { EngineModelEffort } from "./EngineModelEffort";
 import { effortLevelsFor, fetchHarnesses, harnessLabel } from "@/lib/harness";
+import { memberModelSecurity } from "@/lib/model-security";
 import { connectedHarnesses, MAX_FALLBACKS, normalizeModelRouting, primaryRoute, routeKey } from "@/lib/model-routing";
 
 // Why a route is cooling down, in the words of the router's failure kinds
@@ -34,7 +35,29 @@ const modelName = (harness) => harness.model || "Default";
  * a row's engine/model/effort save when its editor is closed with Done. A
  * failed save keeps the edit and offers Retry (ADR-0222).
  */
-export function MemberFallbacks({ agent, api, providerSettings, updateAgent, compact = false, onChanged }) {
+export function MemberFallbacks(props) {
+  // Model Security: none of these may answer, so there is nothing to set
+  // until it is off. The list stays saved, and readable unless the person
+  // chose to hide the pickers in chat (ADR-0299).
+  const rule = memberModelSecurity(props.agent);
+  return rule ? <HeldFallbacks {...props} rule={rule} /> : <EditableFallbacks {...props} />;
+}
+
+function HeldFallbacks({ agent, compact = false, rule }) {
+  const rows = normalizeModelRouting(agent.modelRouting).fallbacks;
+  if (compact && (rule.hidePicker || !rows.length)) return null;
+  return (
+    <section className={compact ? "mt-3 grid gap-1 border-t border-border/70 pt-3" : "grid gap-5 border-t border-border/70 pt-7 lg:grid-cols-[220px_minmax(0,1fr)]"} aria-label="Fallbacks" data-testid="held-fallbacks">
+      <h2 className={compact ? "text-xs font-medium" : "text-sm font-medium"}>Fallbacks</h2>
+      <div className="grid gap-1">
+        {rows.length ? <p className={compact ? "text-xs" : "text-sm"}>{rows.map((row) => `${harnessLabel(row.harness.id)}${row.harness.model ? ` · ${row.harness.model}` : ""}`).join(", ")}</p> : null}
+        <p className={compact ? "text-xs text-muted-foreground" : "text-sm text-muted-foreground"}>{rows.length ? "Kept, but not used while Model Security is on. If the held model can't answer, the message fails and says why." : "None can be added while Model Security is on."}</p>
+      </div>
+    </section>
+  );
+}
+
+function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact = false, onChanged }) {
   const saved = normalizeModelRouting(agent.modelRouting);
   const savedKey = JSON.stringify(saved);
   const [draft, setDraft] = useState(saved);
