@@ -2652,7 +2652,8 @@ fn spawn_run_worker(
             let mut options = fs::OpenOptions::new(); options.write(true).create_new(true);
             #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600).custom_flags(libc::O_NOFOLLOW); }
             let log = options.open(&log_path)?;
-            let mut intent = crate::native_work_intents::NativeWorkIntent::create(&service_paths, &record.id, &instance_id, gate.clone())?;
+            let intent = crate::native_work_intents::NativeWorkIntent::create(&service_paths, &record.id, &instance_id, gate.clone())?;
+            #[cfg(windows)] let mut intent = intent;
             #[cfg(windows)] let mut windows_job=crate::owned_windows::JobWatchdog::start(&crate::cli::locate_daemon_binary(&service_paths)?,intent.job_name(),&intent.receipt_path()).await?;
             #[cfg(unix)]
             let mut command = Command::new("/bin/sh");

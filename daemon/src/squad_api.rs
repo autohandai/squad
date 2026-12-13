@@ -1,7 +1,7 @@
 //! Squad's public release control plane. No account token or device identity
 //! is sent when checking updates. Private cloud sessions belong to the bridge.
 use crate::install::{self, GithubReleaseSummary, ReleaseArtifact, ReleaseManifest};
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 
 pub const DEFAULT_ORIGIN: &str = "https://squad.autohand.ai";

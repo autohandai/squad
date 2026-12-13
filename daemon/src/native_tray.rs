@@ -50,17 +50,15 @@ pub fn run_native_tray(paths: StatePaths, overrides: ConfigOverrides) -> Result<
 
     let menu = build_menu(&first_snapshot)?;
     let auth_action = Rc::new(Cell::new(auth_action_for_snapshot(&first_snapshot)));
-    let mut tray_builder = TrayIconBuilder::new()
+    let tray_builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu.clone()))
         .with_tooltip("Autohand Squad");
-    tray_builder = if tray_icon_is_template() {
-        tray_builder.with_icon_templated(tray_icon()?)
-    } else {
-        tray_builder.with_icon(tray_icon()?)
-    };
-    if !cfg!(target_os = "macos") {
-        tray_builder = tray_builder.with_title("Autohand Squad");
-    }
+    #[cfg(target_os = "macos")]
+    let tray_builder = tray_builder.with_icon_templated(tray_icon()?);
+    #[cfg(not(target_os = "macos"))]
+    let tray_builder = tray_builder
+        .with_icon(tray_icon()?)
+        .with_title("Autohand Squad");
     let tray = tray_builder.build().context("create native tray icon")?;
 
     event_loop.run(move |event, _target, control_flow| {

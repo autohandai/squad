@@ -83,3 +83,10 @@ Keep CI on the declared minimum and adapt the tray callback to the new
 shared handler type. This requires a compiler upgrade for contributors on
 1.90 or 1.91. The first successful Mac builds alone cannot establish Linux
 or Windows compatibility. The platform jobs still need to pass.
+
+Run 49162884013 exposed a difference between the two tray APIs. Tauri
+accepts `icon_templated` everywhere and falls back to a regular icon.
+The standalone tray's `with_icon_templated` method exists only on macOS.
+Using a boolean to choose it still made rustc resolve the method on
+Linux and Windows (E0599). Compile the template call only for macOS and keep the
+product icon and title on other systems.

@@ -113,3 +113,15 @@ Igor, 20 Nov 2026, with screenshots of Slack and Codync:
 - The Email row follows ADR-0262 revised: shown only to autohand.ai
   accounts, with the address already assigned and the name before the @
   editable. The Permissions page heading is "Team".
+
+## Checking permission changes in 0.1.28
+
+A production run of `check:member-controls:browser` lost the switch before
+its second click. In a local probe that toggled the same control ten times
+in each of three Chromium sessions, one bridge read already showed
+`allow` while `aria-checked` was still false. The probe did not reproduce
+the missing element. The old check read the bridge once per tool and
+its asynchronous `every` predicate returned promises, all truthy.
+Check all team tools in one snapshot in each direction and wait for the
+visible switch as well. This tests a confirmed change in the same tab.
+It does not test clicks made during an outstanding save.
