@@ -8,7 +8,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { contentHash, newAttributionId, validateAgentTemplate, validateTeamTemplate } from "../../../src/lib/marketplace.js";
-import { allSeedStatements, readCrewSeeds, readEngineeringSeeds, readPresetSeeds, readTeamSeeds } from "../scripts/marketplace-seed.mjs";
+import { allSeedStatements, readCrewSeeds, readEngineeringSeeds, readPresetSeeds, readSpecialistSeeds, readTeamSeeds } from "../scripts/marketplace-seed.mjs";
 import { installsLabel } from "../src/marketplace.js";
 
 let runtime: Miniflare; let alice = ""; let bob = ""; let carol = "";
@@ -71,7 +71,7 @@ before(async () => {
 after(async () => { await runtime?.dispose(); });
 
 const additions = JSON.parse(await readFile("marketplace-seeds/additions-2026-11.json", "utf8")) as { counts: Record<string, number>; total: number };
-const specialists: { category: string }[] = [...await readCrewSeeds(), ...await readPresetSeeds(), ...await readEngineeringSeeds()];
+const specialists: { category: string }[] = [...await readCrewSeeds(), ...await readPresetSeeds(), ...await readEngineeringSeeds(), ...await readSpecialistSeeds()];
 const AGENTS = 200 + additions.total + specialists.length;
 const categorySize = (id: string) => 20 + additions.counts[id] + specialists.filter(agent => agent.category === id).length;
 

@@ -181,6 +181,14 @@ The 67 roles in `engineering-profiles.json` supply a question, method,
 proof and common pitfall to `scripts/engineering-seeds.mjs`. The 13 teams
 use those agents by slug. The `--engineering-only` batch keeps each
 listing together with its first version and preserves featured order.
+The 53 members in `specialist-profiles.json` and their 15 teams use
+`--specialists-only`. This selector includes only the new standalone members
+and teams they lead. Every member of these teams belongs to this batch.
+Each profile supplies the procedure, result and review criteria used in
+its skill and member instructions. Changes to a published profile also
+affect the hashes of every team that includes it. See the
+[workflow comparison](../../docs/integration/marketplace-coverage.md).
+
 Run `node scripts/check-marketplace-seeds.mjs` to validate uniqueness,
 role coverage, team composition and skills before generating batches.
 
@@ -190,6 +198,7 @@ node scripts/marketplace-seed.mjs --batches <folder>      # cf d1 query --batch 
 node scripts/marketplace-seed.mjs --crew-only --batches <folder>
 node scripts/marketplace-seed.mjs --presets-only --batches <folder>
 node scripts/marketplace-seed.mjs --engineering-only --batches <folder>
+node scripts/marketplace-seed.mjs --specialists-only --batches <folder>
 ```
 
 ## Agent email

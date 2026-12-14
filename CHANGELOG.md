@@ -16,6 +16,8 @@ list to the section for that version.
 - Find Competitor watch, Engineering team, Inbox follow-up, Lead research team, Marketing campaign team and SEO growth team in Marketplace. You can also add any of their 21 specialists individually.
 - Nine new Marketplace members cover the remaining built-in roles. Search for Chief of Staff, Product Manager, Scrum Master, UX/UI Designer, Mobile Developer, Backend Engineer, Platform Engineer, Security Engineer or AI Engineer. Each comes with a skill you can preview.
 - Add 67 engineering specialists individually or in 13 teams, from Staff through Distinguished. Try the Go services lab, Python 3 engineering lab, Code migration team or Coding agent engineering.
+- **What’s new** beside Marketplace search lists the last seven days of additions, newest first. Choose Agents, Teams or a category to narrow the list.
+- Add 53 new specialists and 15 teams, including the Video post-production studio, Squad setup workshop, Release acceptance desk and Household planning circle.
 - Marketplace shows “New” for the first seven days after an agent or team is created. Editing a listing leaves its original date intact.
 - Dictation shows a live waveform, timer, Cancel and Stop. Stop adds the transcript to your draft. Cancel keeps what you typed.
 
@@ -25,7 +27,12 @@ list to the section for that version.
 - Settings groups repeated project review messages. Expand Details to see who is affected. Local TODO and FIXME checks get a quiet status when model review is unavailable.
 - Chat settings open directly on access and model choices. The folder picker shows the member’s assigned folders and lets you explicitly add another.
 - Connectors and Computer Use now have matching switches and Manage actions. New Chiefs of Staff start with both preferences on. Computer Use waits for your confirmation.
+- The Marketplace website now uses the same 3D bird portraits as Squad. Featured shows large portraits and a group picture for each team.
 - Marketplace replaces the Templates menu. Share team and Import team still work with your own files.
+
+### Fixed
+
+- Continuing a chat from iPhone or opening a search result keeps the requested message in view, even when the conversation takes longer to load.
 
 ## [0.1.28] - 2026-12-14
 

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startBridge } from "./lib/reliability-browser.mjs";
-import { crewTemplates, selectSeedTemplates } from "../services/squad-api/scripts/marketplace-seed.mjs";
+import { crewTemplates, readSeeds, readTeamSeeds, selectSeedTemplates } from "../services/squad-api/scripts/marketplace-seed.mjs";
 import { startLocalMarketplace } from "../services/squad-api/scripts/local-marketplace.mjs";
 import { contentHash, newAttributionId, validateAgentTemplate, validateTeamTemplate } from "../src/lib/marketplace.js";
 import { LOCAL_ADMIN_TOKEN } from "../services/squad-api/scripts/local-marketplace.mjs";
@@ -45,12 +45,13 @@ try {
   // Browsing ------------------------------------------------------------------
   const categories = await call("/api/marketplace/categories");
   assert.equal(categories.success, true, JSON.stringify(categories));
-  assert.equal(categories.data.total, 447); assert.equal(categories.data.teams, 40); assert.equal(categories.data.offline, false);
+  const teamCount = (await readTeamSeeds()).length;
+  assert.equal(categories.data.total, (await readSeeds()).length); assert.equal(categories.data.teams, teamCount); assert.equal(categories.data.offline, false);
   const home = await call("/api/marketplace/home");
   assert.equal(home.success, true, JSON.stringify(home));
   assert.equal(home.data.featured[0].name, "Abner"); assert.equal(home.data.sections.length, 10);
   assert.ok(home.data.teams.every((item) => item.kind === "team" && item.faces.length >= 2));
-  assert.equal((await call("/api/marketplace/agents?kind=team&limit=50")).data.total, 40);
+  assert.equal((await call("/api/marketplace/agents?kind=team&limit=50")).data.total, teamCount);
   const payroll = await call("/api/marketplace/agents?q=payroll");
   const phoebe = payroll.data.agents.find((agent) => agent.name === "Phoebe");
   assert.ok(phoebe, "search finds Phoebe");
@@ -112,6 +113,15 @@ try {
     const result = await call(`/api/marketplace/agents?kind=all&q=${encodeURIComponent(term)}&limit=50`);
     assert.ok(result.data.agents.some(item => item.kind === "team"), term);
     assert.ok(result.data.agents.some(item => item.kind === "agent"), term);
+  }
+
+  const specialists = await selectSeedTemplates(["--specialists-only"]);
+  assert.equal(specialists.templates.length, 68);
+  assert.deepEqual(specialists.featured, []);
+  await assert.rejects(selectSeedTemplates(["--specialists-only", "--engineering-only"]));
+  for (const name of ["Alva", "Character art studio", "Agent workspace migration planner", "Squad setup workshop"]) {
+    const listing = specialists.templates.find(item => item.summary.name === name || item.summary.role === name);
+    await checkListing(listing, listing.summary.name === name ? "name" : "role");
   }
 
   // Pasted links ----------------------------------------------------------------

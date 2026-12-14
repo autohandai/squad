@@ -3757,6 +3757,11 @@ function highlightSearchHit(find, { attempts = 40, delay = 350 } = {}) {
       return;
     }
     element.scrollIntoView?.({ block: "center", behavior: "auto" });
+    // The browser may deliver scroll after the pending open-chat callback.
+    // Let this transcript claim the requested turn in the same task.
+    if (element.hasAttribute("data-message-id")) {
+      element.dispatchEvent(new Event("squad:message-revealed", { bubbles: true }));
+    }
     element.classList.add("bg-muted/60", "rounded-md");
     window.setTimeout(() => element.classList.remove("bg-muted/60", "rounded-md"), 2000);
   }
@@ -15230,8 +15235,14 @@ function Conversation({
       state.fromBottom = scroller.scrollHeight - scroller.scrollTop;
       if (Math.abs(state.fromBottom - state.endFromBottom) > 2) state.moved = true;
     };
+    const keepTarget = () => {
+      state.moved = true;
+      track();
+    };
+    scroller.addEventListener("squad:message-revealed", keepTarget);
     scroller.addEventListener("scroll", track, { passive: true });
     return () => {
+      scroller.removeEventListener("squad:message-revealed", keepTarget);
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
       scroller.removeEventListener("scroll", track);
@@ -15259,6 +15270,8 @@ function Conversation({
     if (!jumped && distanceFromBottom > 80) return undefined;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     const frame = window.requestAnimationFrame(() => {
+      // A search result or Handoff may have moved the view since scheduling.
+      if (chatOpenRef.current.moved && scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 80) return;
       anchor.scrollIntoView({ block: "end", behavior: jumped && !reduced ? "smooth" : "auto" });
     });
     return () => window.cancelAnimationFrame(frame);

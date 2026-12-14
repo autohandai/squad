@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronLeft, ExternalLink, Flag, Link2, RotateCw, Search, Store } from "lucide-react";
+import { Check, ChevronLeft, ExternalLink, Flag, Link2, RotateCw, Search, Sparkles, Store } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { birdFaceSvg } from "@/lib/bird-faces";
-import { AUTOHAND_CREATOR_NAME, CATEGORIES, REPORT_REASONS, addedDate, newListingTimeLeft } from "@/lib/marketplace";
+import { AUTOHAND_CREATOR_NAME, CATEGORIES, REPORT_REASONS, addedDate, newListingTimeLeft, readNewListings, recentCategory } from "@/lib/marketplace";
 import { recordMarketplaceEvent } from "@/lib/product-telemetry";
 import { cn } from "@/lib/utils";
 
@@ -79,13 +79,31 @@ export function MarketplaceDialog({ open, onOpenChange, api, agents = [], copy =
   const [categories, setCategories] = useState(null);
   const [home, setHome] = useState(null);
   const [homeError, setHomeError] = useState("");
-  const [list, setList] = useState({ agents: [], total: 0, nextCursor: null, offline: false, fetchedAt: "" });
+  const [recent, setRecent] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(24);
+  const [source, setList] = useState({ agents: [], total: 0, nextCursor: null, offline: false, fetchedAt: "" });
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState("");
   const [selected, setSelected] = useState(null);
   const [receipts, setReceipts] = useState([]);
   const listRequest = useRef(0);
-  const homeMode = !query.trim() && category === "all";
+  const homeMode = !recent && !query.trim() && category === "all";
+  const recentRows = source.recent ? source.agents : [];
+  const matches = recentCategory(recentRows, category);
+  const list = recent
+    ? { ...source, agents: matches.slice(0, visibleCount), total: matches.length }
+    : source.recent ? { agents: [], total: 0 } : source;
+  const hasMore = recent ? visibleCount < matches.length : Boolean(list.nextCursor);
+  const requestCategory = recent ? "all" : category;
+
+  useEffect(() => {
+    if (!source.recent || !source.agents.length) return;
+    const oldest = source.agents.at(-1);
+    const expiry = setTimeout(() => {
+      setList(current => current === source ? { ...source, agents: source.agents.filter(item => newListingTimeLeft(item.createdAt)) } : current);
+    }, newListingTimeLeft(oldest.createdAt) + 2);
+    return () => clearTimeout(expiry);
+  }, [source]);
 
   const loadHome = useCallback(async () => {
     setHomeError("");
@@ -103,14 +121,21 @@ export function MarketplaceDialog({ open, onOpenChange, api, agents = [], copy =
     setListError("");
     const params = new URLSearchParams({ limit: "24" });
     if (query.trim()) params.set("q", query.trim());
-    if (category === "autohand") params.set("creator", "autohand");
-    else if (category === "teams") params.set("kind", "team");
-    else if (category !== "all") params.set("category", category);
-    if (category !== "teams" && query.trim()) params.set("kind", "all");
+    if (requestCategory === "autohand") params.set("creator", "autohand");
+    else if (requestCategory === "teams") params.set("kind", "team");
+    else if (requestCategory !== "all") params.set("category", requestCategory);
+    if (requestCategory !== "teams" && query.trim()) params.set("kind", "all");
     if (cursor) params.set("cursor", cursor);
     // Counts and the list come from the same moment, so a pill never says 200 above a list of 201.
-    if (!append) api("/api/marketplace/categories").then((data) => { if (ticket === listRequest.current) setCategories(data); }).catch(() => {});
+    if (!append && !recent) api("/api/marketplace/categories").then((data) => { if (ticket === listRequest.current) setCategories(data); }).catch(() => {});
     try {
+      if (recent) {
+        const data = await readNewListings(params => api(`/api/marketplace/agents?${params}`), query, () => ticket === listRequest.current);
+        if (!data || ticket !== listRequest.current) return;
+        setVisibleCount(24);
+        setList({ ...data, recent: true });
+        return;
+      }
       const data = await api(`/api/marketplace/agents?${params}`);
       if (ticket !== listRequest.current) return;
       setList((current) => ({ ...data, agents: append ? [...current.agents, ...data.agents] : data.agents }));
@@ -121,7 +146,7 @@ export function MarketplaceDialog({ open, onOpenChange, api, agents = [], copy =
     } finally {
       if (ticket === listRequest.current) setLoading(false);
     }
-  }, [api, query, category]);
+  }, [api, query, requestCategory, recent]);
 
   useEffect(() => {
     if (!open) return;
@@ -156,7 +181,7 @@ export function MarketplaceDialog({ open, onOpenChange, api, agents = [], copy =
   useEffect(() => {
     if (!open || tab !== "explore" || homeMode) return undefined;
     const timer = setTimeout(() => void load(), query ? 250 : 0);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); listRequest.current++; };
   }, [open, tab, load, query, homeMode, visit]);
   // On the page (ADR-0261) each new opening (menu, ⌘K, overflow) is a fresh
   // visit, as reopening the dialog was: back to the first screen, read again.
@@ -170,13 +195,17 @@ export function MarketplaceDialog({ open, onOpenChange, api, agents = [], copy =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visit]);
 
-  const pills = useMemo(() => [
+  const standardPills = useMemo(() => [
     { id: "all", label: copy.marketplaceAll || "All", count: categories ? categories.total + (categories.teams || 0) : undefined },
     { id: "teams", label: copy.marketplaceTeams || "Teams", count: categories?.teams },
     { id: "autohand", label: copy.marketplaceFromAutohand || "From Autohand", count: categories?.autohand },
     ...CATEGORIES.map((item) => ({ ...item, count: categories?.categories?.find((entry) => entry.id === item.id)?.count })),
   ], [categories, copy]);
 
+  const pills = recent
+    ? [standardPills[0], { id: "agents", label: copy.marketplaceAgents || "Agents" }, ...standardPills.slice(1)]
+      .map(item => ({ ...item, count: loading ? undefined : recentCategory(recentRows, item.id).length }))
+    : standardPills;
   const openListing = (listing, placement) => setSelected({ kind: "marketplace", listingKind: listing.kind === "team" ? "team" : "agent", id: listing.id, listing, via: "in-app", placement });
   const viewAll = (id) => { setQuery(""); setCategory(id); };
 
@@ -220,13 +249,24 @@ export function MarketplaceDialog({ open, onOpenChange, api, agents = [], copy =
 
               {tab === "explore" ? (
                 <>
-                  <div className="relative mt-4">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-                    <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={copy.marketplaceSearchV2 || "Search agents, teams and creators"} aria-label={copy.marketplaceSearchV2 || "Search agents, teams and creators"} className="h-10 pl-9 text-sm" data-testid="marketplace-search" />
+                  <div className="mt-4 flex items-center gap-2">
+                    <div className="relative min-w-0 flex-1">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                      <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={copy.marketplaceSearchV2 || "Search agents, teams and creators"} aria-label={copy.marketplaceSearchV2 || "Search agents, teams and creators"} className="h-10 pl-9 text-sm" data-testid="marketplace-search" />
+                    </div>
+                    <Button type="button" variant={recent ? "default" : "outline"} aria-pressed={recent} data-testid="marketplace-new-filter"
+                      className="h-10 shrink-0 gap-1.5 px-3 text-sm" onClick={() => {
+                        if (category === "agents") setCategory("all");
+                        setRecent(!recent);
+                        setVisibleCount(24);
+                      }}>
+                      {recent ? <Check aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
+                      {copy.marketplaceWhatsNew || "What’s new"}
+                    </Button>
                   </div>
                   <div className="-mx-1 mt-3 flex gap-x-3 gap-y-1 overflow-x-auto px-1 pb-1 text-xs [scrollbar-width:none] sm:flex-wrap" role="tablist" aria-label={copy.marketplaceCategories || "Categories"}>
                     {pills.map((item) => (
-                      <button key={item.id} type="button" role="tab" aria-selected={category === item.id} onClick={() => setCategory(item.id)}
+                      <button key={item.id} type="button" role="tab" aria-selected={category === item.id} onClick={() => { setCategory(item.id); setVisibleCount(24); }}
                         className={cn("shrink-0 whitespace-nowrap underline-offset-4 transition-colors hover:text-foreground", category === item.id ? "text-foreground underline" : "text-muted-foreground")}>
                         {item.label}{Number.isInteger(item.count) ? <span className="ml-1 tabular-nums text-muted-foreground/70">{item.count}</span> : null}
                       </button>
@@ -245,7 +285,7 @@ export function MarketplaceDialog({ open, onOpenChange, api, agents = [], copy =
                         </p>
                       ) : null}
                       <div className="flex items-baseline justify-between gap-3 pt-5 pb-2">
-                        <h3 className="text-base font-semibold">{query.trim() ? (copy.marketplaceResults || "Results") : pills.find((item) => item.id === category)?.label}</h3>
+                        <h3 className="text-base font-semibold">{recent ? (copy.marketplaceThisWeek || "New in the last 7 days") : query.trim() ? (copy.marketplaceResults || "Results") : pills.find((item) => item.id === category)?.label}</h3>
                         {!listError ? <span className="text-xs tabular-nums text-muted-foreground">{list.total}</span> : null}
                       </div>
                       {list.agents.length ? (
@@ -259,8 +299,8 @@ export function MarketplaceDialog({ open, onOpenChange, api, agents = [], copy =
                           {query.trim() ? (copy.marketplaceNoMatchQuery || "Nothing matches “{q}”. Try a role, a skill or a creator.").replace("{q}", query.trim()) : copy.marketplaceNoMatch || "Nothing here yet."}
                         </p>
                       ) : null}
-                      {list.nextCursor && !loading ? (
-                        <Button variant="ghost" size="sm" className="mt-2 self-start text-xs" onClick={() => void load({ append: true, cursor: list.nextCursor })}>{copy.loadMore || "Load more"}</Button>
+                      {hasMore && !loading ? (
+                        <Button variant="ghost" size="sm" className="mt-2 self-start text-xs" onClick={() => recent ? setVisibleCount(count => count + 24) : void load({ append: true, cursor: list.nextCursor })}>{copy.loadMore || "Load more"}</Button>
                       ) : null}
                     </>
                   )}

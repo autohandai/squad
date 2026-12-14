@@ -11,7 +11,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readCrewSeeds, readEngineeringSeeds, readNovemberSeeds, readPresetSeeds, readSeeds, readTeamSeeds, readFeatured, seedTemplates, teamTemplates } from "./marketplace-seed.mjs";
+import { readCrewSeeds, readEngineeringSeeds, readNovemberSeeds, readPresetSeeds, readSpecialistSeeds, readSeeds, readTeamSeeds, readFeatured, seedTemplates, teamTemplates } from "./marketplace-seed.mjs";
 import { CATEGORY_IDS } from "../../../src/lib/marketplace.js";
 import { roleTemplates } from "../../../src/lib/member-profiles.js";
 import { BIRD_FACE_IDS } from "../../../src/lib/bird-faces.js";
@@ -75,6 +75,7 @@ async function main() {
   const all = await readSeeds();
   const problems = [];
   const fresh = !only ? all.slice(200)
+    : basename(only) === "specialist-profiles.json" ? await readSpecialistSeeds(dirname(only))
     : basename(only) === "engineering-profiles.json" ? await readEngineeringSeeds(dirname(only))
     : JSON.parse(await readFile(only, "utf8"));
   for (const seed of fresh) problems.push(...seedProblems(seed));
@@ -148,8 +149,20 @@ async function main() {
       if (!members.some(seed => seed.role.startsWith(level + " "))) throw new Error(team.slug + ": missing " + level);
     }
   }
+  const specialists = await readSpecialistSeeds();
+  const specialistRoles = new Set(specialists.map(seed => seed.role.toLowerCase()));
+  const specialistSlugs = new Set(specialists.map(seed => seed.slug));
+  const groups = teamSeeds.filter(team => specialistSlugs.has(team.lead));
+  const grouped = new Set(groups.flatMap(team => team.members));
+  if (specialists.length !== 53 || specialistRoles.size !== 53 ||
+      pool.filter(seed => specialistRoles.has(seed.role.toLowerCase())).length !== 53) {
+    throw new Error("Expected 53 new specialist roles distinct from the earlier catalogue");
+  }
+  if (groups.length !== 15 || grouped.size !== 53 || specialists.some(seed => !grouped.has(seed.slug))) {
+    throw new Error("All 53 specialists must be represented in the 15 new teams");
+  }
   const featured = await readFeatured();
-  console.log(`${templates.length} seed agents valid (${engineers.length} engineering specialists, ${presets.length} standalone presets, ${crew.length} migrated, ${november.length} added from ${files.length} files: ${JSON.stringify(added)}); ${templates.reduce((sum, t) => sum + t.summary.skills.length, 0)} skills; ${teams.length} team templates; ${featured.length} featured`);
+  console.log(`${templates.length} seed agents valid (${specialists.length} cross-functional specialists, ${engineers.length} engineering specialists, ${presets.length} standalone presets, ${crew.length} migrated, ${november.length} added from ${files.length} files: ${JSON.stringify(added)}); ${templates.reduce((sum, t) => sum + t.summary.skills.length, 0)} skills; ${teams.length} team templates; ${featured.length} featured`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

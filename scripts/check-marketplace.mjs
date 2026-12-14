@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import {
-  APP_ROUTE_PREFIX, newListingTimeLeft, ATTRIBUTION_ID, CATEGORIES, TEAM_APP_ROUTE_PREFIX, listingSummary, newAttributionId, teamTemplateFindings, teamTemplateFromMembers, validateTeamTemplate, appRouteForRequest, buildDeepLink, canonicalJson, contentHash, grokTemplate, memberTemplateFindings, parseDeepLink,
+  APP_ROUTE_PREFIX, newListingTimeLeft, readNewListings, recentCategory, ATTRIBUTION_ID, CATEGORIES, TEAM_APP_ROUTE_PREFIX, listingSummary, newAttributionId, teamTemplateFindings, teamTemplateFromMembers, validateTeamTemplate, appRouteForRequest, buildDeepLink, canonicalJson, contentHash, grokTemplate, memberTemplateFindings, parseDeepLink,
   parseGrokBotPage, parseMarketplaceLink, requestFromAppRoute, seedListingId, templateFromMember, validateAgentTemplate, validateListingInput,
 } from "../src/lib/marketplace.js";
 import { validateTeamFile } from "../src/lib/teams.js";
@@ -188,4 +188,29 @@ const skill = { name: "release-checklist", description: "Checks a release.", tex
   assert.deepEqual(parseMarketplaceLink("https://autohand.ai/squad/marketplace/teams/abcdefgh1234/"), { kind: "marketplace", listing: "team", id: "abcdefgh1234" });
 }
 
-console.log("check-marketplace: templates, team templates, listings, links, attribution and Grok pages OK");
+// An older featured item can sit ahead of an entire week of newer results.
+{
+  const stamp = days => new Date(Date.now() - days * 86400000).toISOString();
+  const row = (id, age, featured = false, kind = "agent") => ({ id, name: id, createdAt: stamp(age), kind, featured, category: "design" });
+  const pages = [
+    { agents: [row("old", 12, true), row("one", 5, true)], nextCursor: "second" },
+    { agents: [row("one", 5, true), row("two", 1, false, "team"), row("oldest", 9)], nextCursor: "unused", stale: true },
+  ];
+  const rows = await readNewListings(async params => {
+    const search = new URLSearchParams(params);
+    assert.equal(search.get("q"), "design");
+    assert.equal(search.get("kind"), "all");
+    assert.equal(search.get("cursor"), pages.length === 2 ? null : "second");
+    return pages.shift();
+  }, " design ");
+  assert.deepEqual(rows.agents.map(item => item.id), ["two", "one"]);
+  assert.equal(rows.stale, true);
+  assert.equal(rows.total, 2);
+  assert.equal(recentCategory(rows.agents, "teams")[0].name, "two");
+  assert.equal(recentCategory(rows.agents, "agents")[0].name, "one");
+  assert.equal(recentCategory(rows.agents, "sales").length, 0);
+  assert.equal(await readNewListings(async () => ({ agents: [] }), "", () => false), null);
+  await assert.rejects(readNewListings(async () => ({ agents: [], nextCursor: "loop" }), ""), /pagination/);
+}
+
+console.log("check-marketplace: templates, team templates, listings, the seven-day window, links, attribution and Grok pages OK");

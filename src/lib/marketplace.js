@@ -160,6 +160,44 @@ export function newListingTimeLeft(createdAt, now = Date.now()) {
   return Math.max(0, created + 7 * 24 * 60 * 60 * 1000 - now);
 }
 
+// Both clients use the public cursor contract. Featured rows come first at
+// any age, followed by ordinary rows ordered by creation time, newest first.
+// Only the New view reads past the first page to find the seven-day boundary.
+export async function readNewListings(read, query, isCurrent = () => true) {
+  const params = new URLSearchParams({ kind: "all", limit: "48" });
+  if (query.trim()) params.set("q", query.trim());
+  const rows = new Map();
+  const cursors = new Set();
+  let result;
+  do {
+    const page = await read(params.toString());
+    if (!isCurrent()) return null;
+    if (!result || page.offline || page.stale) result = page;
+    let passedWeek = false;
+    const now = Date.now();
+    for (const item of page.agents) {
+      if (newListingTimeLeft(item.createdAt, now)) rows.set(item.id, item);
+      else if (item.featured === false && Date.parse(item.createdAt) <= now) passedWeek = true;
+    }
+    if (passedWeek || !page.nextCursor) break;
+    if (cursors.has(page.nextCursor)) throw new Error("Marketplace pagination stalled. Try again.");
+    cursors.add(page.nextCursor);
+    params.set("cursor", page.nextCursor);
+  } while (isCurrent());
+  const agents = [...rows.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.name.localeCompare(b.name));
+  return { ...result, agents, total: agents.length, nextCursor: null };
+}
+
+export function recentCategory(rows, category) {
+  switch (category) {
+    case "all": return rows;
+    case "teams": return rows.filter(item => item.kind === "team");
+    case "agents": return rows.filter(item => item.kind !== "team");
+    case "autohand": return rows.filter(item => item.creator?.kind === "autohand");
+    default: return rows.filter(item => item.category === category);
+  }
+}
+
 /** "Added 17 Nov 2026" in the reader's locale, or "" for a bad date. */
 export function addedDate(value, locale = "en-GB") {
   const date = new Date(value);
