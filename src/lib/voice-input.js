@@ -108,10 +108,11 @@ export function createDictation({ Recognition, lang = "en-US", onText, onProblem
     if (local) recogniser.processLocally = true;
 
     let final = "";
-    recogniser.onstart = () => setState("listening");
+    recogniser.onstart = () => { if (id === session && instance === recogniser) setState("listening"); };
     // `results` is the whole session; rebuilding from index 0 each time means a
     // repeated final result is never appended twice, whatever resultIndex says.
     recogniser.onresult = (event) => {
+      if (id !== session || instance !== recogniser) return;
       let heard = "";
       let interim = "";
       for (let index = 0; index < event.results.length; index += 1) {
@@ -123,14 +124,16 @@ export function createDictation({ Recognition, lang = "en-US", onText, onProblem
       onText?.(final, interim);
     };
     recogniser.onerror = (event) => {
+      if (id !== session || instance !== recogniser) return;
       const code = String(event?.error || "");
       if (code === "no-speech" || code === "aborted") return;
       onProblem?.(DICTATION_PROBLEMS[code] || `Dictation stopped: ${code || "unknown error"}.`);
     };
     recogniser.onend = () => {
+      if (id !== session || instance !== recogniser) return;
       if (instance === recogniser) instance = null;
-      setState("idle");
       onText?.(final, "");
+      setState("idle");
     };
     instance = recogniser;
     try {
@@ -138,8 +141,8 @@ export function createDictation({ Recognition, lang = "en-US", onText, onProblem
       return true;
     } catch (error) {
       instance = null;
-      setState("idle");
       onProblem?.(`Dictation could not start: ${error?.message || "unknown error"}.`);
+      setState("idle");
       return false;
     }
   }

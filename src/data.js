@@ -5,7 +5,7 @@ export { AUTOHAND_SKILLS_REGISTRY_URL, roleTemplates };
 export { brainCardFields } from "./lib/brain-card.js";
 
 
-// The bird cast (ADR-0235, ADR-0243): 300 birds. The ten New Zealand birds
+// The bird cast (ADR-0235, ADR-0243): 306 birds. The ten New Zealand birds
 // carry a subtle role hint, so members read as a team at a glance; the rest
 // are picked by hand. The picker lists them by name, never by country.
 export const birdAvatarOptions = [

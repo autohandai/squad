@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The agent marketplace through a real bridge (ADR-0246): the local Squad API
-// (workerd, D1, the 200 seeds) and a loopback stand-in for x.ai. Browsing,
+// (workerd, D1, all published seeds) and a loopback stand-in for x.ai. Browsing,
 // verified template fetches, checksum refusals, offline fallback, receipts,
 // Grok Bot previews and their limits, and publishing with the signed-in
 // fixture account, including secret refusal, versions and unpublishing.
@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startBridge } from "./lib/reliability-browser.mjs";
+import { crewTemplates, selectSeedTemplates } from "../services/squad-api/scripts/marketplace-seed.mjs";
 import { startLocalMarketplace } from "../services/squad-api/scripts/local-marketplace.mjs";
 import { contentHash, newAttributionId, validateAgentTemplate, validateTeamTemplate } from "../src/lib/marketplace.js";
 import { LOCAL_ADMIN_TOKEN } from "../services/squad-api/scripts/local-marketplace.mjs";
@@ -44,12 +45,12 @@ try {
   // Browsing ------------------------------------------------------------------
   const categories = await call("/api/marketplace/categories");
   assert.equal(categories.success, true, JSON.stringify(categories));
-  assert.equal(categories.data.total, 350); assert.equal(categories.data.teams, 21); assert.equal(categories.data.offline, false);
+  assert.equal(categories.data.total, 447); assert.equal(categories.data.teams, 40); assert.equal(categories.data.offline, false);
   const home = await call("/api/marketplace/home");
   assert.equal(home.success, true, JSON.stringify(home));
   assert.equal(home.data.featured[0].name, "Abner"); assert.equal(home.data.sections.length, 10);
   assert.ok(home.data.teams.every((item) => item.kind === "team" && item.faces.length >= 2));
-  assert.equal((await call("/api/marketplace/agents?kind=team&limit=50")).data.total, 21);
+  assert.equal((await call("/api/marketplace/agents?kind=team&limit=50")).data.total, 40);
   const payroll = await call("/api/marketplace/agents?q=payroll");
   const phoebe = payroll.data.agents.find((agent) => agent.name === "Phoebe");
   assert.ok(phoebe, "search finds Phoebe");
@@ -77,6 +78,41 @@ try {
   assert.ok(validateTeamTemplate(teamFetch.data.document).ok);
   assert.equal(teamFetch.data.document.members.length, 4);
   assert.equal(teamFetch.data.contentHash, await contentHash(teamFetch.data.document));
+
+  // Each former built-in is discoverable and installable through the same
+  // verified path as any other listing, as is every individual specialist.
+  const { templates } = await crewTemplates();
+  assert.equal(templates.length, 27);
+  const presets = await selectSeedTemplates(["--presets-only"]);
+  assert.equal(presets.templates.length, 9);
+  assert.deepEqual(presets.featured, []);
+  await assert.rejects(selectSeedTemplates(["--presets-only", "--crew-only"]));
+  async function checkListing({ id, kind, hash, document, summary }, searchBy) {
+    const results = await call(`/api/marketplace/agents?kind=${kind}&q=${encodeURIComponent(summary[searchBy])}`);
+    assert.ok(results.data.agents.some(item => item.id === id), summary.name);
+    const result = await call("/api/marketplace/fetch", "POST", { id, sha256: hash });
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(result.data.kind, kind);
+    assert.deepEqual(result.data.document, document);
+    assert.equal(await contentHash(result.data.document), hash);
+  }
+  for (const listing of templates) await checkListing(listing, "name");
+  for (const listing of presets.templates) {
+    assert.equal(listing.kind, "agent");
+    assert.equal(listing.summary.hasMemory, false);
+    await checkListing(listing, "role");
+  }
+
+  // One verified download per team exercises every specialist and the shared channel.
+  const engineering = await selectSeedTemplates(["--engineering-only"]);
+  assert.equal(engineering.templates.length, 80);
+  assert.deepEqual(engineering.featured, []);
+  for (const listing of engineering.templates.filter(item => item.kind === "team")) await checkListing(listing, "name");
+  for (const term of ["golang", "python 3", "code migration"]) {
+    const result = await call(`/api/marketplace/agents?kind=all&q=${encodeURIComponent(term)}&limit=50`);
+    assert.ok(result.data.agents.some(item => item.kind === "team"), term);
+    assert.ok(result.data.agents.some(item => item.kind === "agent"), term);
+  }
 
   // Pasted links ----------------------------------------------------------------
   assert.deepEqual((await call("/api/marketplace/resolve", "POST", { link: `https://autohand.ai/squad/marketplace/${phoebe.id}` })).data, { kind: "marketplace", listing: "agent", id: phoebe.id });

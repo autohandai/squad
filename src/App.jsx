@@ -350,12 +350,10 @@ import { TeamMenu } from "@/components/teams/TeamMenu";
 import { ShareTeamDialog } from "@/components/teams/ShareTeamDialog";
 import { ImportTeamDialog } from "@/components/teams/ImportTeamDialog";
 import { NewTeamDialog } from "@/components/teams/NewTeamDialog";
-import { TemplatesDialog } from "@/components/teams/TemplatesDialog";
 import { MarketplaceDialog } from "@/components/marketplace/MarketplaceDialog";
 import { PublishAgentDialog } from "@/components/marketplace/PublishAgentDialog";
 import { requestFromAppRoute } from "@/lib/marketplace";
 import { TeamBuildRows } from "@/components/teams/TeamBuildRows";
-import { builtInTeamTemplates } from "@/data/team-templates";
 import { TEAM_BUILDS_STORAGE_KEY, buildFinishedEvent, buildMemberDraft, createTeamBuild, patchBuild as patchTeamBuildRecord, patchBuildMember as patchTeamBuildMember, pendingBuildMembers, resumeBuilds, teamDocumentFromProposal } from "@/lib/team-builder";
 import { duplicateCreationStash, hiddenMembers, hidePatch, markUnreadReadAt, orderMembers, pinPatch } from "@/lib/member-menus";
 import { planImport, presetTemplate, uniqueName, validateTeamFile } from "@/lib/teams";
@@ -451,6 +449,9 @@ import { formatDuration } from "@/lib/duration";
 import { CHAT_STREAM_CEILING_MS } from "@/lib/chat-timing";
 import { dmTurns, withCeiling } from "@/lib/dm-turns";
 import { isSettingsDestination, legacySettingsRedirect, settingsReturnSnapshot, readSettingsReturn, rememberSettingsReturn, settingsPath, settingsSectionFromRoute, DEFAULT_SETTINGS_SECTION } from "@/lib/settings-navigation";
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
+import { ProjectObservationStatus } from "@/components/settings/ProjectObservationStatus";
+import { SkinPreview } from "@/components/settings/SkinPreview";
 import { SettingsShell, SettingsSectionHeader } from "@/components/settings/SettingsShell";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { isNoTextReply, isRecoveryNotice, withoutRecoveryNotices, withoutReflectionPreamble, recoverCompletedHandoffParents, recoverInterruptedChats, recoverInterruptedHandoffs, recoverOrphanedChats, restoreRepliesFromRuns, settleChannelReplies } from "@/lib/chat-recovery";
@@ -1495,12 +1496,6 @@ const MEMORY_STATUSES = ["pending", "accepted", "rejected"];
 function storageKeysFor(name) {
   return [STORAGE_KEYS[name]];
 }
-
-const RUN_MODES = [
-  { id: "prompt", label: "Command", detail: "--prompt" },
-  { id: "auto", label: "Auto", detail: "--auto-mode" },
-  { id: "goal", label: "Goal", detail: "--goal" },
-];
 
 const SIDEBAR_SHORTCUT_LABEL = "Cmd/Ctrl+B";
 const WORKING_TASK_STATUSES = new Set(["running", "launching", "handoff-pending"]);
@@ -5815,31 +5810,19 @@ function App({ initialData }) {
     await api("/api/marketplace/imports", { method: "POST", body: JSON.stringify(receipt) }).catch(() => {});
   }
 
-  // Teams from an objective or a template (ADR-0118). A build is the record
+  // Teams from an objective or Marketplace (ADR-0118). A build is the record
   // of one team being added: its members are prepared one at a time in the
   // background through the same `createAgent` New member uses, then one
   // bridge call adds the channel, the routines (paused) and the connectors
   // (off). The record persists so a reload shows what was interrupted and
   // offers Retry instead of losing the team.
   const [newTeamOpen, setNewTeamOpen] = useState(false);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [teamTemplates, setTeamTemplates] = useState(builtInTeamTemplates);
   const [teamBuilds, setTeamBuilds] = useState(() => resumeBuilds(readStored([TEAM_BUILDS_STORAGE_KEY], [])));
   const teamBuildsRef = useRef(teamBuilds);
   teamBuildsRef.current = teamBuilds;
   useEffect(() => {
     persistLocal(TEAM_BUILDS_STORAGE_KEY, teamBuilds);
   }, [teamBuilds]);
-  useEffect(() => {
-    if (!templatesOpen) return;
-    api("/api/teams/templates")
-      .then((data) => {
-        if (Array.isArray(data?.templates) && data.templates.length) setTeamTemplates(data.templates);
-      })
-      .catch(() => {
-        // An older bridge has no templates route; the bundled copies stand.
-      });
-  }, [templatesOpen]);
   const pendingTeamMemberNames = useMemo(() => teamBuilds.flatMap((build) => pendingBuildMembers(build).map((member) => member.name)), [teamBuilds]);
 
   function updateTeamBuild(id, patch) {
@@ -5952,7 +5935,7 @@ function App({ initialData }) {
   // Non-blocking: the dialog has already closed when this runs. The plan
   // comes from the bridge (names made unique against the squad and the
   // members still being prepared), the drafts are what createAgent takes.
-  async function addTeam(document, { trusted = false, source = "template", targetChannelId = "", goalOwner = "", goalObjective = "", workspace = "" } = {}) {
+  async function addTeam(document, { trusted = false, source = "objective", targetChannelId = "", goalOwner = "", goalObjective = "", workspace = "" } = {}) {
     const validated = validateTeamFile(document);
     if (!validated.ok) return;
     const existingMemberNames = [...membersRef.current.map((agent) => agent.name), ...pendingTeamMemberNames];
@@ -7430,6 +7413,7 @@ function App({ initialData }) {
     setRoute(target);
   }, [route]);
 
+  const [messageSession, setMessageSession] = useState(0);
   function navigate(path) {
     if (isSystemResetPending()) return;
     const state = { squadOwnership: currentOwnership()?.storageKey };
@@ -7441,6 +7425,7 @@ function App({ initialData }) {
     } else if (isSettingsDestination(route)) {
       rememberSettingsReturn(null);
     }
+    if (path === "/messages/new") setMessageSession(value => value + 1);
     window.history.pushState(state, "", path);
     setRoute(path);
     setMobileSidebarOpen(false);
@@ -9658,6 +9643,7 @@ function App({ initialData }) {
       // An imported member starts where it can only ask (ADR-0106).
       // A Chief of Staff starts with Manage the team on (ADR-0265); it can be turned off.
       permissions: draft.employeeType === "chief-of-staff" ? normalizePermissionState(withTeamManagement(basePermissions, true)) : basePermissions,
+      ...(draft.employeeType === "chief-of-staff" ? { computerUseRequested: true } : {}),
       modelAssignment: { mode: "inherit" },
       stats: { activeDays: 0, automations: 0, tasks: 0, projects: projects.length },
       memory: ["Created from Autohand Squad.", `Autohand Skills Source: ${AUTOHAND_SKILLS_REGISTRY_URL}`],
@@ -10734,7 +10720,6 @@ function App({ initialData }) {
         api={api}
         avatarStyle={avatarStyle}
         onOpenListing={openMarketplaceListing}
-        onOpenTemplates={() => setTemplatesOpen(true)}
       />
       <PublishAgentDialog
         open={Boolean(publishMember)}
@@ -10742,15 +10727,6 @@ function App({ initialData }) {
         member={publishMember}
         api={api}
         copy={localeCopy}
-      />
-      <TemplatesDialog
-        open={templatesOpen}
-        onOpenChange={setTemplatesOpen}
-        templates={teamTemplates}
-        agents={agents}
-        copy={localeCopy}
-        onAddTeam={(document, options) => void addTeam(document, options)}
-        onImportFile={() => setImportTeamOpen(true)}
       />
       <div className="app-shell-root relative min-h-screen overflow-x-clip bg-background text-foreground">
         {/* The window's only drag region. Empty on purpose: Tauri drags only
@@ -10803,7 +10779,6 @@ function App({ initialData }) {
             workspaceSwitcher={workspaceSwitcher}
             renderMemberMenu={renderMemberMenu}
             onCreateTeam={() => setNewTeamOpen(true)}
-            onTemplates={() => setTemplatesOpen(true)}
             onMarketplace={openMarketplace}
             onChatNewMember={() => void startBlankMember()}
             onCollapsedChange={setDesktopSidebarCollapsed}
@@ -10891,7 +10866,7 @@ function App({ initialData }) {
                 <p className="text-sm text-muted-foreground" role="status" data-testid="chat-continuity-opening">Opening the chat from your iPhone…</p>
               </section>
             ) : routePath === "/messages/new" ? (
-              <ConversationComposer agents={agents} channels={channels.filter(channel => !isGroupChat(channel))} presenceFor={entryFor} onOpenChannel={(channel) => navigate(channelsPath(channel.id))} api={api} avatarStyle={avatarStyle} onOpenListing={openMarketplaceListing} renderAvatar={(agent, className) => <AgentAvatar agent={agent} className={className} />} onStart={startConversation} onCancel={() => navigate(squadDirectoryPath())} />
+              <ConversationComposer key={messageSession} agents={agents} channels={channels.filter(channel => !isGroupChat(channel))} presenceFor={entryFor} onOpenChannel={(channel) => navigate(channelsPath(channel.id))} api={api} avatarStyle={avatarStyle} onOpenListing={openMarketplaceListing} renderAvatar={(agent, className) => <AgentAvatar agent={agent} className={className} />} onStart={startConversation} onCancel={() => navigate(squadDirectoryPath())} />
             ) : routePath === "/memory" ? (
               <Suspense fallback={<p className="px-8 py-8 text-sm text-muted-foreground">Opening memory…</p>}><MemoryPage api={api} navigate={navigate} onSettings={() => openSettings("memory")} /></Suspense>
             ) : isSquadDirectory ? (
@@ -10922,7 +10897,6 @@ function App({ initialData }) {
                 onImportTeam={() => setImportTeamOpen(true)}
                 onNewTeam={() => setNewTeamOpen(true)}
                 onChatNewMember={() => void startBlankMember()}
-                onTemplates={() => setTemplatesOpen(true)}
                 teamBuilds={teamBuilds}
                 onRetryTeamBuild={(id) => void runTeamBuild(id)}
                 onDismissTeamBuild={dismissTeamBuild}
@@ -11340,10 +11314,6 @@ function App({ initialData }) {
               onChatNewMember={() => {
                 setMobileSidebarOpen(false);
                 void startBlankMember();
-              }}
-              onTemplates={() => {
-                setMobileSidebarOpen(false);
-                setTemplatesOpen(true);
               }}
               onMarketplace={() => {
                 setMobileSidebarOpen(false);
@@ -12419,6 +12389,7 @@ function ChannelsPage({
               ) : null}
               {draftWarning ? <p role="status" className="mb-2 px-1 text-xs text-muted-foreground">{draftWarning}</p> : null}
               <MessageComposer
+                key={channel.id}
                 command={Boolean(commandLine)}
                 submitLabel={commandLine ? "Run command" : "Send"}
                 submitBlocked={Boolean(commandError || nobody || (!members.length && !replyTo && !needsGoal && !commandLine))}
@@ -13182,10 +13153,6 @@ function MarkdownBlocks({ text, muted = false, reply = false, streaming = false,
   );
 }
 
-function runModeLabel(id, copy = getLocaleCopy(DEFAULT_LOCALE)) {
-  return copy.runModeLabels?.[id] || RUN_MODES.find((item) => item.id === id)?.label || id;
-}
-
 function policyLabel(id, copy = getLocaleCopy(DEFAULT_LOCALE)) {
   return copy.policyLabels?.[id] || POLICY_OPTIONS.find((item) => item.id === id)?.label || id;
 }
@@ -13381,6 +13348,7 @@ function buildTeammateContext(agent, agents = [], { hop = 0 } = {}) {
 function channelActionMember(agent, workspace = agent.workspace) {
   return {
     ...agentLaunchPayload(agent, workspace),
+    ...(agent.computerUseRequested ? { computerUseRequested: true } : {}),
     // Registration describes the member, independently of this turn's working directory.
     workspace: agent.workspace || "",
     permissions: agent.permissions,
@@ -14071,7 +14039,6 @@ function SidebarContent({
   renderMemberMenu = null,
   onCreateTeam,
   onChatNewMember,
-  onTemplates,
   onMarketplace,
   onMarkChannelsRead,
   draftAgentIds = new Set(),
@@ -14173,7 +14140,6 @@ function SidebarContent({
         createTeam: onCreateTeam,
         chatNewMember: onChatNewMember,
         newMessage: () => navigate("/messages/new"),
-        templates: onTemplates,
         marketplace: onMarketplace,
         missionControl: onMissionControl,
       }}
@@ -14859,15 +14825,22 @@ function Conversation({
   // the Autohand CLI policy with no prompts; Claude Code and Codex derive "full".
   const defaultLaunch = agent.launch || { mode: "prompt", policy: "yes", model: "", dryRun: false };
   const [harnessPopoverOpen, setHarnessPopoverOpen] = useState(false);
-  const defaultWorkspace =
-    requestedWorkspace && !isBlockedWorkspace(requestedWorkspace, runtime)
-      ? requestedWorkspace
-      : getAgentWorkspace(agent, runtime, workspaces);
+  // Only the primary folder and this member's assigned projects confer access.
+  // A deep link, another member's recent folder or a stale draft cannot add one.
+  const maxProjects = configuredProjectLimit(runtime);
+  const projects = useMemo(() => normalizeAgentProjects(
+    [...(Array.isArray(agent.projects) ? agent.projects : []), agent.workspace].filter(Boolean),
+    "", workspaces, PROJECT_LIMIT_UPPER_BOUND
+  ), [agent.projects, agent.workspace, workspaces]);
+  const memberWorkspaceChoices = projects.filter(project => !isBlockedWorkspace(project.path, runtime))
+    .map(project => ({ path: project.path, label: project.name || workspaceName(project.path) }));
+  const defaultWorkspace = [requestedWorkspace, agent.workspace].find(path => memberWorkspaceChoices.some(item => item.path === path))
+    || memberWorkspaceChoices[0]?.path || "";
   const [workspace, setWorkspace] = useState(defaultWorkspace);
   const [replyRoot, setReplyRoot] = useState(null);
   const replyThreads = useMemberThreadSummaries(api, agent.id);
   const replySheet = <MemberReplyThread api={api} member={agent} root={replyRoot} onClose={() => setReplyRoot(null)} workspace={workspace} renderBody={text => <MarkdownBlocks reply text={text} />} />;
-  const [mode, setMode] = useState(defaultLaunch.mode);
+  const mode = "prompt";
   const [policy, setPolicy] = useState(defaultLaunch.policy);
   const [model, setModel] = useState(defaultLaunch.model || "");
   const [dryRun, setDryRun] = useState(defaultLaunch.dryRun);
@@ -14884,7 +14857,6 @@ function Conversation({
   // Execution settings still belong to the newly selected member.
   useEffect(() => {
     setWorkspace(defaultWorkspace);
-    setMode(defaultLaunch.mode);
     setPolicy(defaultLaunch.policy);
     setModel(defaultLaunch.model || "");
     setDryRun(defaultLaunch.dryRun);
@@ -14966,9 +14938,9 @@ function Conversation({
   const [mentionLoading, setMentionLoading] = useState(false);
   const [mentionError, setMentionError] = useState("");
   const [mentionIndex, setMentionIndex] = useState(0);
-  const activeMode = RUN_MODES.find((item) => item.id === mode) || RUN_MODES[0];
   const prompt = promptByAgent[agent.id] || "";
-  const canSubmitDraft = Boolean(prompt.trim() || attachmentDraft.ready.length) && !attachmentDraft.blocked;
+  const [dictating, setDictating] = useState(false);
+  const canSubmitDraft = !dictating && Boolean(prompt.trim() || attachmentDraft.ready.length) && !attachmentDraft.blocked;
   const { entryFor: entryForPresence, stopMember } = usePresence();
   useEffect(() => {
     if (!initialPrompt || !agent?.id) return;
@@ -14996,15 +14968,7 @@ function Conversation({
     [deferredPrompt, agent]
   );
   const latestRun = runs[0];
-  const maxProjects = configuredProjectLimit(runtime);
-  const projects = useMemo(
-    () => normalizeAgentProjects(agent.projects, agent.workspace, workspaces, maxProjects),
-    [agent.projects, agent.workspace, maxProjects, workspaces]
-  );
-  const memberWorkspaceChoices = normalizeAgentProjects([{ path: workspace }, ...projects], "", workspaces, maxProjects)
-    .filter(project => !isBlockedWorkspace(project.path, runtime))
-    .map(project => ({ path: project.path, label: project.name || workspaceName(project.path) }));
-  const blockedWorkspace = isBlockedWorkspace(workspace, runtime);
+  const blockedWorkspace = !memberWorkspaceChoices.some(item => item.path === workspace);
   const launchPermissions = resolveAgentPermissionsForWorkspace(agent, workspace);
   const launchWarnings = useMemo(
     () => launchPermissionWarnings({ permissions: launchPermissions, prompt: deferredPrompt, mode, policy }),
@@ -15185,10 +15149,8 @@ function Conversation({
       setWorkspace(normalizedWorkspace);
       return;
     }
-    if (!workspace || isBlockedWorkspace(workspace, runtime)) {
-      setWorkspace(defaultWorkspace);
-    }
-  }, [agent.id, defaultWorkspace, runtime, workspace]);
+    if (blockedWorkspace) setWorkspace(defaultWorkspace);
+  }, [agent.id, defaultWorkspace, runtime, workspace, blockedWorkspace]);
 
   useEffect(() => {
     if (!mentionOpen || !isFileMentionQuery || blockedWorkspace || !workspace) {
@@ -15343,6 +15305,7 @@ function Conversation({
   }
 
   function handlePromptKeyDown(event) {
+    if (dictating) return;
     const wantsPlainEnter =
       event.key === "Enter" &&
       !event.shiftKey &&
@@ -15545,7 +15508,7 @@ function Conversation({
           model: sourceLaunch.model || model,
           effort: sourceLaunch.effort || effort,
           access: sourceLaunch.access || access,
-          mode: sourceLaunch.mode,
+          mode: sourceLaunch.mode || "prompt",
           requestId: sourceLaunch.requestId,
           retryOf: sourceLaunch.retryOf,
           attachments: sourceLaunch.attachments || [],
@@ -15829,7 +15792,7 @@ function Conversation({
 
   function submit(event) {
     event.preventDefault();
-    if (attachmentDraft.blocked) return;
+    if (dictating || attachmentDraft.blocked) return;
     const attachments = attachmentDraft.ready;
     const typedPrompt = livePrompt();
     const submittedPrompt = typedPrompt || (attachments.length ? attachmentOnlyPrompt(attachments) : "");
@@ -16028,7 +15991,9 @@ function Conversation({
     // Validate existence on the bridge before changing the member or composer.
     const profile = await api("/api/workspaces/profile", { method: "POST", body: JSON.stringify({ path: normalized }) });
     const selected = profile.path || normalized;
-    const nextProjects = known ? projects : [...projects, projectRecordFromPath({ path: selected, addedAt: new Date().toISOString() }, workspaces)];
+    const nextProjects = projects.some(project => project.path === selected)
+      ? projects
+      : [...projects, projectRecordFromPath({ path: selected, addedAt: new Date().toISOString() }, workspaces)];
     const result = await updateAgent(agent.id, {
       projects: nextProjects,
       workspace: selected,
@@ -16074,15 +16039,15 @@ function Conversation({
             <AttachmentList files={attachmentDraft.entries} onRemove={attachmentDraft.remove} onRetry={attachmentDraft.retry} className="px-3 pt-2" />
             {mentionOpen ? <MentionPicker items={mentionItems} loading={mentionLoading} error={mentionError} selectedIndex={mentionIndex} onSelect={selectMentionItem} /> : null}
             <div className="relative">
-              <PromptTextarea ref={promptRef} value={prompt} onDraft={updatePrompt} onPasteText={notePaste} onKeyDown={handlePromptKeyDown} placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-label={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-describedby="quick-chat-composer-hint" className="peer max-h-32 min-h-[2.75rem] resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-[15px] leading-6 shadow-none focus-visible:ring-0" />
+              <PromptTextarea readOnly={dictating} ref={promptRef} value={prompt} onDraft={updatePrompt} onPasteText={notePaste} onKeyDown={handlePromptKeyDown} placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-label={formatCopy(copy.talkToPlaceholder, { name: agent.name })} aria-describedby="quick-chat-composer-hint" className="peer max-h-32 min-h-[2.75rem] resize-none border-0 bg-transparent px-3.5 pb-1 pt-3 text-[15px] leading-6 shadow-none focus-visible:ring-0" />
               <p id="quick-chat-composer-hint" className="pointer-events-none hidden px-3.5 pb-1 text-[11px] text-muted-foreground peer-placeholder-shown:peer-focus:block">
                 {chatSending && !isGoalRunning(currentGoal) ? "Enter queues" : "Enter sends"} · Shift Enter for a new line
               </p>
             </div>
-            <div className="flex min-w-0 items-center gap-1.5 px-2 pb-2" onClick={event => { if (!event.target.closest("button")) promptRef.current?.focus(); }}>
+            <div className="voice-toolbar flex min-w-0 items-center gap-1.5 px-2 pb-2" onClick={event => { if (!event.target.closest("button")) promptRef.current?.focus(); }}>
               <AttachmentButton onFiles={attachmentDraft.addFiles} disabled={blockedWorkspace} />
               <span className="ml-auto" aria-hidden="true" />
-              <VoiceInputButton value={prompt} onValueChange={(next) => updatePrompt(next)} disabled={blockedWorkspace} copy={copy} noticeClassName="max-w-[12rem]" noticeFirst />
+              <VoiceInputButton key={agent.id} onActiveChange={setDictating} value={prompt} onValueChange={(next) => updatePrompt(next)} disabled={blockedWorkspace} copy={copy} noticeClassName="max-w-[12rem]" />
               {chatSending && canSubmitDraft ? (
                 <Button type="submit" variant="ghost" size="icon-sm" className="rounded-full" aria-label={isGoalRunning(currentGoal) ? copy.sendChatMessage : copy.queueFollowup} title={isGoalRunning(currentGoal) ? copy.sendChatMessage : copy.queueFollowup}>
                   <ListPlus />
@@ -16104,7 +16069,7 @@ function Conversation({
   }
 
   return (
-    <div className={cn("flex w-full max-w-full flex-col overflow-x-hidden bg-background/75", compact ? "min-h-0 flex-1" : "h-[calc(100svh-4rem)] min-h-[560px] lg:h-screen lg:min-h-screen", attachmentDraft.dragging && "ring-1 ring-inset ring-primary/60")} data-file-drop-target="member" {...attachmentDraft.bind}>
+    <div className={cn("conversation-canvas flex w-full max-w-full flex-col overflow-x-hidden bg-background/75", compact ? "min-h-0 flex-1" : "h-[calc(100svh-4rem)] min-h-[560px] lg:h-screen lg:min-h-screen", attachmentDraft.dragging && "ring-1 ring-inset ring-primary/60")} data-file-drop-target="member" {...attachmentDraft.bind}>
       <header className="chat-header flex min-h-14 max-w-full items-center justify-between gap-3 border-b border-border/70 bg-background px-4 py-2.5 sm:px-6" data-tauri-drag-region="deep">
         <div className="chat-header-identity min-w-0 flex-1">
           <Popover key={agent.id}>
@@ -16209,7 +16174,7 @@ function Conversation({
           {stopMember && (chatSending || runningCount > 0) && !["offline", "unknown"].includes(entryForPresence(agent).state) ? (
             <StopMemberButton member={agent} onStop={stopMember} iconOnly copy={copy} disabled={!runtime?.available} />
           ) : null}
-          <Button variant="outline" size="sm" className="h-8" onClick={startFreshChat}>
+          <Button variant="outline" size="sm" className="h-8" onClick={startFreshChat} disabled={dictating}>
             <Plus data-icon="inline-start" />
             <span className="hidden sm:inline">New chat</span>
           </Button>
@@ -16341,7 +16306,7 @@ function Conversation({
           ) : null}
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
-          <div className="mx-auto flex w-full max-w-3xl flex-col rounded-2xl border border-border bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:shadow-sm">
+          <div className="chat-writing-surface mx-auto flex w-full max-w-3xl flex-col rounded-2xl border border-border bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:shadow-sm">
             <FollowUpQueue
               queue={queue}
               copy={copy}
@@ -16370,6 +16335,7 @@ function Conversation({
                   />
                 ) : null}
                 <PromptTextarea
+                  readOnly={dictating}
                   ref={promptRef}
                   value={prompt}
                   onDraft={updatePrompt}
@@ -16385,7 +16351,7 @@ function Conversation({
                 </p>
               </div>
               {holdElsewhere ? <p className="px-3.5 pb-1 text-xs text-muted-foreground" data-testid="composer-hold-elsewhere">{holdElsewhere}</p> : null}
-              <div className="flex min-w-0 items-center gap-1.5 px-1 pb-1 sm:gap-2">
+              <div className="voice-toolbar flex min-w-0 items-center gap-1.5 px-1 pb-1 sm:gap-2">
               <MemberWorkspacePicker
                 key={agent.id}
                 name={agent.name}
@@ -16406,32 +16372,8 @@ function Conversation({
                   </TooltipTrigger>
                   <TooltipContent>{copy.settings}</TooltipContent>
                 </Tooltip>
-                <PopoverContent side="top" align="end" sideOffset={10} className="w-[min(22rem,calc(100vw-2rem))] p-3">
-                  <FieldGroup className="gap-4">
-                    <Field className="gap-2">
-                      <FieldLabel>{copy.mode}</FieldLabel>
-                      <ToggleGroup
-                        type="single"
-                        value={mode}
-                        onValueChange={(value) => {
-                          if (!value) return;
-                          setMode(value);
-                          // Auto means "do the work": a member still in plan
-                          // mode would only describe it (ADR-0114).
-                          if (value === "auto" && externalEngine && shownAccess === "plan") setAccess("write");
-                        }}
-                        variant="outline"
-                        className="grid w-full grid-cols-3"
-                        spacing={0}
-                      >
-                        {RUN_MODES.map((item) => (
-                          <ToggleGroupItem key={item.id} value={item.id} className="h-8 min-w-0 px-2 text-xs">
-                            <span className="truncate">{runModeLabel(item.id, copy)}</span>
-                          </ToggleGroupItem>
-                        ))}
-                      </ToggleGroup>
-                    </Field>
-
+                <PopoverContent side="top" align="end" sideOffset={10} className="max-h-[var(--radix-popover-content-available-height)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto p-3" data-testid="chat-options">
+                  <FieldGroup className="gap-3">
                     {externalEngine ? (
                       <Field className="gap-2">
                         <FieldLabel>{copy.access || "Access"}</FieldLabel>
@@ -16478,7 +16420,7 @@ function Conversation({
                         <ModelSecurityNote agent={agent} rule={launchRule} showHeld={!launchRule.hidePicker} />
                       </Field>
                     ) : <Field className="gap-2">
-                      <FieldLabel>{copy.model}</FieldLabel>
+                      <FieldLabel>{copy.model === "model" ? "Model" : copy.model || "Model"}</FieldLabel>
                       <HarnessModelSelect api={api} harness={launchAssignment.id} executablePath={launchAssignment.executablePath} provider={externalEngine ? "" : effectiveModel.provider} workspace={workspace} value={model} label={copy.model || "Model"} onChange={setModel} />
                     </Field>}
 
@@ -16489,26 +16431,26 @@ function Conversation({
                           label={copy.effort || "Reasoning effort"}
                           levels={effortLevelsFor(launchAssignment.id, engineReadiness, model || engineReadiness?.defaults?.model || "")}
                           value={effort}
-                          defaultLabel={engineReadiness?.defaults?.effort ? `${copy.engineDefault || "Engine default"} (${engineReadiness.defaults.effort})` : copy.engineDefault || "Engine default"}
+                          defaultLabel={engineReadiness?.defaults?.effort || copy.engineDefault || "Engine default"}
                           onChange={setEffort}
                         />
                       </Field>
                     ) : null}
 
-                    <Field orientation="horizontal" className="items-center justify-between gap-4 rounded-md border bg-background px-3 py-2">
+                    <Field orientation="horizontal" className="items-center justify-between gap-4 py-1">
                       <FieldContent className="gap-0.5">
-                        <FieldTitle>{copy.dryRun}</FieldTitle>
+                        <FieldLabel htmlFor="chat-dry-run">{copy.dryRun}</FieldLabel>
                       </FieldContent>
-                      <Switch checked={dryRun} onCheckedChange={setDryRun} />
+                      <Switch id="chat-dry-run" checked={dryRun} onCheckedChange={setDryRun} />
                     </Field>
 
                     <Separator />
 
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
-                      className="w-full justify-start"
+                      className="h-auto w-full justify-start whitespace-normal px-1 text-left"
                       onClick={() => setRecipeCatalogOpen(true)}
                     >
                       <BookOpen data-icon="inline-start" />
@@ -16517,9 +16459,9 @@ function Conversation({
 
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
-                      className="w-full justify-start"
+                      className="h-auto w-full justify-start whitespace-normal px-1 text-left"
                       disabled={blockedWorkspace || packPreviewLoading}
                       onClick={previewContextPack}
                     >
@@ -16529,9 +16471,9 @@ function Conversation({
 
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
-                      className="w-full justify-start"
+                      className="h-auto w-full justify-start whitespace-normal px-1 text-left"
                       disabled={!prompt.trim() || blockedWorkspace}
                       onClick={() => openTerminal({ ...agent, workspace }, prompt)}
                     >
@@ -16545,8 +16487,8 @@ function Conversation({
                 <AttachmentButton onFiles={attachmentDraft.addFiles} disabled={blockedWorkspace} />
 
                 {/* The mic sits beside send (ADR-0261). */}
-                <div className="ml-auto flex min-w-0 items-center gap-1.5">
-                  <VoiceInputButton value={prompt} onValueChange={(next) => updatePrompt(next)} disabled={blockedWorkspace} copy={copy} noticeClassName="max-w-[16rem]" noticeFirst />
+                <div className="voice-toolbar ml-auto flex min-w-0 items-center gap-1.5">
+                  <VoiceInputButton key={agent.id} onActiveChange={setDictating} value={prompt} onValueChange={(next) => updatePrompt(next)} disabled={blockedWorkspace} copy={copy} noticeClassName="max-w-[16rem]" />
                   {chatSending && canSubmitDraft ? (
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -18032,7 +17974,6 @@ function SquadDirectoryPage({
   onImportTeam,
   onNewTeam,
   onChatNewMember,
-  onTemplates,
   teamBuilds = [],
   onRetryTeamBuild,
   onDismissTeamBuild,
@@ -18170,7 +18111,7 @@ function SquadDirectoryPage({
                 {copy.newTeam || "New team"}
               </Button>
             ) : null}
-            <TeamMenu copy={copy} onMarketplace={onMarketplace} onTemplates={onTemplates} onShare={onShareTeam} onImport={onImportTeam} />
+            <TeamMenu copy={copy} onMarketplace={onMarketplace} onShare={onShareTeam} onImport={onImportTeam} />
           </div>
         </header>
 
@@ -21053,7 +20994,7 @@ function refreshedProfileFilesForAgent(agent) {
 
 function AvatarPicker({ value, onChange }) {
   const avatarStyle = useContext(AvatarStyleContext);
-  // Only drawn birds are built in (ADR-0240): 300 of them, searchable by
+  // Only drawn birds are built in (ADR-0240): 306 of them, searchable by
   // name and never grouped by country (ADR-0243). An uploaded picture is not
   // listed here; it stays the member's until changed.
   return <BirdPicker value={value} onChange={onChange} avatarStyle={avatarStyle} label="Built-in avatars" />;
@@ -25513,7 +25454,7 @@ function AgentHarnessPage({ agent, harnesses = [], harnessesLoading = false, onR
             testResult={testResult}
             description=""
           />
-          {testError ? <p className="text-sm text-destructive">{testError}</p> : null}
+          {testError ? <SettingsNotice>{testError}</SettingsNotice> : null}
         </>}
         <KeepWorkingSwitch api={api} memberId={agent.id} memberName={agent.name} copy={copy} className="border-t border-border/70 pt-4" />
         {securityRule ? null : <div className="flex flex-wrap items-center gap-2">
@@ -26591,11 +26532,7 @@ function SettingsPage({
                     data-skin-option={option.id}
                     className="flex h-auto w-full items-center justify-start gap-3 whitespace-normal rounded-none border-b border-border/60 px-2 py-3 text-left text-foreground transition-colors hover:bg-muted/30 hover:text-foreground focus-visible:bg-muted/40 data-[state=on]:bg-transparent data-[state=on]:text-foreground data-[spacing=0]:first:rounded-none data-[spacing=0]:last:rounded-none"
                   >
-                    <span className="flex shrink-0 overflow-hidden rounded-md border border-border/70" aria-hidden="true">
-                      {option.swatches.map((swatch) => (
-                        <span key={swatch} className="size-5" style={{ background: swatch }} />
-                      ))}
-                    </span>
+                    <SkinPreview design={option} tokens={tokensForSkin(option, visibleThemePresetSurface) || getThemePreset(normalizedThemePreference, visibleThemePresetSurface).tokens} />
                     <span className="min-w-0 flex-1">
                       <span className={cn("block text-sm", selected ? "font-semibold" : "font-medium")}>{option.label}</span>
                       <span className="block text-xs text-muted-foreground">{option.description}</span>
@@ -26804,52 +26741,11 @@ function SettingsPage({
             />
           </Field>
           <Field orientation="horizontal" className="items-center justify-between gap-6 py-4">
-            <FieldContent className="max-w-md gap-1">
+            <FieldContent className="min-w-0 max-w-xl gap-1.5">
               <FieldTitle><label htmlFor="observe-projects">Observe assigned projects</label></FieldTitle>
-              <FieldDescription>Idle members check their project folders and message you about concrete improvements. Checks pause during work and breaks; suggestions wait for your direction.</FieldDescription>
-              <FieldDescription>Reviews run at most once an hour per member, up to four per member and twelve for the squad each day.</FieldDescription>
-              {(() => {
-                // One line per distinct problem, naming who it affects: the
-                // same sentence used to print once per member and project,
-                // under a status that still said "Watching assigned projects".
-                const observations = projectObserver?.snapshot?.observations || [];
-                const failing = observations.filter(item => item.error || item.status === "unsupported");
-                const problems = new Map();
-                // "ENOENT: no such file or directory, realpath '/Users/…/plan'"
-                // is a folder that was moved or deleted. Said as a sentence,
-                // once per member, naming the folders.
-                const missingByMember = new Map();
-                for (const item of failing) {
-                  const missing = /\bENOENT\b[^']*'([^']+)'/.exec(String(item.error || ""));
-                  if (!missing) continue;
-                  const member = agents.find(agent => agent.id === item.memberId);
-                  const key = member?.name || "A member";
-                  const folders = missingByMember.get(key) || new Set();
-                  folders.add(missing[1].split("/").filter(Boolean).pop() || missing[1]);
-                  missingByMember.set(key, folders);
-                }
-                for (const [name, folders] of missingByMember) {
-                  const list = [...folders];
-                  const named = list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
-                  problems.set(`${list.length === 1 ? "The project folder" : "The project folders"} ${named} ${list.length === 1 ? "no longer exists" : "no longer exist"}. Put ${list.length === 1 ? "it" : "them"} back or remove ${list.length === 1 ? "it" : "them"} from ${name}'s projects.`, new Set([name]));
-                }
-                for (const item of failing) {
-                  if (/\bENOENT\b[^']*'[^']+'/.test(String(item.error || ""))) continue;
-                  const message = plainSystemError(item.error || item.unsupported?.message || item.reason || "");
-                  if (!message) continue;
-                  const names = problems.get(message) || new Set();
-                  const member = agents.find(agent => agent.id === item.memberId);
-                  if (member) names.add(member.name);
-                  problems.set(message, names);
-                }
-                const allFailing = observations.length > 0 && failing.length === observations.length;
-                return (
-                  <>
-                    {projectObserver?.error ? <p role="status" className="text-xs text-destructive">{projectObserver.error}</p> : projectObserver?.snapshot ? <p className="text-xs text-muted-foreground">{projectObserver.snapshot.activeMemberId ? "A member is reviewing a project." : projectObserver.snapshot.running && improvementSettings.observeAssignedProjects && !allFailing ? "Watching assigned projects." : allFailing ? "No project can be watched right now." : "Project observation is paused."}</p> : null}
-                    {[...problems].map(([message, names]) => <p key={message} role="status" className="text-xs text-destructive">{names.size ? `${[...names].join(", ")}: ` : ""}{message}</p>)}
-                  </>
-                );
-              })()}
+              <FieldDescription>Idle members suggest improvements in chat and wait for your go-ahead. Checks pause during work and breaks.</FieldDescription>
+              <FieldDescription>At most one review per hour and four per day for each member, up to twelve per day for the squad.</FieldDescription>
+              <ProjectObservationStatus observer={projectObserver} agents={agents} describeError={plainSystemError} />
             </FieldContent>
             <Switch id="observe-projects" disabled={!projectObserver?.snapshot} checked={projectObserver?.snapshot?.settings?.observeAssignedProjects === true} onCheckedChange={checked => void projectObserver?.setObserving(checked === true)} />
           </Field>
@@ -27316,7 +27212,9 @@ function ProviderSettingsPanel({ providerSettings, providerSettingsError = "", o
                   <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
                     <div className="min-w-0" />
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className={cn("text-xs text-muted-foreground", providerStatus?.state === "error" && "text-destructive")}>
+                      {providerStatus?.state === "error" ? (
+                        <SettingsNotice>{providerStatus.message || "Could not reach this provider. Check its configuration and try again."}</SettingsNotice>
+                      ) : <div className="text-xs text-muted-foreground">
                         {providerStatus?.message ||
                           (bridgeUnavailable
                             ? "Restart Autohand Squad to test this provider."
@@ -27327,7 +27225,7 @@ function ProviderSettingsPanel({ providerSettings, providerSettingsError = "", o
                               : definition.requiresApiKey && provider.apiKeyConfigured
                                 ? "Secret is stored server-side and masked here."
                                 : "Changes apply to new runs after Save.")}
-                      </div>
+                      </div>}
                       <Button type="button" variant="outline" size="sm" onClick={() => testProvider(definition.id)} disabled={bridgeUnavailable || providerStatus?.state === "testing"}>
                         {providerStatus?.state === "testing" ? <Spinner /> : <CheckCircle2 data-icon="inline-start" />}
                         Test connection

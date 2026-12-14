@@ -8,9 +8,11 @@ download in Squad without issuing an operator context, account switch or
 organization-wide backup permission. Ending the turn revokes these tools with
 its other managed MCP capabilities. See [portable backups](backups.md).
 
-Share team…, Import team, presets and the member menu (ADR-0106); New team
-from an objective, Templates and the non-blocking team build (ADR-0118).
-Module files:
+Share team…, Import team, presets and the member menu follow ADR-0106.
+New team builds in the background from an objective (ADR-0118). Ready-made
+teams and individual specialists come from [Marketplace](marketplace.md)
+(ADR-0339). Published teams include a lead, specialists and a channel.
+The description suggests schedules and connections for the owner to set up.
 
 | File | Role |
 | --- | --- |
@@ -25,14 +27,13 @@ Module files:
 | `src/components/teams/TeamMenu.jsx` | Directory header overflow: Share team…, Import team…. |
 | `src/components/teams/ShareTeamDialog.jsx` | Share team / Share as preset dialog. |
 | `src/components/teams/ImportTeamDialog.jsx` | Pick, review, add, report. |
-| `src/lib/team-builder.js` | Pure: `proposeTeam`, `updateProposal`, `proposalProblems`, `teamDocumentFromProposal`, `templateMeta`, `templateFacts`, `filterTemplates`, the build record (`createTeamBuild`, `patchBuild`, `patchBuildMember`, `resumeBuilds`, `pendingBuildMembers`, `buildProgress`, `buildFinishedEvent`, `buildMemberDraft`). |
-| `server/teams/templates/*.squad-team.json` | The six built-in templates, ordinary team files. The bridge serves them; `src/data/team-templates.js` bundles the same files for the browser. |
+| `src/lib/team-builder.js` | Pure: `proposeTeam`, `updateProposal`, `proposalProblems`, `teamDocumentFromProposal`, the build record (`createTeamBuild`, `patchBuild`, `patchBuildMember`, `resumeBuilds`, `pendingBuildMembers`, `buildProgress`, `buildFinishedEvent`, `buildMemberDraft`). |
+| `services/squad-api/marketplace-seeds/{crew,teams}.json` | Marketplace specialists and the teams that reference their slugs. |
 | `src/components/teams/NewTeamDialog.jsx` | Objective → proposal → Add team. |
-| `src/components/teams/TemplatesDialog.jsx` | Explore / Import / From a folder, and the template detail. |
 | `src/components/teams/TeamBuildRows.jsx` | The directory rows for members being prepared. |
-| `src/components/teams/CreateMenu.jsx` | The sidebar's "+": New member, New team…, Templates…. |
+| `src/components/teams/CreateMenu.jsx` | The sidebar's "+": New member and New team…. |
 | `scripts/check-team-builder.mjs` | `bun run check:team-builder` (in the `ci` chain after `check:teams`). |
-| `scripts/check-team-builder-browser.mjs` | `bun run check:team-builder:browser`: New team, Templates, detail and the preparing rows in headless Chrome, with screenshots under `.codex-artifacts/lanes/team-builder/`. |
+| `scripts/check-team-builder-browser.mjs` | `bun run check:team-builder:browser`: New team, Marketplace suggestions and the preparing rows in headless Chrome, with screenshots under `.codex-artifacts/lanes/team-builder/`. |
 | `scripts/check-team-proposals-browser.mjs` | `bun run check:team-proposals:browser`: actual managed MCP proposal, saved-run recovery, channel/thread rendering, persistent decisions and explicit creation through the existing team importer, with an isolated controlled engine. |
 | `src/components/ui/checkbox.jsx` | shadcn checkbox, written from the registry source. |
 | `scripts/check-teams.mjs` | `bun run check:teams` (in the `ci` chain). |
@@ -60,7 +61,6 @@ marks unfinished turns interrupted instead of replaying their side effects.
 | `POST /api/teams/presets/export` | `{ member, presetName, description, skills: [names], notes }` → same shape, `document.kind === "preset"`. |
 | `POST /api/teams/import/plan` | `{ document \| text, existingMemberNames }` → `{ plan, warnings, document }`. Nothing created. 400/413 with one sentence when refused. |
 | `POST /api/teams/import` | `{ document \| text, existingMemberNames, memberIds: { [memberKey]: id }, choices: { channels, workflows, skills, presets, routines, connectors }, timeZone }` → `201 { members: [{ key, name, draft }], channels, workflows, routines: [{ id, title, memberId, enabled: false }], connectors: { added, kept }, skills: { added, kept }, presets: { added, kept }, dropped, warnings }`. Channels and workflows are whole or absent; "Nothing was added: …" on failure. Routines are created afterwards through `POST /api/routines` on the same bridge (paused, `timeZone` filling a schedule that names none); a routine that fails is listed under `dropped` and the channel stays. Connectors are saved off through the connector store with empty header and env values; one whose name exists is kept. |
-| `GET /api/teams/templates` | `{ templates: [{ id, name, description, document }] }`, one per file in `server/teams/templates/`, each validated. |
 | `GET /api/teams/presets` | `{ presets: [{ id, key, source, packageName, addedAt, preset }] }` |
 | `DELETE /api/teams/presets/:id` | `{ id }`, 404 when gone. |
 
@@ -180,7 +180,7 @@ allowlist like the rest:
 document, asks the bridge for the plan (names made unique against the squad
 and the members still being prepared), turns each member into the draft
 `createAgent` takes (`buildMemberDraft`: skills on for the app's own
-proposals and built-in templates, off for files from a folder, which also
+proposals, off for imported files, which also
 get the Ask ladder level), and records a build under
 `autohandSquad.v1.teamBuilds`. `runTeamBuild` then prepares the members one
 at a time through `createAgent` (the New member path, provisioning included),

@@ -19,6 +19,7 @@ if (cmd === 'prepare') { say({ event: 'progress', fraction: 0.5 }); say({ event:
 if (cmd === 'listen') {
   if (mode === 'denied') { say({ event: 'error', code: 'microphone_denied', message: 'Microphone access is off for Autohand Squad.' }); process.exit(1); }
   say({ event: 'listening' });
+  for (let i = 0; i < 120; i++) say({ event: 'level', value: i / 100 });
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', d => { if (d.includes('stop')) { say({ event: 'text', text: 'remind me every day at nine' }); process.exit(0); } if (d.includes('cancel')) { say({ event: 'cancelled' }); process.exit(0); } });
 }
@@ -32,8 +33,20 @@ try {
   await assert.rejects(service.start(), error => error.status === 409, 'one recording at a time');
   assert.deepEqual(await service.stop(), { text: 'remind me every day at nine' });
   await assert.rejects(service.stop(), error => error.status === 409, 'stop without a recording is refused');
-  await service.start();
-  assert.deepEqual(await service.cancel(), { cancelled: true });
+  await service.start('chat');
+  const until = Date.now() + 5_000;
+  while (service.levels('chat').levels.at(-1) !== 1 && Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(service.levels('chat').levels.length, 100);
+  assert.equal(service.levels('chat').levels.at(-1), 1);
+  assert.throws(() => service.levels('other'), error => error.status === 409);
+  await assert.rejects(service.cancel('other'), error => error.status === 409);
+  assert.deepEqual(await service.cancel('chat'), { cancelled: true });
+  const lost = createVoiceService({ rootDir: dir, env: { AUTOHAND_SQUAD_VOICE_HELPER: fake }, platform: 'darwin', recordingLeaseMs: 60 });
+  await lost.start('orphan');
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.throws(() => lost.levels('orphan'), error => error.status === 409, 'a closed window cannot keep the microphone open');
 
   const denied = createVoiceService({ rootDir: dir, env: { AUTOHAND_SQUAD_VOICE_HELPER: fake, FAKE_VOICE: 'denied' }, platform: 'darwin' });
   process.env.FAKE_VOICE = 'denied';

@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 
 import { Switch } from "@/components/ui/switch";
@@ -63,7 +64,7 @@ export function OutsideSessionsSettings({ api }) {
           );
         })}
       </div>
-      {error ? <p className="px-2 pt-2 text-xs text-destructive">{error}</p> : null}
+      {error ? <SettingsNotice className="px-2 pt-2">{error}</SettingsNotice> : null}
     </div>
   );
 }

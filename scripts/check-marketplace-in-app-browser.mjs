@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Marketplace inside Squad (ADR-0246, ADR-0253), in both layouts and three
-// skins, against a real bridge and the local Squad API (workerd, D1, the 350
-// seed agents and 21 teams): the first screen (Featured, Teams, a section per
+// skins, against a real bridge and the local Squad API (workerd, D1, the 447
+// seed agents and 40 teams): the first screen (Featured, Teams, a section per
 // category with View all), a team added whole from a website link with its
 // attribution id joined to the install, the marketplace product events (and
 // none under Global Privacy Control), browse a category, search by creator
@@ -28,6 +28,9 @@ const freePort = () => new Promise((resolve) => { const server = createServer();
 const persist = await mkdtemp(join(tmpdir(), "squad-marketplace-in-app-"));
 const apiPort = await freePort();
 let api = await startLocalMarketplace({ port: apiPort, persist });
+// Leave only a few recent listings. The older rows have current updated_at timestamps.
+const market = await api.getD1Database("MARKETPLACE", "squad-api");
+await market.prepare("UPDATE listings SET created_at=? WHERE name NOT IN ('Kimi', 'Go services lab', 'Iara')").bind(new Date(Date.now() - 8 * 86400000).toISOString()).run();
 const bridge = await startBridge({ prepare: async (directory) => {
   const home = join(directory, "home"); await mkdir(home);
   return { HOME: home, USERPROFILE: home, AUTOHAND_SQUAD_API_URL: `http://127.0.0.1:${apiPort}` };
@@ -109,18 +112,29 @@ try {
   await browser.evaluate(`document.querySelector('[data-testid=marketplace-view-all-design]').click()`);
   await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].length === 24 && [...document.querySelectorAll('[data-testid=marketplace-list] li')].every((row) => row.innerText.includes('Design'))`), "View all: the Design list");
   await pill("Teams");
-  await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].length === 21 && [...document.querySelectorAll('[data-testid=marketplace-list] li')].every((row) => row.dataset.kind === 'team')`), "Teams list");
+  await until(() => browser.evaluate(`document.querySelectorAll('[data-testid=marketplace-list] li[data-kind=team]').length === 24`), "first page of teams");
+  assert.ok(await browser.evaluate(`!!document.querySelector('[data-kind=team] [data-testid=marketplace-new]')`));
+  await browser.click("Load more");
+  await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].length === 40 && [...document.querySelectorAll('[data-testid=marketplace-list] li')].every((row) => row.dataset.kind === 'team')`), "Teams list");
   await pill("All");
   await homeShows();
   await search("autohand squad team");
-  await until(() => browser.evaluate(`/Autohand Squad team/.test(document.querySelector('[data-testid=marketplace-list] li')?.innerText || '') && document.querySelector('[data-testid=marketplace-page]').innerText.includes('371')`), "search by creator finds agents and teams");
+  await until(() => browser.evaluate(`/Autohand Squad team/.test(document.querySelector('[data-testid=marketplace-list] li')?.innerText || '') && document.querySelector('[data-testid=marketplace-page]').innerText.includes('487')`), "search by creator finds agents and teams");
+  await search("golang concurrency");
+  for (const label of ["Kimi", "Go services lab"]) {
+    await until(() => browser.evaluate(`!!document.querySelector('[aria-label="View ${label}"] [data-testid=marketplace-new]')`), `new result for ${label}`);
+  }
+  await browser.screenshot(`${artifact}/engineering-search.png`);
+  await search("chief of staff", "Iara by Autohand Squad team");
   await search("phoebe", "Phoebe by Autohand Squad team");
   const row = await browser.evaluate(`document.querySelector('[data-testid=marketplace-list] li').innerText`);
   assert.match(row, /Phoebe by Autohand Squad team/); assert.match(row, /Added \d{1,2} \w{3} 20\d\d/);
-  assert.equal(await browser.evaluate(`document.querySelector('[data-testid=marketplace-list] li').dataset.state`), "new");
+  assert.equal(await browser.evaluate(`document.querySelector('[data-testid=marketplace-list] li').dataset.state`), "available");
+  assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid=marketplace-list] [data-testid=marketplace-new]').length`), 0);
   await browser.screenshot(`${artifact}/full-default-light-browse.png`);
   await browser.evaluate(`document.querySelector('[aria-label="View Phoebe"]').click()`);
   await until(() => has("[data-testid=marketplace-detail]", "payroll-run-bridge"), "Phoebe's page");
+  assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid=marketplace-detail] [data-testid=marketplace-new]').length`), 0);
   await browser.screenshot(`${artifact}/full-default-light-detail.png`);
   await browser.evaluate(`document.querySelector('[data-testid=marketplace-add]').click()`);
   await until(async () => (await receipts()).some((entry) => entry.memberName === "Phoebe"), "Phoebe added", 60000);

@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 import { Switch } from "@/components/ui/switch";
 
@@ -37,7 +38,7 @@ export function UpdatePreferences({ api, onChange }) {
           <Switch id={`updates-${key}`} aria-describedby={`updates-${key}-detail`} checked={settings?.[key] === true} disabled={!settings || saving} onCheckedChange={checked => void change(key, checked)} />
         </div>
       ))}
-      {error ? <p role="alert" className="py-3 text-sm text-destructive">{error} {!settings ? <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>Retry</button> : null}</p> : null}
+      {error ? <SettingsNotice role="alert" className="py-3">{error} {!settings ? <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>Retry</button> : null}</SettingsNotice> : null}
     </div>
   );
 }

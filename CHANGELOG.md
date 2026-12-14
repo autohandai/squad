@@ -9,6 +9,23 @@ Release notes on GitHub add a download table and the categorised pull-request
 list to the section for that version.
 
 ## [Unreleased]
+### Added
+
+- Try **Sketch** for dotted paper and ink outlines, or **Blueprint** for a drafting grid. Appearance previews each skin in your current light or dark mode.
+- Six more Brazilian birds are available in Flat, 3D and Clay. Search for Tiê-sangue, Tangará, Saíra-sete-cores, Topetinho-vermelho, Papagaio-verdadeiro or Pica-pau-amarelo.
+- Find Competitor watch, Engineering team, Inbox follow-up, Lead research team, Marketing campaign team and SEO growth team in Marketplace. You can also add any of their 21 specialists individually.
+- Nine new Marketplace members cover the remaining built-in roles. Search for Chief of Staff, Product Manager, Scrum Master, UX/UI Designer, Mobile Developer, Backend Engineer, Platform Engineer, Security Engineer or AI Engineer. Each comes with a skill you can preview.
+- Add 67 engineering specialists individually or in 13 teams, from Staff through Distinguished. Try the Go services lab, Python 3 engineering lab, Code migration team or Coding agent engineering.
+- Marketplace shows “New” for the first seven days after an agent or team is created. Editing a listing leaves its original date intact.
+- Dictation shows a live waveform, timer, Cancel and Stop. Stop adds the transcript to your draft. Cancel keeps what you typed.
+
+### Changed
+
+- New message clears previous recipients. Enter opens a direct conversation after you select one member.
+- Settings groups repeated project review messages. Expand Details to see who is affected. Local TODO and FIXME checks get a quiet status when model review is unavailable.
+- Chat settings open directly on access and model choices. The folder picker shows the member’s assigned folders and lets you explicitly add another.
+- Connectors and Computer Use now have matching switches and Manage actions. New Chiefs of Staff start with both preferences on. Computer Use waits for your confirmation.
+- Marketplace replaces the Templates menu. Share team and Import team still work with your own files.
 
 ## [0.1.28] - 2026-12-14
 

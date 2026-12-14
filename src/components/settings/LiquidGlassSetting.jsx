@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import { saveQuickChatSettings } from "@/components/settings/QuickChatPreferences";
@@ -42,7 +43,7 @@ export function LiquidGlassSetting({ api }) {
       </div>
       <div className="flex items-start gap-3 py-1">
         <Switch id="sidebar-liquid-glass" checked={on} disabled={busy} onCheckedChange={change} />
-        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {error ? <SettingsNotice role="alert">{error}</SettingsNotice> : null}
       </div>
     </div>
   );

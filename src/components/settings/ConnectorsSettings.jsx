@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, MoreHorizontal, Plus, Search, TerminalSquare } from "lucide-react";
 
@@ -107,10 +108,10 @@ function useSignIn(api, connectors, refresh) {
 
 function StatusLine({ connector, overrideError }) {
   const health = connector.health;
-  if (overrideError) return <p className="text-xs leading-5 text-destructive">{overrideError}</p>;
+  if (overrideError) return <SettingsNotice>{overrideError}</SettingsNotice>;
   if (!health) return null;
   return (
-    <p className={cn("flex min-w-0 items-start gap-1.5 text-xs leading-5", health.tone === "error" ? "text-destructive" : "text-muted-foreground")} data-testid="connector-status">
+    <p className={cn("flex min-w-0 items-start gap-1.5 text-xs leading-5", health.tone === "error" ? "text-foreground" : "text-muted-foreground")} data-testid="connector-status">
       <span aria-hidden="true" className={cn("mt-[7px] size-1.5 shrink-0 rounded-full", !connector.enabled && health.tone === "ok" ? TONE_DOT.muted : TONE_DOT[health.tone] || TONE_DOT.muted)} />
       <span className="min-w-0 break-words">{!connector.enabled && health.state === "ready" ? `Off · ${health.message}` : health.message}{health.update && health.state !== "ready" ? ` · version ${health.update.latest} available` : ""}</span>
     </p>
@@ -227,7 +228,7 @@ function WebResearchRows({ connector, busy, onSaveKey, onTest, onToggle, keyRef 
         <label htmlFor="connector-firecrawl-key" className="text-xs text-muted-foreground">{connector.hasKey ? `Firecrawl key stored (${connector.keyHint}). Enter a new one to replace it.` : "Firecrawl key, from firecrawl.dev. Sealed on this computer."}</label>
         <Input ref={keyRef} id="connector-firecrawl-key" type="password" value={key} placeholder={connector.hasKey ? "••••••••" : "fc-…"} autoComplete="off" onChange={(event) => setKey(event.target.value)} className="h-8 max-w-56 font-mono text-xs" />
         <Button type="submit" size="sm" variant="outline" disabled={!key.trim() || saving}>{saving ? "Saving…" : "Save"}</Button>
-        {error ? <p className="w-full text-xs text-destructive">{error}</p> : null}
+        {error ? <SettingsNotice className="w-full">{error}</SettingsNotice> : null}
       </form>
     </div>
   );
@@ -254,7 +255,7 @@ function GoogleClientDialog({ open, onOpenChange, current, onSave, onForget }) {
           <label className="block space-y-1.5" htmlFor="google-client-dialog-secret"><span className="text-sm font-medium">Client secret</span>
             <SecretAwareInput id="google-client-dialog-secret" input={{ secret: true, placeholder: current?.secretHint ? `Stored (${current.secretHint}), leave blank to keep` : "GOCSPX-…" }} value={clientSecret} onChange={setClientSecret} />
           </label>
-          {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
+          {error ? <SettingsNotice role="alert">{error}</SettingsNotice> : null}
         </form>
         <DialogFooter className="gap-2">
           {current && current.provided !== "build" ? <Button type="button" variant="ghost" className="mr-auto text-destructive hover:text-destructive" disabled={busy} onClick={async () => { await onForget(); onOpenChange(false); }}>Remove client</Button> : null}
@@ -406,7 +407,7 @@ export function ConnectorsSettings({ api, className }) {
       <section aria-labelledby="connectors-yours" className="space-y-1">
         <h4 id="connectors-yours" className="text-sm font-medium">Your connectors</h4>
         <p className="max-w-2xl text-xs leading-5 text-muted-foreground">Members use added connectors only when their MCP connectors permission is Allow. Keys and sign-ins are sealed on this computer and never written into a member's files.</p>
-        {data.error ? <p className="py-2 text-sm text-destructive" role="alert">{data.error}</p> : null}
+        {data.error ? <SettingsNotice className="py-2" role="alert">{data.error}</SettingsNotice> : null}
         {notice ? <p className="py-1 text-xs text-muted-foreground" role="status">{notice}</p> : null}
         <div className="divide-y divide-border/65">
           {managed.map((connector) => (
@@ -416,7 +417,7 @@ export function ConnectorsSettings({ api, className }) {
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <p className="text-sm font-medium">{connector.name}</p>
                   <p className="text-xs leading-5 text-muted-foreground">{connector.description}</p>
-                  <p className={cn("text-xs leading-5", connector.available ? "text-muted-foreground" : "text-destructive")}>{connector.available ? `Managed by Squad · ${connector.tools.length} tools` : "The built-in connection is unavailable. Restart Squad to try again."}</p>
+                  {connector.available ? <p className="text-xs leading-5 text-muted-foreground">Managed by Squad · {connector.tools.length} tools</p> : <SettingsNotice>The built-in connection is unavailable. Restart Squad to try again.</SettingsNotice>}
                 </div>
                 <Button type="button" variant="ghost" size="sm" aria-expanded={showSquadTools} aria-controls="squad-connector-tools" onClick={() => setShowSquadTools((value) => !value)}>{showSquadTools ? "Hide tools" : "View tools"}<ChevronDown className={cn("size-3.5 transition-transform", showSquadTools && "rotate-180")} aria-hidden="true" /></Button>
               </div>
@@ -478,7 +479,7 @@ export function ConnectorsSettings({ api, className }) {
         {catalogue.source === "cache" || catalogue.source === "snapshot" || catalogue.source === "offline" ? (
           <p className="text-xs leading-5 text-muted-foreground" role="status">{catalogue.source === "offline" ? "The MCP Registry can't be reached, so search isn't available right now." : "The MCP Registry can't be reached right now; showing the connectors Squad saved earlier."} <button type="button" className="underline underline-offset-2" onClick={() => catalogue.reload()}>Try again</button></p>
         ) : null}
-        {catalogue.error ? <p className="text-xs text-destructive" role="alert">{catalogue.error} <button type="button" className="underline underline-offset-2" onClick={() => catalogue.reload()}>Try again</button></p> : null}
+        {catalogue.error ? <SettingsNotice role="alert">{catalogue.error} <button type="button" className="underline underline-offset-2" onClick={() => catalogue.reload()}>Try again</button></SettingsNotice> : null}
         {catalogue.nextCursor && !catalogue.loading ? (
           <div className="pt-2"><Button type="button" size="sm" variant="ghost" className="-ml-2" disabled={catalogue.loadingMore} onClick={catalogue.more}>{catalogue.loadingMore ? <><Spinner className="size-3.5" />Loading…</> : "Show more from the MCP Registry"}</Button></div>
         ) : null}

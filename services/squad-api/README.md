@@ -164,12 +164,32 @@ as `MARKETPLACE` ([ADR-0246](../../docs/adrs/ADR-0246-agent-marketplace.md),
 template download need no account; publishing needs a Squad session (teams:
 owner or admin with full write access); moderation needs
 `MARKETPLACE_ADMIN_TOKEN` (≥ 32 characters), held only by the website's admin
-functions. Migrations are in `marketplace-migrations/`; the 200 Autohand
-Squad team agents are `marketplace-seeds/agents.json`:
+functions. Apply the missing files in `marketplace-migrations/` in order.
+Check for `listings.connectors` and `search_queries` before applying 0003.
+A working category count alone does not prove browsing works. Verify
+`/v1/marketplace/home?per=6`, team search and a listing detail after migration.
+
+Agents live in `marketplace-seeds/agents.json` and its companion seed files.
+`crew.json` holds the specialists from the former built-in teams. Their
+listings in `teams.json` refer to these agents by slug. Use `--crew-only`
+on a seeded database to add just those listings without updating curation.
+`presets.json` holds the nine standalone members for roles missing from
+the original catalogue. Use `--presets-only` for those members. Write
+each batch to a fresh directory to keep earlier batch files separate.
+
+The 67 roles in `engineering-profiles.json` supply a question, method,
+proof and common pitfall to `scripts/engineering-seeds.mjs`. The 13 teams
+use those agents by slug. The `--engineering-only` batch keeps each
+listing together with its first version and preserves featured order.
+Run `node scripts/check-marketplace-seeds.mjs` to validate uniqueness,
+role coverage, team composition and skills before generating batches.
 
 ```sh
 node scripts/marketplace-seed.mjs --check                 # validate every seed
 node scripts/marketplace-seed.mjs --batches <folder>      # cf d1 query --batch files
+node scripts/marketplace-seed.mjs --crew-only --batches <folder>
+node scripts/marketplace-seed.mjs --presets-only --batches <folder>
+node scripts/marketplace-seed.mjs --engineering-only --batches <folder>
 ```
 
 ## Agent email

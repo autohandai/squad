@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -133,9 +134,9 @@ export function SystemSettings({ api, locale = "en", copy = {}, className,onBefo
   return (
     <div className={cn("min-w-0", className)}>
       {error ? (
-        <p role="status" className="mb-3 text-sm text-destructive">
+        <SettingsNotice role="status" className="mb-3">
           {error}
-        </p>
+        </SettingsNotice>
       ) : null}
       <div className="divide-y divide-border/65">
         {counts.map((row) => (
@@ -160,9 +161,9 @@ export function SystemSettings({ api, locale = "en", copy = {}, className,onBefo
           </Button>
         </Row>
         {reveal.error ? (
-          <p role="status" className="py-2 text-xs text-destructive">
+          <SettingsNotice role="status" className="py-2">
             {reveal.error}
-          </p>
+          </SettingsNotice>
         ) : null}
 
         <Row title="Reset selected Squad" description="Start this personal or team Squad again. Your sign-in stays; the earlier dataset is preserved separately.">
@@ -171,9 +172,9 @@ export function SystemSettings({ api, locale = "en", copy = {}, className,onBefo
           </Button>
         </Row>
         {reset.error && reset.state === "idle" ? (
-          <p role="status" className="py-2 text-xs text-destructive">
+          <SettingsNotice role="status" className="py-2">
             {reset.error}
-          </p>
+          </SettingsNotice>
         ) : null}
       </div>
 
@@ -186,7 +187,7 @@ export function SystemSettings({ api, locale = "en", copy = {}, className,onBefo
             </DialogDescription>
           </DialogHeader>
           {["working", "recovering", "restarting"].includes(reset.state) ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-3.5" aria-hidden="true" />{reset.state === "restarting" ? "Restarting Squad…" : reset.state === "recovering" ? "Checking reset progress…" : "Resetting Squad…"}</p> : null}
-          {reset.error ? <p role="alert" className="text-sm text-destructive">{reset.error}</p> : null}
+          {reset.error ? <SettingsNotice role="alert">{reset.error}</SettingsNotice> : null}
           <DialogFooter>
             {reset.state === "confirm" ? <><Button type="button" variant="ghost" onClick={() => void cancelReset()}>{copy.cancel || "Cancel"}</Button><Button type="button" variant="destructive" onClick={() => void resetSquad()} data-testid="system-reset-confirm">{copy.systemResetConfirm || "Reset Squad"}</Button></> : null}
             {reset.state === "complete" || reset.state === "restarting" ? reset.receipt?.phase==='complete'?<Button type="button" disabled={reset.state === "restarting"} onClick={() => void restartSquad()}>Restart Squad</Button>:<Button type="button" onClick={()=>setReset({state:'idle',error:''})}>Close</Button> : null}

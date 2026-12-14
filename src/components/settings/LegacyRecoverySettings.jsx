@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -43,6 +44,6 @@ export function LegacyRecoverySettings({ api, onPrepared }) {
     <p className="max-w-prose text-xs text-muted-foreground">Use absolute or ~/ paths. Credentials, live sessions, Git authority, pending work and browser-only automations are excluded. Nothing is scanned before you choose Preview.</p>
     <Button variant="outline" disabled={busy||!consent||!paths.stateRoot&&!paths.appRoot&&!includeBrowser} onClick={()=>void preview()}>{busy?'Checking old data…':'Preview older data'}</Button>
     {prepared?<p role="status" className="text-muted-foreground">Older data verified. Review the restore preview before importing.</p>:null}
-    {error?<p role="alert" className="text-destructive">{error}</p>:null}
+    {error?<SettingsNotice role="alert">{error}</SettingsNotice>:null}
   </section>;
 }

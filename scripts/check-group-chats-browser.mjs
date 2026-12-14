@@ -38,6 +38,11 @@ try {
   await pick('Eva');
   await pick('Noah');
   assert.equal(await browser.evaluate("document.querySelectorAll('[data-testid=recipient-chip]').length"), 2, 'both recipients are chips in To');
+  await browser.evaluate(`document.querySelector('button[aria-label="New message"],button[aria-label="Add a member or team"]').click()`);
+  await until(() => browser.evaluate("!document.querySelector('[data-testid=recipient-chip],#message-group-name')"), 'another New message clears the old group');
+  await pick('Eva');
+  assert.equal(await browser.evaluate("!!document.querySelector('#recipient-options')"), false, 'Enter can open the direct chat without picking another person');
+  await pick('Noah');
   await browser.fill('#message-group-name', 'Release reviewers');
   await browser.screenshot('.codex-artifacts/group-chats/recipients-desktop.png');
   await browser.click('Create group chat');
@@ -91,7 +96,9 @@ try {
   await until(() => browser.evaluate(`${options}.length > 0`), 'To offers matches');
   assert.equal(await browser.evaluate(`${options}.some(option => option.textContent.includes('Eva'))`), false, 'typing narrows the list');
   await pick('Noah');
-  await browser.click('Open chat');
+  await browser.evaluate(`document.querySelector('input[aria-label="To"]').click()`);
+  await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   await until(() => browser.evaluate("new URLSearchParams(location.search).get('member') === 'group-noah'"), 'existing direct conversation selected');
   assert.equal(Object.keys((await bridge.api('/api/channels')).data.agentChannelAccess).length, 2, 'opening an existing direct chat never creates another member');
   await browser.navigate(bridge.origin + '/messages/new');

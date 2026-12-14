@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BirdFace, TeamFaces } from "@/components/marketplace/MarketplaceDialog";
+import { BirdFace, NewListing, TeamFaces } from "@/components/marketplace/MarketplaceDialog";
 
 /**
  * "From the marketplace" under New member and New team (ADR-0261): up to four
@@ -53,7 +53,7 @@ export function MarketplaceSuggestions({ api, query = "", kind = "agent", avatar
               {item.kind === "team" ? <TeamFaces faces={item.faces?.length ? item.faces : [item.bird]} style={avatarStyle} size="size-6" max={3} /> : <BirdFace bird={item.bird} style={avatarStyle} size="size-8" />}
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">{item.name}{item.kind === "team" ? <span className="font-normal text-muted-foreground"> · {item.members} members</span> : item.role ? <span className="font-normal text-muted-foreground"> · {item.role}</span> : null}</span>
-                <span className="block truncate text-xs text-muted-foreground">{item.tagline}</span>
+                <span className="block truncate text-xs text-muted-foreground"><NewListing createdAt={item.createdAt} />{item.tagline}</span>
               </span>
               <span className="shrink-0 text-xs text-muted-foreground">View</span>
             </button>

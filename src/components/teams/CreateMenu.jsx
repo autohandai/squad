@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { LayoutTemplate, MessageSquarePlus, Plus, Store, UserPlus, Users } from "lucide-react";
+import { MessageSquarePlus, Plus, Store, UserPlus, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -8,11 +8,11 @@ const ROW = "flex w-full items-center gap-2.5 rounded-sm px-2.5 py-2 text-left t
 
 /**
  * The "+" where members are created (ADR-0118): Chat with a new member
- * (ADR-0126), New member, New team…, Templates…. One popover of plain rows,
+ * (ADR-0126), New member, New team…. One popover of plain rows,
  * like every menu here; the trigger is whatever the caller already had (the
  * sidebar's small plus).
  */
-export function CreateMenu({ copy = {}, onChatNewMember, onNewMember, onNewTeam, onTemplates, onMarketplace, trigger, align = "end" }) {
+export function CreateMenu({ copy = {}, onChatNewMember, onNewMember, onNewTeam, onMarketplace, trigger, align = "end" }) {
   const [open, setOpen] = useState(false);
   function run(action) {
     setOpen(false);
@@ -42,12 +42,6 @@ export function CreateMenu({ copy = {}, onChatNewMember, onNewMember, onNewTeam,
           <button type="button" className={ROW} onClick={() => run(onNewTeam)}>
             <Users className="size-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">{copy.newTeamMenu || "New team…"}</span>
-          </button>
-        ) : null}
-        {onTemplates ? (
-          <button type="button" className={ROW} onClick={() => run(onTemplates)}>
-            <LayoutTemplate className="size-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate">{copy.templatesMenu || "Templates…"}</span>
           </button>
         ) : null}
         {onMarketplace ? (

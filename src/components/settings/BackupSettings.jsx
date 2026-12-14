@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -69,7 +70,7 @@ export function BackupSettings({api,agents=[],onFlush}) {
     </section>
     <LegacyRecoverySettings api={api} onPrepared={value=>{setPreview(value);setConfirmed(false);}}/>
     {error||retainedDraft?<section className="space-y-3 py-6">
-      {error?<p role="alert" className="text-destructive">{/local draft is kept|draft before reloading/.test(error)?saveFailedSentence(error,draftOnDisk(ownedLocalStorage)):error}</p>:null}
+      {error?<SettingsNotice role="alert">{/local draft is kept|draft before reloading/.test(error)?saveFailedSentence(error,draftOnDisk(ownedLocalStorage)):error}</SettingsNotice>:null}
       {retainedDraft?<p className="text-muted-foreground">An earlier local conversation draft was preserved when the saved version was loaded. You can download it before comparing or merging conversations.</p>:null}
       <div className="flex flex-wrap gap-2">{error?<Button variant="ghost" onClick={()=>downloadDraft(ownedLocalStorage.getItem('autohandSquad.v1.messages'))}>Download local conversation draft</Button>:null}{retainedDraft?<Button variant="ghost" onClick={()=>downloadDraft(retainedDraft,'squad-preserved-draft.json')}>Download preserved draft</Button>:null}<Button variant="ghost" onClick={()=>window.location.reload()}>Reload saved conversations</Button></div>
     </section>:null}

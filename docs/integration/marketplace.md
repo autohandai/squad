@@ -13,7 +13,11 @@ installs are counted and traceable from a website click to the install.
 Decisions and their evidence are in
 [ADR-0246](../adrs/ADR-0246-agent-marketplace.md) and
 [ADR-0253](../adrs/ADR-0253-marketplace-teams-featured-and-install-analytics.md).
-This page is the contract.
+[ADR-0339](../adrs/ADR-0339-one-team-catalogue.md) covers the move from
+the built-in team catalogue to Marketplace. The `marketplace-seeds/crew.json`
+specialists are also individually installable. The matching teams refer to
+their slugs in `teams.json`. Schedules and suggested connections are setup
+notes in the description.
 
 ## Parts
 
@@ -82,7 +86,7 @@ each team from those agents exactly as they are listed.
 | `bird` | cast bird id from the avatar |
 | `creator` | `{ kind: "autohand" \| "user" \| "team", name }`; a person's email is never public |
 | `version`, `contentHash`, `bytes`, `skills`, `hasMemory` | current published version |
-| `createdAt`, `updatedAt` | ISO times; "Added 17 Nov 2026" on every surface |
+| `createdAt`, `updatedAt` | ISO times. Show New for seven elapsed days from `createdAt`. An edit leaves the expiry unchanged. |
 | `status` | `published`, `unpublished` (by its publisher), `hidden` (moderation), `removed` (admin delete; content purged) |
 | `featured` | set by admins; the featured row is ordered by `featuredRank` (admin only) |
 | `connectors` | present only when an admin chose them for an Autohand listing: up to four of `github`, `linear`, `drive`, `figma`, `gmail`, `hubspot`, `calendar`, `slack`, `cloudflare`; otherwise the website infers them from the listing's words (ADR-0285) |
@@ -298,7 +302,21 @@ secret, deploy a2c68db (version 2fe2e5c2), 19 seed batches. Checked:
 its `contentHash`; the admin list answers with the token and an actor.
 The CI deploy job now passes the marketplace database and email sending.
 
-The steps, for a fresh account:
+On 14 Dec 2026 the current `MARKETPLACE` binding was missing migration
+0003. Category counts worked while home and listing reads returned 500.
+After applying 0003 and adding the six teams and 21 specialists, home
+returned 371 agents and 27 teams. Public detail hashes matched all 27 new
+seeds. For future changes resolve `SQUAD_DATABASE_ID` against the active
+binding. Historical identifiers above describe the original rollout.
+
+The next batch added nine standalone members from `presets.json`.
+Their public profiles and skills match the seed hashes. The live catalogue
+then held 380 agents, 27 teams and eight featured listings. The engineering
+batch then added 67 agents and 13 teams. The resulting catalogue has 447
+agents, 40 teams and eight featured listings. All three incremental imports
+have already been applied to production.
+
+For a fresh account, follow these steps.
 
 Squad API (`services/squad-api`, Cloudflare account that owns `autohand.ai`):
 
@@ -322,10 +340,14 @@ Squad API (`services/squad-api`, Cloudflare account that owns `autohand.ai`):
 6. Seed the agents, teams and featured order (idempotent; `createdAt` is the time you run it):
    `node scripts/marketplace-seed.mjs --batches .cloudflare/marketplace-seed`, then
    for each file `node_modules/.bin/cf d1 query <id> --batch @<file>`.
-   Check: `curl -s https://squad.autohand.ai/v1/marketplace/categories` reports
-   `total: 350`, `teams: 21`, and per category 20 plus the counts in
-   `marketplace-seeds/additions-2026-11.json`; `/v1/marketplace/featured`
-   lists the eight seeded featured listings.
+   For an existing catalogue, `--crew-only` selects the former built-in
+   teams and their specialists. `--presets-only` selects the nine standalone
+   roles. `--engineering-only` selects the 67 engineering specialists
+   and their 13 teams. Generate each incremental batch in its own empty directory.
+   Compare listing IDs and names with the target database before applying it.
+   Incremental batches preserve featured order. Check
+   `/v1/marketplace/home?per=6` and `/v1/marketplace/agents?kind=team&limit=50`.
+   A fresh seed has 447 agents, 40 teams and eight featured listings.
 7. Smoke: `GET /v1/marketplace/agents?q=payroll`, one `/template` whose
    `contentHash` matches the listing, and an admin call with the token and
    `X-Marketplace-Admin` that returns `agents`.

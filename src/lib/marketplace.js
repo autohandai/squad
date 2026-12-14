@@ -153,6 +153,13 @@ export function birdFromTemplateAvatar(avatar) {
   return BIRD_AVATAR.exec(String(avatar || ""))?.[1] || "";
 }
 
+/** Compute on the client so a cached listing ages out even while offline. */
+export function newListingTimeLeft(createdAt, now = Date.now()) {
+  const created = typeof createdAt === "string" ? Date.parse(createdAt) : NaN;
+  if (!Number.isFinite(created) || created > now) return 0;
+  return Math.max(0, created + 7 * 24 * 60 * 60 * 1000 - now);
+}
+
 /** "Added 17 Nov 2026" in the reader's locale, or "" for a bad date. */
 export function addedDate(value, locale = "en-GB") {
   const date = new Date(value);

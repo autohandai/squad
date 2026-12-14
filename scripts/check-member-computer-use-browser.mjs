@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { chiefOfStaffMember } from '../src/lib/first-run.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
@@ -16,11 +17,12 @@ let browser;
 try {
   await writeFile(join(bridge.directory, 'squad', 'native-grant-token'), fixtureKey, { mode: 0o600 });
   browser = await startBrowser();
+  const chief = chiefOfStaffMember('computer-toggle-chief', [{ name: 'Demo', path: process.cwd() }]);
   const other = { id: 'computer-toggle-iris', name: 'Iris', role: 'Engineer', status: 'online' };
-  await seedOwnedBrowserFixture(bridge, browser, { members: [member, other] });
+  await seedOwnedBrowserFixture(bridge, browser, { members: [member, other, chief] });
   await browser.navigate(bridge.origin + '/conversations/new?member=' + member.id);
   await until(() => browser.evaluate("!!document.querySelector('textarea')"), 'ordinary app mounted');
-  await bridge.api('/api/status/snapshot', 'POST', { members: [member, other], jobs: [] });
+  await bridge.api('/api/status/snapshot', 'POST', { members: [member, other, chief], jobs: [] });
   const observed = await fetch(bridge.origin + '/api/computer-use/grant', { method:'POST', headers:{...await bridge.headers(), 'x-squad-native-grant':fixtureKey}, body:JSON.stringify({memberId:other.id,scope:'observe'}) });
   assert.equal(observed.status, 200);
   await browser.evaluate(`(() => {
@@ -101,6 +103,34 @@ try {
   await bridge.api('/api/computer-use/grant', 'DELETE', {memberId:member.id});
   await navigate('/squad-members/' + member.id + '/model');
   await until(() => browser.evaluate("document.querySelector('[data-testid=member-computer-use] [role=switch]')?.getAttribute('aria-checked') === 'false' && !document.querySelector('[data-testid=member-computer-use] [role=switch]').disabled"), 'Eva off restored after member transition');
+  // Preferences for a new Chief are on. Desktop confirmation is still required.
+  const openChief = async () => {
+    await navigate('/conversations/new?member=' + chief.id);
+    await until(() => browser.evaluate(`!!document.querySelector('button[aria-label="Permissions for Chief of Staff"]')`), "Chief header");
+    await browser.evaluate(`document.querySelector('[data-testid=member-permissions-menu]').click()`);
+    await until(() => browser.evaluate(`!!document.querySelector('[data-testid=quick-computer-switch]:not(:disabled)')`), "quick Computer Use ready");
+  };
+  const quick = 'document.querySelector("[data-testid=quick-computer-switch]")';
+  const scope = async () => (await bridge.api('/api/computer-use/status?memberId=' + chief.id)).data.grant.scope;
+  await openChief();
+  assert.equal(await browser.evaluate(`${quick}.getAttribute('aria-checked')`), 'true');
+  assert.equal(await browser.evaluate(`document.querySelector('[data-testid=quick-connectors-switch]').getAttribute('aria-checked')`), 'true');
+  assert.equal(await scope(), 'none');
+  await browser.evaluate(`Promise.all(${quick}.getAnimations({subtree:true}).map(animation => animation.finished.catch(() => {})))`);
+  await browser.screenshot('.codex-artifacts/group-chats/chief-permissions.png');
+  await browser.evaluate(`${quick}.click()`);
+  await until(() => browser.evaluate(`${quick}.getAttribute('aria-checked') === 'false' && !${quick}.disabled`), 'switch off the pending preference');
+  await browser.evaluate(`${quick}.click()`);
+  await until(async () => (await scope()) === 'observe', 'quick enable asks for observe only');
+  await until(() => browser.evaluate(`${quick}.getAttribute('aria-checked') === 'true' && !${quick}.disabled`), 'confirmed access displayed');
+  await browser.evaluate(`${quick}.click()`);
+  await until(async () => (await scope()) === 'none', 'quick disable revokes the real bridge grant');
+  await browser.navigate(bridge.origin + '/conversations/new?member=' + chief.id);
+  await until(() => browser.evaluate(`!!document.querySelector('button[aria-label="Permissions for Chief of Staff"]')`), "Chief reloaded");
+  await browser.evaluate(`document.querySelector('[data-testid=member-permissions-menu]').click()`);
+  await until(() => browser.evaluate(`${quick}?.getAttribute('aria-checked') === 'false' && document.body.innerText.includes('Off. No screen or app access.')`), 'a revoked Chief stays off after reload');
+  await navigate('/squad-members/' + member.id + '/model');
+  await until(() => browser.evaluate("!!document.querySelector('[data-testid=member-computer-use]')"), 'back to model');
   await browser.send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
   await browser.evaluate("document.querySelector('[data-testid=member-computer-use]').scrollIntoView({block:'center'})");
   assert.equal(await browser.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, 'Computer Use controls fit on a phone');

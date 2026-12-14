@@ -68,6 +68,16 @@ back to an engine you did not list.
 
 ## Chatting with a member
 
+**New message** opens an empty recipient field. Pick one member and press
+Enter to open their chat. Pick another to start a private group, or type
+`#` to find a channel. Use the folder button to switch between a member’s
+assigned projects. **Add a folder and grant access…** opens the system
+picker. Search only filters folders already assigned.
+
+Chat settings start with the engine’s access or policy controls. Choose a
+model and, when available, a reasoning level. Ordinary messages run as
+commands. Use an explicit goal command when you want a goal.
+
 Press Enter to send. While a member is replying, Enter queues your next
 message instead. **Send now** on a queued message, or ⌘↩ / Ctrl+Enter in the
 composer, interrupts the current reply and sends at once; the member keeps its
@@ -85,8 +95,9 @@ The composer understands the same prefixes on every engine:
 | `!command` | Run a shell command in the workspace and show the output in the chat. |
 | `/command` | App commands: `/new`, `/model`, `/harness`, `/workspace`, `/skills`, `/run`, `/help`. Autohand Code members also accept the CLI's `/plan`, `/review`, `/init`, `/compact`, `/clear`. Codex and Claude Code run non-interactively, so they say when a CLI-only command is not available. |
 
-The microphone button dictates into the message box; nothing is sent until
-you press Enter. See [voice](integration/voice.md).
+Press the microphone and wait for the waveform and timer. Stop appends the
+transcript to your message. Cancel keeps the original draft. You can edit
+the result before sending. See [voice](integration/voice.md).
 
 **Chat sessions.** The bridge keeps one warm CLI session per member and launch
 configuration (`GET /api/sessions`). The first message starts the CLI;
@@ -97,6 +108,12 @@ stall or error, and on shutdown. A stalled CLI reports its last error-log line
 in the message.
 
 ## Channels and members working together
+
+Open **Marketplace** to browse ready-made teams or choose individual
+specialists. **New team** also suggests teams for the objective you enter.
+Check the lead, members and shared channel before adding a team. Follow the
+listing’s setup notes to configure any connections and schedules you want.
+Use **Share team** and **Import team** for private files.
 
 A channel brings several members into one conversation. Send one message and
 each member plans and answers on its own, while you keep the whole exchange
@@ -156,9 +173,11 @@ Keep the service running to coordinate work.
 - **Vault.** Settings › Vault keeps logins, cards and personal details sealed
   on this computer. Members can see labels and masked hints, never the values.
   See [vault](integration/vault.md).
-- **Computer Use.** A per-member "Use the computer" switch lets a member
-  control apps on your computer after you confirm it. See
-  [Computer Use](integration/computer-use.md).
+- **Member permissions.** Use the switches beside Connectors and Computer
+  Use. New Chiefs of Staff start with both preferences on. Pending setup
+  means the member has no computer access yet. Choose **Manage** to set up
+  macOS permissions and confirm viewing or control. Turning the switch off
+  revokes access. See [Computer Use](integration/computer-use.md).
 
 ## Layout, skins and avatars
 
@@ -173,13 +192,15 @@ Settings › Appearance holds four independent choices:
   layout during onboarding.
 - **Avatars**: every member is a bird, drawn Flat (the default), in 3D or in
   Clay. The face is the same in every skin, light or dark.
-- **Skin**: colour, type, shape and spacing. Every skin works in either
-  layout and either mode.
+- **Skin** changes colour, type, shape and spacing. The previews follow your
+  mode. Try Sketch for dotted paper or Blueprint for ruled squares. All
+  skins work in both layouts.
 
 Members default to New Zealand birds (kiwi, kea, tūī, pīwakawaka, kākāpō,
 pūkeko, ruru, takahē, kererū, kōtare). Edit Profile also offers birds from
-Brazil and the United States, grouped by country, and you can upload your own
-picture. New members get a bird nobody on the team has yet.
+Brazil and around the world in one searchable list. Try Tangará or
+Tiê-sangue, or upload your own picture. New members get a bird nobody on
+the team has yet.
 
 ## Menu bar and Quick Chat
 

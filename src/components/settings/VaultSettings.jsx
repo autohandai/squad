@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -124,7 +125,7 @@ export function VaultSettings({ api, copy = {} }) {
         {state.loaded && !state.items.length && !state.loadError ? (
           <p className="py-4 text-sm text-muted-foreground">{copy.vaultEmpty || "Nothing saved yet. Add a login, a card or your personal details, or let a member ask for one in the chat."}</p>
         ) : null}
-        {state.loadError ? <p role="alert" className="py-4 text-sm text-destructive">{state.loadError}</p> : null}
+        {state.loadError ? <SettingsNotice role="alert" className="py-4">{state.loadError}</SettingsNotice> : null}
       </div>
 
       {adding ? (
@@ -137,7 +138,7 @@ export function VaultSettings({ api, copy = {} }) {
               <FormField key={field.key} field={field} value={fields[field.key] || ""} onChange={(value) => setFields((current) => ({ ...current, [field.key]: value }))} />
             ))}
           </div>
-          {formError ? <p role="alert" className="text-sm text-destructive">{formError}</p> : null}
+          {formError ? <SettingsNotice role="alert">{formError}</SettingsNotice> : null}
           <div className="flex items-center gap-2">
             <Button type="submit" size="sm" disabled={busy === "add"}>{busy === "add" ? copy.saving || "Saving…" : copy.saveToVault || "Save to vault"}</Button>
             <Button type="button" size="sm" variant="ghost" disabled={busy === "add"} onClick={cancel}>{copy.cancel || "Cancel"}</Button>

@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -67,6 +68,6 @@ export function ProfileCloudSettings({ api }) {
       </div>)}
     </div> : null}
     {status?.enabled && status.notes?.length ? <ul className="flex flex-col gap-1 text-sm text-muted-foreground">{status.notes.map(note => <li key={note.id} data-selectable>{note.message}</li>)}</ul> : null}
-    {error || status?.error ? <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]" data-selectable>{error || status.error}</p> : null}
+    {error || status?.error ? <SettingsNotice data-selectable>{error || status.error}</SettingsNotice> : null}
   </section>;
 }

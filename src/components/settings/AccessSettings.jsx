@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,6 +68,6 @@ export function AccessSettings({ api }) {
       </form>
     </section>
     {message ? <p role="status" className="text-muted-foreground">{message}</p> : null}
-    {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+    {error ? <SettingsNotice role="alert">{error}</SettingsNotice> : null}
   </div>;
 }

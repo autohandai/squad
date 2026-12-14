@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,7 +66,7 @@ export function CloudSyncSettings({ api }) {
         <Button className="self-start" type="submit" disabled={busy || !name.trim()}>Create team</Button>
       </form> : null}
     </>}
-    {error || status?.error ? <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]" data-selectable>{error || status.error}</p> : null}
+    {error || status?.error ? <SettingsNotice data-selectable>{error || status.error}</SettingsNotice> : null}
     {busy ? <p role="status" className="text-sm text-muted-foreground">Working…</p> : null}
   </section>;
 }

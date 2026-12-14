@@ -36,13 +36,13 @@ export function EffortSlider({ levels = [], value = "", defaultLabel = "Engine d
 
   return (
     <div className={cn("effort-slider flex flex-col gap-2", className)} data-testid="effort-slider">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
           <Zap key={pulse} className={cn("size-4 text-muted-foreground", pulse ? "effort-bolt" : "")} aria-hidden="true" />
           <span id={`${id}-label`}>{label}</span>
         </span>
         <span className="flex min-w-0 items-center gap-1">
-          <span key={labelKey} className={cn("truncate text-sm", current ? "effort-level text-primary" : "text-muted-foreground")} aria-live="polite">
+          <span key={labelKey} className={cn("break-words text-xs", current ? "effort-level text-primary" : "text-muted-foreground")} aria-live="polite">
             {name}
           </span>
           <Button

@@ -1,6 +1,6 @@
 // The bird picker and changing a member's avatar, in the built app against a
 // real bridge (ADR-0243):
-// - the profile card's face opens the picker; it lists all 300 birds with the
+// - the profile card's face opens the picker; it lists all 306 birds with the
 //   current one first, draws faces lazily, searches by name without changing
 //   its own height, and moves by keyboard;
 // - Save changes the member everywhere it is drawn in this window and posts
@@ -38,7 +38,7 @@ try {
   // Edit profile uses the same picker, without country headings. Its voice
   // picker (9686757d) is a radio group too, so count the birds' own group.
   await browser.click('Edit');
-  await until(() => browser.evaluate(`document.querySelectorAll('[role=dialog] [role=radiogroup][aria-label="Built-in avatars"] [role=radio]').length===300`), 'Edit profile lists 300 birds');
+  await until(() => browser.evaluate(`document.querySelectorAll('[role=dialog] [role=radiogroup][aria-label="Built-in avatars"] [role=radio]').length===306`), 'Edit profile lists 306 birds');
   assert.equal(await browser.evaluate(`/New Zealand|Brazil|United States/.test(document.querySelector('[role=dialog]').innerText)`), false, 'Edit profile has no country headings');
   await new Promise(done => setTimeout(done, 400));
   await browser.screenshot(artifact + '/edit-profile.png');
@@ -48,15 +48,15 @@ try {
   await browser.evaluate(`document.querySelector('[data-testid=profile-avatar-button]').click()`);
   await until(() => browser.evaluate(`Boolean(document.querySelector('[data-testid=member-avatar-dialog] [role=radiogroup]'))`), 'picker dialog');
   const grid = await browser.evaluate(`(()=>{const radios=[...document.querySelectorAll('[data-testid=member-avatar-dialog] [role=radio]')];return{count:radios.length,first:radios[0].dataset.bird,checked:radios.filter(r=>r.getAttribute('aria-checked')==='true').map(r=>r.dataset.bird),drawn:radios.filter(r=>r.querySelector('svg')).length,tabbable:radios.filter(r=>r.tabIndex===0).length,focusInSearch:document.activeElement?.dataset?.testid==='bird-search',countries:/New Zealand|Brazil|United States/.test(document.querySelector('[data-testid=member-avatar-dialog]').innerText)}})()`);
-  assert.equal(grid.count, 300, 'all 300 birds are offered');
+  assert.equal(grid.count, 306, 'all 306 birds are offered');
   assert.equal(grid.first, 'tui', 'the current bird leads');
   assert.deepEqual(grid.checked, ['tui']);
-  // Faces arrive for the cells in and near view, not for all 300.
+  // Faces arrive for the cells in and near view, not for all 306.
   const drawnCount = () => browser.evaluate(`[...document.querySelectorAll('[data-testid=member-avatar-dialog] [role=radio]')].filter(r=>r.querySelector('svg')).length`);
   await until(async () => (await drawnCount()) >= 30, 'faces in view are drawn');
   await new Promise(done => setTimeout(done, 500));
   grid.drawn = await drawnCount();
-  assert.ok(grid.drawn < 150, `only faces near view are drawn (${grid.drawn} of 300)`);
+  assert.ok(grid.drawn < 150, `only faces near view are drawn (${grid.drawn} of 306)`);
   assert.equal(grid.tabbable, 1, 'the grid is one keyboard stop');
   assert.ok(grid.focusInSearch, 'search has focus when the picker opens');
   assert.equal(grid.countries, false, 'no country headings');
@@ -125,7 +125,7 @@ try {
   assert.ok(toolRow && !toolRow.response.result?.isError, 'the tool call succeeded');
   await browser.screenshot(artifact + '/after-member-tool.png');
   assert.deepEqual(browser.errors, []);
-  console.log(`PASS picker (300 birds, current first, ${grid.drawn} of 300 faces drawn once settled, word-start search, steady height, keyboard), Save reaches every face and the menu-bar snapshot in ${reachedMenuBar} ms and survives a reload, member menu entry, squad_set_avatar reaches the window live.`);
+  console.log(`PASS picker (306 birds, current first, ${grid.drawn} of 306 faces drawn once settled, word-start search, steady height, keyboard), Save reaches every face and the menu-bar snapshot in ${reachedMenuBar} ms and survives a reload, member menu entry, squad_set_avatar reaches the window live.`);
 } catch (error) {
   if (browser) {
     await browser.screenshot(artifact + '/failure.png').catch(() => {});

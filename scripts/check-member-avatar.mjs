@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A member changes its own avatar through the team MCP server (ADR-0243):
-// squad_avatars lists and searches the 300 birds; squad_set_avatar saves a
+// squad_avatars lists and searches the 306 birds; squad_set_avatar saves a
 // cast bird on the member's bridge copy, bumps its profile revision, and
 // returns the `profile` receipt the browser applies like a rename. Anything
 // that is not a cast bird is refused, and the tool cannot reach another
@@ -45,12 +45,12 @@ try {
 
   // Listing: paged, searchable, every id a cast bird.
   const first = (await call("squad_avatars", {})).structuredContent;
-  assert.equal(first.castSize, 300);
-  assert.equal(first.total, 300);
+  assert.equal(first.castSize, 306);
+  assert.equal(first.total, 306);
   assert.equal(first.birds.length, 40);
   assert.equal(first.pages, 8);
   const last = (await call("squad_avatars", { page: 8 })).structuredContent;
-  assert.equal(last.birds.length, 300 - 7 * 40);
+  assert.equal(last.birds.length, 306 - 7 * 40);
   const owls = (await call("squad_avatars", { query: "owl" })).structuredContent;
   assert.ok(owls.birds.some(bird => bird.id === "barnowl") && owls.birds.every(bird => BIRDS.some(cast => cast.id === bird.id)));
   const kingfishers = (await call("squad_avatars", { query: "kingfisher" })).structuredContent.birds.map(bird => bird.id);

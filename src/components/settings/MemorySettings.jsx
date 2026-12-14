@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,11 +21,11 @@ function DialogSettings({ api }) {
   const load = () => api('/api/memory/dialogs').then(value => { setData(value); setError(''); }, failure => setError(failure.message));
   useEffect(() => { void load(); }, []);
   const save = patch => api('/api/memory/dialogs/settings', { method: 'PATCH', body: JSON.stringify(patch) }).then(load, failure => setError(failure.message));
-  if (!data) return error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null;
+  if (!data) return error ? <SettingsNotice role="alert">{error}</SettingsNotice> : null;
   return <div className="mt-5 grid gap-3">
     <label className="flex items-start justify-between gap-6"><span><span className="block text-sm font-medium">Members talk about their dreams</span><span className="mt-1 block max-w-lg text-sm leading-relaxed text-muted-foreground">After a dream, two members on this computer may have a short dialog about what they shared: a question and an answer each way, three model calls on your accounts, on each member’s own engine. They bring only what Share dreams with other members lets them: lines from what you typed to each of them in direct chats. Turn that switch off and a member neither talks nor is talked about, and its past dialogs are deleted. Nothing said is remembered; a link they suggest waits for you on their Dreaming page.</span></span><Switch aria-label="Members talk about their dreams" checked={data.settings.enabled} onCheckedChange={enabled => save({ enabled })} className="mt-0.5 shrink-0" /></label>
     <label className="flex items-center gap-2 text-sm text-muted-foreground">At most<Input type="number" min={0} max={20} value={data.settings.cap} aria-label="Dialogs a day" className="h-8 w-20 text-sm" onChange={event => save({ cap: Number(event.target.value) })} />dialogs a day for the squad · {data.usage.exchanges} today, {data.usage.calls} calls</label>
-    {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+    {error ? <SettingsNotice role="alert">{error}</SettingsNotice> : null}
   </div>;
 }
 
@@ -42,7 +43,7 @@ export function MemorySettings({ api, onOpenLibrary }) {
     catch (failure) { setError(failure.message); }
     finally { setSaving(false); }
   }
-  if (!draft) return <div><p className="text-sm text-muted-foreground">{error ? 'Memory settings could not load.' : 'Loading memory settings…'}</p>{error ? <><p role="alert" className="mt-2 text-sm text-destructive">{error}</p><Button variant="ghost" size="sm" onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</Button></> : null}</div>;
+  if (!draft) return <div><p className="text-sm text-muted-foreground">{error ? 'Memory settings could not load.' : 'Loading memory settings…'}</p>{error ? <><SettingsNotice role="alert" className="mt-2">{error}</SettingsNotice><Button variant="ghost" size="sm" onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</Button></> : null}</div>;
   return <div className="grid gap-7" data-testid="memory-settings">
     <div><Button variant="outline" size="sm" onClick={onOpenLibrary}>Open collective memory<ArrowUpRight className="size-3.5" /></Button><p className="mt-3 text-sm text-muted-foreground">{data.collected} memories collected. Collection changes the library and search, while original memories and each member’s saved context stay in place.</p></div>
     <section aria-label="Memory collection sources"><h3 className="mb-2 text-sm font-medium">Collect from</h3>{SOURCES.map(([key, name, description]) => <label key={key} className="flex items-start justify-between gap-6 border-t py-4"><span><span className="block text-sm font-medium">{name}</span><span className="mt-1 block max-w-lg text-sm leading-relaxed text-muted-foreground">{description}</span></span><Switch aria-label={`Collect ${name}`} checked={draft[key]} disabled={saving} onCheckedChange={checked => setDraft(current => ({ ...current, [key]: checked }))} className="mt-0.5 shrink-0" /></label>)}</section>
@@ -55,6 +56,6 @@ export function MemorySettings({ api, onOpenLibrary }) {
     <section aria-label="Dreaming"><h3 className="text-sm font-medium">Dreaming</h3><p className="mt-1 mb-3 max-w-lg text-sm leading-relaxed text-muted-foreground">Between chats each member tidies its own memory from what you typed, in a session of its own. This is the default for every member; a member’s Dreaming page can choose its own.</p><DreamingChoice id="dreaming-default" value={draft.dreaming || DEFAULT_DREAMING} disabled={saving} onChange={dreaming => setDraft(current => ({ ...current, dreaming }))} /><label className="mt-5 flex items-start justify-between gap-6"><span><span className="block text-sm font-medium">Share dreams with other members</span><span className="mt-1 block max-w-lg text-sm leading-relaxed text-muted-foreground">{dreamSharingText()}</span></span><Switch aria-label="Share dreams by default" checked={draft.shareDreams !== false} disabled={saving} onCheckedChange={shareDreams => setDraft(current => ({ ...current, shareDreams }))} className="mt-0.5 shrink-0" /></label><DialogSettings api={api} /></section>
     <div className="flex items-center gap-3 border-t pt-4"><Button size="sm" disabled={!dirty || saving} onClick={save}>{saving ? 'Saving…' : 'Save collection settings'}</Button>{dirty ? <Button variant="ghost" size="sm" disabled={saving} onClick={() => setDraft(data.settings)}>Discard</Button> : null}{message ? <span role="status" className="text-xs text-muted-foreground">{message}</span> : null}</div>
     <section className="border-t pt-5" aria-label="Memory search index"><h3 className="text-sm font-medium">Search on this computer</h3><p className="mt-2 text-sm text-muted-foreground">{data.index.available ? `TurboVec ${data.index.version || ''} · ${data.index.itemCount ?? data.collected} indexed memories` : 'The vector index is unavailable. Keyword search remains available.'}</p><p className="mt-2 text-sm leading-relaxed text-muted-foreground">Text similarity uses local token and phrase features. It needs no API key, model download, or external embedding service. Private memories stay scoped to their owner; project memories follow the current workspace. Cloud sync remains a separate choice.</p><Button variant="ghost" size="sm" className="mt-3 px-0" disabled={saving} onClick={async () => { setSaving(true); setMessage(''); setError(''); try { const result = await api('/api/memory/reindex', { method: 'POST', body: '{}' }); if (!result.available) throw new Error(result.error); const next = await api('/api/memory?limit=1'); setData(next); setMessage('Search index refreshed.'); } catch (failure) { setError(failure.message); } finally { setSaving(false); } }}>Refresh search index</Button></section>
-    {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+    {error ? <SettingsNotice role="alert">{error}</SettingsNotice> : null}
   </div>;
 }

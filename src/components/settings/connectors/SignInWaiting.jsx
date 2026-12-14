@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useState } from "react";
 import { Copy } from "lucide-react";
 
@@ -12,7 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 export function SignInWaiting({ name, state, onOpen, onCancel, compact = false }) {
   const [copied, setCopied] = useState(false);
   if (!state) return null;
-  if (state.error) return <p className="text-sm leading-6 text-destructive" role="alert">{state.error}</p>;
+  if (state.error) return <SettingsNotice role="alert">{state.error}</SettingsNotice>;
   if (state.mode === "device") {
     return (
       <div className="space-y-2" role="status" data-testid="connector-device-code">

@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useState } from "react";
 import { Check } from "lucide-react";
 
@@ -94,7 +95,7 @@ export function SquadsSettings() {
           {teamSquads && owners.length === 1 ? (
             <p className="mt-3 text-sm text-muted-foreground">Teams you belong to on Autohand appear here as their own Squads.</p>
           ) : null}
-          {error ? <p className="mt-3 text-sm text-destructive" role="alert">{error}</p> : null}
+          {error ? <SettingsNotice className="mt-3" role="alert">{error}</SettingsNotice> : null}
         </div>
       )}
     </>

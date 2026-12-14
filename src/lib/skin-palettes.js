@@ -35,6 +35,16 @@ export const SKIN_PALETTES = {
       border: '#26262b', input: '#313137', ring: '#4d8df0',
       charts: ['#4d8df0', '#5bc4a4', '#f0a23c', '#a97bf0', '#ef6a8c'] }),
   },
+  sketch: {
+    light: palette({ background: '#fcfaf3', foreground: '#30322f', card: '#f3f0e6', popover: '#fffef8',
+      primary: '#343731', primaryForeground: '#fffef8', secondary: '#ece9e0', muted: '#efede6',
+      mutedForeground: '#62645f', accent: '#f5e0bf', destructive: '#ae3524', border: '#bcb9ae', ring: '#b95034',
+      charts: ['#44463f', '#ae4632', '#44755b', '#35668a', '#88612c'] }),
+    dark: palette({ background: '#202322', foreground: '#f6f0dc', card: '#282b29', popover: '#303432',
+      primary: '#f2e5be', primaryForeground: '#202322', secondary: '#343935', muted: '#303432',
+      mutedForeground: '#c2c0b6', accent: '#474437', destructive: '#ff9984', border: '#6b7067', ring: '#ff997b',
+      charts: ['#f2e5be', '#ff997b', '#acd0b4', '#9dc8e9', '#d9bee8'] }),
+  },
   paper: {
     light: palette({ background: '#faf7ef', foreground: '#302d26', card: '#f1ebdf', popover: '#fffdf7',
       primary: '#765137', primaryForeground: '#ffffff', secondary: '#eee5d6', muted: '#ece5d8',

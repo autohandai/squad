@@ -1,5 +1,22 @@
 # Voice: dictation and read aloud (ADR-0101, ADR-0276)
 
+## Dictation (`server/routes/dictation.route.mjs`)
+
+`GET /api/dictation/status` checks for the native helper and model.
+`POST /api/dictation/prepare` starts a local model download. The composer
+sends a fresh `x-squad-recording` header with `POST /api/dictation/start`,
+`GET /api/dictation/levels` and `POST /api/dictation/stop` or `cancel`.
+The bridge rejects a different key with HTTP 409. A level response contains
+a sequence counter and up to 100 normalized samples. Audio stays in the
+helper. Stop finalizes the recording before recognition. Cancel discards it.
+
+A lost meter connection expires the recording after 30 seconds. Older
+clients without a key retain the previous start and stop protocol.
+`bun run check:dictation` exercises the bridge. On a Mac run
+`swift test -c release --package-path native/voice-helper` for the meter
+and audio file, and `bun run check:dictation:browser` for the composer
+against a simulated helper. See ADR-0341.
+
 ## Routes (`server/routes/voice.route.mjs`)
 
 | Route | Result |

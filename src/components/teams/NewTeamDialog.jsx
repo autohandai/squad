@@ -17,7 +17,7 @@ import { MarketplaceSuggestions } from "@/components/marketplace/MarketplaceSugg
  * proposal can be changed before Add team. Adding is non-blocking: the
  * dialog closes at once and the directory shows each member being prepared.
  */
-export function NewTeamDialog({ open, onOpenChange, agents = [], roleTemplates = [], pendingNames = [], copy = {}, onAddTeam, api, avatarStyle, onOpenListing, onOpenTemplates }) {
+export function NewTeamDialog({ open, onOpenChange, agents = [], roleTemplates = [], pendingNames = [], copy = {}, onAddTeam, api, avatarStyle, onOpenListing }) {
   const [objective, setObjective] = useState("");
   const [name, setName] = useState("");
   const [edits, setEdits] = useState({});
@@ -77,15 +77,9 @@ export function NewTeamDialog({ open, onOpenChange, agents = [], roleTemplates =
               data-testid="new-team-objective"
             />
           </label>
-          {/* Start from a team someone already built, or your own (ADR-0261). */}
-          {api || onOpenTemplates ? (
-            <div className="space-y-2 border-t border-border/60 py-3" data-testid="new-team-starts">
-              {api && onOpenListing ? <MarketplaceSuggestions api={api} kind="team" showClosed avatarStyle={avatarStyle} query={objective} onOpen={(listing) => { onOpenChange?.(false); onOpenListing(listing); }} /> : null}
-              {onOpenTemplates ? (
-                <button type="button" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => { onOpenChange?.(false); onOpenTemplates(); }}>
-                  {copy.teamFromTemplate || "Start from a template or your own team file…"}
-                </button>
-              ) : null}
+          {api && onOpenListing ? (
+            <div className="border-t border-border/60 py-3" data-testid="new-team-starts">
+              <MarketplaceSuggestions api={api} kind="team" showClosed avatarStyle={avatarStyle} query={objective} onOpen={(listing) => { onOpenChange?.(false); onOpenListing(listing); }} />
             </div>
           ) : null}
           <label className="flex flex-col gap-1.5 border-t border-border/60 py-3 sm:flex-row sm:items-center sm:gap-6">

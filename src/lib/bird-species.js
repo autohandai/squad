@@ -283,6 +283,12 @@ moorhen|Common moorhen|round #2a2e36|none|shield #d8262c
 coot|Eurasian coot|round #1d1e21|none|shield #f4f1e8
 purplegallinule|Purple gallinule|round #5a3ab8|none|shield #8ac0e8|belly #2a6a4a
 greenwingedteal|Green-winged teal|side #8a4a2c|bill #1d1e21|stripe #2a8a5a
+tiesangue|Tiê-sangue/Brazilian tanager|round #ed222e|tri #34363d|bib #b81229
+tangara|Tangará/Blue manakin|round #2f99e8|tri #4b3d39|hood #22222b|cap #ed3040
+sairasetecores|Saíra-sete-cores/Green-headed tanager|round #1bbec1|tri #1f2531|stripe #1b2132|collar #ef9d18|bib #294ecb
+topetinho|Topetinho-vermelho/Tufted coquette|sidesmall #138756|needle #38322d|crest:fan #fe621a|cheek #fd9035
+papagaio|Papagaio-verdadeiro/Turquoise-fronted amazon|round #40983a|hook #292834|cheek #ffde38|forehead #21c9cc
+picapau|Pica-pau-amarelo/Cream-colored woodpecker|side #ffdd83|dagger #af8766|crest:peak #fdd577|moustache #e52e23
 `;
 
 /** Parse the table into { id, label, aliases, spec } for bird-composer.js. */
