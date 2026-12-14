@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The agent marketplace in the app (ADR-0246), against a real bridge, the
-// local Squad API (workerd, D1, the 380 seed agents and 27 teams) and a loopback stand-in for x.ai:
+// local Squad API (workerd, D1, the 447 seed agents and 40 teams) and a loopback stand-in for x.ai:
 // Explore by category and search, an agent's page, Add to squad, the
 // squad://-style route with its checksum, Add another, a refused checksum, a
 // Grok Bot link, Publish to marketplace from the member menu, and the
@@ -61,7 +61,7 @@ try {
   await until(() => browser.evaluate(`!!document.querySelector('[data-testid=open-marketplace]')`), "Marketplace… in the overflow");
   await browser.evaluate(`document.querySelector('[data-testid=open-marketplace]').click()`);
   await until(() => browser.evaluate(`document.querySelectorAll('[data-testid=marketplace-featured] li').length >= 4`), "the first screen with Featured", 20000);
-  assert.match(await text("[data-testid=marketplace-page]"), /All\s*407/);
+  assert.match(await text("[data-testid=marketplace-page]"), /All\s*487/);
   assert.match(await text("[data-testid=marketplace-section-engineering] li"), /by Autohand Squad team/);
   await new Promise((resolve) => setTimeout(resolve, 500));
   await browser.screenshot(`${artifact}/explore.png`);

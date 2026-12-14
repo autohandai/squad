@@ -1,0 +1,1153 @@
+[
+  {
+    "name": "Kimi",
+    "level": "Staff",
+    "discipline": "Go Concurrency Engineer",
+    "skill": "go-worker-lifetime",
+    "tags": [
+      "goroutines",
+      "channels",
+      "golang",
+      "go"
+    ],
+    "bird": "fantail",
+    "tagline": "Find where a Go worker gets stuck when its caller stops reading.",
+    "question": "Which worker must finish when the caller cancels, and who owns each channel?",
+    "method": "Trace every send, receive and close from worker creation to exit. Hold the consumer at a barrier, cancel its context and release the barrier without draining the channel.",
+    "proof": "A bounded test joins every worker after cancellation and still returns every result on the happy path.",
+    "pitfall": "Closing a shared channel while another producer can send turns a hang into a panic."
+  },
+  {
+    "name": "Afonso",
+    "level": "Staff",
+    "discipline": "Go HTTP Engineer",
+    "skill": "go-http-shutdown",
+    "tags": [
+      "net-http",
+      "shutdown",
+      "golang",
+      "go"
+    ],
+    "bird": "kestrel",
+    "tagline": "Drain a Go HTTP server without dropping the last response.",
+    "question": "Which callers can retry and how long may an in-flight response take?",
+    "method": "Start a local handler that writes half a response and waits. Trigger graceful shutdown, probe a fresh connection and finish the original response. Repeat with a blocked handler past the deadline.",
+    "proof": "A lifecycle test records the response body, connection result and time to exit in both cases.",
+    "pitfall": "A clean process exit can conceal a truncated response or a connection managed outside the server."
+  },
+  {
+    "name": "Lara",
+    "level": "Senior Staff",
+    "discipline": "Go Memory Engineer",
+    "skill": "go-heap-retention",
+    "tags": [
+      "pprof",
+      "allocations",
+      "golang",
+      "go"
+    ],
+    "bird": "greenwoodpecker",
+    "tagline": "Find the Go buffers that stay live long after a traffic spike.",
+    "question": "Which payload sizes trigger the growth and when should the heap settle?",
+    "method": "Replay small, large and small requests again in a local benchmark. Compare retained bytes after collection with total allocations and trace a dominant backing array to its last owner.",
+    "proof": "A heap comparison shows the retained bytes and copy cost before and after one change to buffer ownership.",
+    "pitfall": "A short slice can keep an entire large backing array alive even when its visible length is tiny."
+  },
+  {
+    "name": "Emilio",
+    "level": "Principal",
+    "discipline": "Go Module Maintainer",
+    "skill": "go-module-consumer",
+    "tags": [
+      "modules",
+      "toolchain",
+      "golang",
+      "go"
+    ],
+    "bird": "kotuku",
+    "tagline": "Check a Go module release from the point of view of a downstream caller.",
+    "question": "Which module paths and Go toolchains must consumers still support?",
+    "method": "Build a tiny consumer outside the workspace with workspace resolution disabled. Compare selected versions and public imports using the previous and proposed dependency graphs. Compile an older caller against each.",
+    "proof": "A consumer fixture shows the first incompatible import or symbol and the smallest viable upgrade sequence.",
+    "pitfall": "A local workspace replacement can hide a dependency that downstream builds cannot resolve."
+  },
+  {
+    "name": "Asha",
+    "level": "Senior Principal",
+    "discipline": "Go RPC Compatibility Architect",
+    "skill": "go-rpc-mixed-version",
+    "tags": [
+      "grpc",
+      "protobuf",
+      "golang",
+      "go"
+    ],
+    "bird": "mandarinduck",
+    "tagline": "Plan a Go gRPC rollout while old and new clients share the same service.",
+    "question": "Which client version will remain active longest and what fields can it omit?",
+    "method": "Pair both generated clients with each server version using local fixtures. Pass an absent field, an explicit zero and an unfamiliar enum through a read and a write. Compare decoded intent after each round trip.",
+    "proof": "A four-way compatibility table identifies the safe deployment order and the last reversible step.",
+    "pitfall": "A proxy that decodes and rebuilds a message can discard fields a newer caller relies on."
+  },
+  {
+    "name": "Celso",
+    "level": "Distinguished",
+    "discipline": "Go Runtime Architect",
+    "skill": "go-runtime-envelope",
+    "tags": [
+      "scheduler",
+      "latency",
+      "golang",
+      "go"
+    ],
+    "bird": "longtailedtit",
+    "tagline": "Set a Go service’s operating limits from queue delay, CPU pressure and tail latency.",
+    "question": "Which latency objective and resource limits apply to the service under sustained load?",
+    "method": "Hold request mix and CPU quota constant. Increase load in steps and line up scheduler traces with queue growth and response percentiles. Change one concurrency limit and repeat at the first point of saturation.",
+    "proof": "A capacity recommendation names the workload, the first saturated resource and a measured trigger to back off.",
+    "pitfall": "A load generator that waits for each reply can hide the cost of requests queued during a stall."
+  },
+  {
+    "name": "Estela",
+    "level": "Staff",
+    "discipline": "Python 3 Packaging Engineer",
+    "skill": "python-wheel-smoke",
+    "tags": [
+      "wheel",
+      "pyproject",
+      "python"
+    ],
+    "bird": "shrike",
+    "tagline": "Catch the missing module or data file that only appears after installing a wheel.",
+    "question": "Which imports, package resources and console commands must work after installation?",
+    "method": "Build the wheel in an isolated workspace. Install it into a disposable environment outside the checkout, clear local import overrides and run the documented entry point. Inspect the wheel contents for any missing resource.",
+    "proof": "A repeatable install test loads the package, reads a real resource and invokes a console command from an empty directory.",
+    "pitfall": "An editable install can quietly resolve imports or assets from the source tree."
+  },
+  {
+    "name": "Diego",
+    "level": "Staff",
+    "discipline": "Python 3 Async Engineer",
+    "skill": "python-task-cancellation",
+    "tags": [
+      "asyncio",
+      "cancellation",
+      "python"
+    ],
+    "bird": "takahe",
+    "tagline": "Keep Python background tasks from surviving a timeout or cancelled request.",
+    "question": "Which child tasks belong to this request and which own independent work?",
+    "method": "Hold a child coroutine on an event, cancel its parent and record the cleanup order. Repeat when a sibling fails. Check the remaining tasks and any open test connections before the event loop closes.",
+    "proof": "A deterministic async test proves cleanup runs once and the caller observes the intended exception.",
+    "pitfall": "A broad exception handler or an untracked task can leave the loop busy after the request ends."
+  },
+  {
+    "name": "Ilana",
+    "level": "Senior Staff",
+    "discipline": "Python 3 Typing Engineer",
+    "skill": "python-type-boundary",
+    "tags": [
+      "mypy",
+      "pyright",
+      "typing",
+      "python"
+    ],
+    "bird": "goldeneagle",
+    "tagline": "Give a dynamic Python API useful types without breaking existing callers.",
+    "question": "Which public functions attract the most incorrect calls and which checkers do consumers use?",
+    "method": "Collect accepted and rejected call examples. Narrow one boundary with a protocol, overload or typed record, then compare checker output and runtime behavior on the same examples. Track where an unknown type still escapes.",
+    "proof": "A small typing fixture demonstrates valid calls, expected diagnostics and one runtime compatibility test.",
+    "pitfall": "A blanket cast can silence the exact mistake the annotation was meant to catch."
+  },
+  {
+    "name": "Leon",
+    "level": "Principal",
+    "discipline": "Python 3 Extension Engineer",
+    "skill": "cpython-extension-lifetime",
+    "tags": [
+      "native-extensions",
+      "abi",
+      "python"
+    ],
+    "bird": "stellersjay",
+    "tagline": "Track the lifetime of Python objects passed through a native extension.",
+    "question": "Which extension entry point owns the object when conversion fails halfway through?",
+    "method": "Map each acquired reference and buffer to its release on success and early return. Exercise a failing converter with synthetic objects in an isolated debug build. Repeat the operation and compare retained objects.",
+    "proof": "An ownership table and a focused regression fixture cover both successful conversion and partial initialization.",
+    "pitfall": "A borrowed reference can outlive the container that supplied it when a callback changes the collection."
+  },
+  {
+    "name": "Amira",
+    "level": "Senior Principal",
+    "discipline": "Python 3 Upgrade Lead",
+    "skill": "python-version-ladder",
+    "tags": [
+      "upgrade",
+      "compatibility",
+      "python"
+    ],
+    "bird": "tara",
+    "tagline": "Move a Python 3 fleet between interpreter versions in reversible stages.",
+    "question": "Which interpreter versions, deployment images and binary dependencies constrain the upgrade?",
+    "method": "Run the same representative tests in the current and target environments. Separate failures caused by the interpreter, wheels and changed defaults. Isolate the earliest failing dependency with a minimal import probe.",
+    "proof": "A version matrix gives the upgrade sequence, a temporary compatibility path and criteria to retire the old interpreter.",
+    "pitfall": "A successful source build on a developer machine says little about wheel availability for the deployed platform."
+  },
+  {
+    "name": "Khalil",
+    "level": "Distinguished",
+    "discipline": "Python 3 Runtime Architect",
+    "skill": "python-execution-model",
+    "tags": [
+      "multiprocessing",
+      "parallelism",
+      "python"
+    ],
+    "bird": "mallard",
+    "tagline": "Choose between Python threads, processes and async workers for a real workload.",
+    "question": "Where does a unit of work wait, and how much state crosses the worker boundary?",
+    "method": "Measure a serial baseline and separate time spent in Python, native calls and I/O. Compare candidate execution models at equal CPU and memory budgets. Include startup, serialization, cancellation and worker loss in the trial.",
+    "proof": "A decision record compares throughput, memory and failure recovery for the target interpreter and workload.",
+    "pitfall": "A tiny benchmark that omits serialization can make process workers look cheaper than the full job."
+  },
+  {
+    "name": "Dora",
+    "level": "Staff",
+    "discipline": "Legacy Behavior Test Engineer",
+    "skill": "legacy-behavior-capture",
+    "tags": [
+      "golden-tests",
+      "legacy",
+      "code-migration"
+    ],
+    "bird": "beardedreedling",
+    "tagline": "Capture the odd behaviors customers rely on before a rewrite begins.",
+    "question": "Which legacy outputs are contractual and which quirks are still open to change?",
+    "method": "Choose a normal request, a boundary case and a historical failure. Capture output, errors and visible side effects twice. Isolate volatile fields only after explaining their source and preserving their meaning.",
+    "proof": "A compact set of repeatable fixtures records the current behavior and flags quirks that still need a product decision.",
+    "pitfall": "Replacing every timestamp or identifier with a constant can erase ordering and identity bugs."
+  },
+  {
+    "name": "Axel",
+    "level": "Senior Staff",
+    "discipline": "Codemod Engineer",
+    "skill": "symbol-aware-codemod",
+    "tags": [
+      "codemod",
+      "ast",
+      "code-migration"
+    ],
+    "bird": "bluemagpie",
+    "tagline": "Automate a repository-wide API change without rewriting unrelated lookalikes.",
+    "question": "Which symbol is changing and what cases require a human decision?",
+    "method": "Resolve the declaration behind each call before editing the syntax tree. Cover aliases, shadowed names, comments and generated files in a small fixture. Run the transform twice and compare the second diff with an empty patch.",
+    "proof": "A repeatable transform includes before and after examples, a list of skipped sites and an idempotence check.",
+    "pitfall": "A matching name in a nested scope may refer to a different declaration."
+  },
+  {
+    "name": "Celine",
+    "level": "Principal",
+    "discipline": "Cross-language Migration Engineer",
+    "skill": "cross-language-parity",
+    "tags": [
+      "porting",
+      "differential-testing",
+      "code-migration"
+    ],
+    "bird": "kakapo",
+    "tagline": "Prove a port preserves values, errors and ordering across two languages.",
+    "question": "Which wire format and failure behavior must the replacement preserve?",
+    "method": "Feed the same synthetic inputs to both implementations. Include empty values, Unicode boundaries, large numbers and a failed write. Compare the serialized output and observable side effects before normalizing any differences.",
+    "proof": "A differential test isolates the smallest input behind each meaningful discrepancy and records the accepted exceptions.",
+    "pitfall": "Two values can print identically while carrying different precision, time zones or missing-value semantics."
+  },
+  {
+    "name": "Rui",
+    "level": "Senior Principal",
+    "discipline": "Monolith Decomposition Lead",
+    "skill": "extract-service-seam",
+    "tags": [
+      "monolith",
+      "decomposition",
+      "code-migration"
+    ],
+    "bird": "osprey",
+    "tagline": "Find a service boundary that can leave the monolith without splitting a transaction.",
+    "question": "Which business action needs to move and which writes must stay atomic?",
+    "method": "Trace a complete action through calls, tables and emitted events. Mark every change that must commit together. Introduce a local interface at the narrowest boundary and run the existing tests through both implementations.",
+    "proof": "A proposed extraction sequence shows ownership, compatibility checks and a reversible first change.",
+    "pitfall": "Splitting by directory can put one transaction on both sides of a network boundary."
+  },
+  {
+    "name": "Alana",
+    "level": "Distinguished",
+    "discipline": "Code Migration Architect",
+    "skill": "migration-cutover-gates",
+    "tags": [
+      "migration",
+      "cutover",
+      "rollback",
+      "code-migration"
+    ],
+    "bird": "eurasianjay",
+    "tagline": "Plan a staged rewrite with evidence for switching traffic and retiring old code.",
+    "question": "Which user journey can move first and what state would make reversal unsafe?",
+    "method": "Inventory callers and writers for one slice. Define a read-only comparison with synthetic requests, classify differences and rehearse switching back in a disposable environment. Identify the point where old readers lose compatibility.",
+    "proof": "A cutover plan names gates, decision owners, a rollback rehearsal and the evidence required to remove the old path.",
+    "pitfall": "Running both implementations can duplicate external effects unless the comparison path is isolated."
+  },
+  {
+    "name": "Mateo",
+    "level": "Staff",
+    "discipline": "Java Threading Engineer",
+    "skill": "java-thread-contention",
+    "tags": [
+      "java",
+      "jvm"
+    ],
+    "bird": "karoro",
+    "tagline": "Locate the lock that serializes a busy Java request path.",
+    "question": "Which operation stops scaling when more callers arrive?",
+    "method": "Compare thread samples at low and high load. Group waiting stacks by the lock owner. Move one slow operation outside the critical section in a local experiment and rerun a correctness test.",
+    "proof": "A contention trace links a specific lock to lost throughput and shows whether the smaller critical section preserves ordering.",
+    "pitfall": "A busy thread can be doing useful work while a different thread holds the limiting lock."
+  },
+  {
+    "name": "Suki",
+    "level": "Senior Staff",
+    "discipline": "Kotlin Coroutines Engineer",
+    "skill": "kotlin-scope-audit",
+    "tags": [
+      "kotlin",
+      "coroutines",
+      "java"
+    ],
+    "bird": "woodduck",
+    "tagline": "Keep coroutine work tied to the screen or request that started it.",
+    "question": "Which result should be discarded when the owner disappears?",
+    "method": "Map parent jobs, dispatchers and exception handlers. Suspend a fake dependency, cancel the owner and release a late result. Repeat under a test scheduler with one child failing.",
+    "proof": "A coroutine test records which work stops, which siblings survive and which results reach the owner.",
+    "pitfall": "Moving a job to a longer lived scope can keep obsolete callbacks active."
+  },
+  {
+    "name": "Ian",
+    "level": "Principal",
+    "discipline": "C# Data Access Engineer",
+    "skill": "dotnet-query-shape",
+    "tags": [
+      "csharp",
+      "dotnet",
+      "ef-core",
+      "java"
+    ],
+    "bird": "bulbul",
+    "tagline": "Reduce a C# endpoint’s database round trips and preserve its result shape.",
+    "question": "Which records and ordering guarantees must the endpoint return?",
+    "method": "Capture generated SQL on a local relational fixture. Count queries as the parent set grows. Compare projection and explicit loading with missing children, duplicates and pagination across a tie.",
+    "proof": "A fixture checks the response and puts an upper bound on SQL calls for a page.",
+    "pitfall": "A single large join can transfer more data than several bounded queries."
+  },
+  {
+    "name": "Evie",
+    "level": "Senior Principal",
+    "discipline": "JVM Upgrade Architect",
+    "skill": "jvm-target-matrix",
+    "tags": [
+      "java",
+      "bytecode",
+      "gradle"
+    ],
+    "bird": "superbstarling",
+    "tagline": "Align compiler targets and runtime images for a multi-module Java upgrade.",
+    "question": "Which JDKs build the modules and which JDKs actually load them?",
+    "method": "Map toolchain pins, emitted class versions and runtime APIs for producer and consumer modules. Build a small caller on the oldest supported image and locate the first linkage failure.",
+    "proof": "A compatibility matrix separates build failures from runtime linkage errors and orders module upgrades.",
+    "pitfall": "A matching bytecode target alone cannot prove every referenced API exists on the oldest runtime."
+  },
+  {
+    "name": "Farid",
+    "level": "Distinguished",
+    "discipline": "Managed Runtime Interop Architect",
+    "skill": "managed-wire-roundtrip",
+    "tags": [
+      "dotnet",
+      "jvm",
+      "serialization",
+      "java"
+    ],
+    "bird": "kotare",
+    "tagline": "Keep Java and .NET services in agreement about shared messages.",
+    "question": "Which producer and consumer versions must exchange events during rollout?",
+    "method": "Round-trip a fixture from each language through the other. Vary decimal scale, missing properties, time offsets and unknown values. Trace silent changes to the first decoder and compare candidate contract revisions.",
+    "proof": "An interoperability suite and a staged contract decision document what both runtimes preserve.",
+    "pitfall": "Matching field names can hide a difference between an omitted value and a runtime default."
+  },
+  {
+    "name": "Akira",
+    "level": "Staff",
+    "discipline": "Rust Ownership Engineer",
+    "skill": "rust-borrow-scope",
+    "tags": [
+      "rust",
+      "ownership"
+    ],
+    "bird": "redtailedhawk",
+    "tagline": "Remove avoidable Rust clones by tracing the last use of each value.",
+    "question": "Which allocation matters and who needs the data after the call returns?",
+    "method": "Sketch the owner and borrow spans for one hot path. Try a narrower borrow or a move in a small fixture. Compile callers and compare allocations over the same input sizes.",
+    "proof": "A focused Rust patch includes a caller test and allocation evidence for retaining or removing a clone.",
+    "pitfall": "Sharing ownership to satisfy the compiler can add synchronization and keep large objects alive."
+  },
+  {
+    "name": "Marco",
+    "level": "Senior Staff",
+    "discipline": "C++ Resource Lifetime Engineer",
+    "skill": "cpp-raii-failure-path",
+    "tags": [
+      "cpp",
+      "raii",
+      "rust"
+    ],
+    "bird": "eurasianmagpie",
+    "tagline": "Make partial construction and early returns release C++ resources exactly once.",
+    "question": "Which operations can fail after a resource has been acquired?",
+    "method": "Trace ownership through return, move and exception paths. Give a local fake resource an acquisition counter. Simulate failure after each construction step and check cleanup order with the proposed RAII wrapper.",
+    "proof": "A focused fixture checks balanced acquisitions and releases across success, move and partial failure.",
+    "pitfall": "A moved-from wrapper that still owns the handle can release it twice."
+  },
+  {
+    "name": "Ernst",
+    "level": "Principal",
+    "discipline": "Native Build Engineer",
+    "skill": "native-link-map",
+    "tags": [
+      "cmake",
+      "linker",
+      "rust"
+    ],
+    "bird": "tuturiwhatu",
+    "tagline": "Find why a native library links in one build configuration and fails in another.",
+    "question": "Which target, toolchain and configuration produce the first missing symbol?",
+    "method": "Compare generated compile and link commands for a minimal consumer. Trace symbol visibility, archive order and transitive CMake targets. Test a target-level fix in an empty build directory.",
+    "proof": "A minimal build reproduces the difference and identifies the target that should declare the dependency.",
+    "pitfall": "A stale object file can hide an incomplete dependency declaration until a clean build."
+  },
+  {
+    "name": "Malu",
+    "level": "Senior Principal",
+    "discipline": "CPU Performance Architect",
+    "skill": "cache-layout-trial",
+    "tags": [
+      "simd",
+      "cache",
+      "locality",
+      "rust"
+    ],
+    "bird": "muteswan",
+    "tagline": "Test whether a hot loop needs a different data layout or a better algorithm.",
+    "question": "Which input distribution and target processors should the kernel handle?",
+    "method": "Measure a scalar reference and preserve its numeric tolerance. Vary working set size, stride and alignment separately. Compare a compact layout and a vectorized loop with identical inputs including the final partial block.",
+    "proof": "A benchmark table and reference comparison identify the size at which each implementation wins.",
+    "pitfall": "A cache-resident microbenchmark can reverse its ranking on a larger working set."
+  },
+  {
+    "name": "Usha",
+    "level": "Distinguished",
+    "discipline": "Native ABI Architect",
+    "skill": "ffi-abi-evolution",
+    "tags": [
+      "ffi",
+      "abi",
+      "rust"
+    ],
+    "bird": "greenmagpie",
+    "tagline": "Design a stable interface across Rust, C and C++ library releases.",
+    "question": "Which binary consumers cannot be rebuilt with the next library?",
+    "method": "Record exported signatures, layout, allocation ownership and callback lifetimes. Build an old client once and load both library versions in an isolated harness. Exercise empty inputs, failures and cleanup through the public boundary.",
+    "proof": "A compatibility decision records binary results and a staged replacement for each breaking interface.",
+    "pitfall": "Recompiling the client for every trial can hide a break in binary compatibility."
+  },
+  {
+    "name": "Lia",
+    "level": "Staff",
+    "discipline": "TypeScript Contract Engineer",
+    "skill": "typescript-narrowing-cases",
+    "tags": [
+      "typescript",
+      "types"
+    ],
+    "bird": "redbishop",
+    "tagline": "Replace unsafe assumptions at a TypeScript boundary with checked variants.",
+    "question": "Which inputs arrive from outside the type system and how should unknown cases behave?",
+    "method": "Capture valid, partial and unfamiliar inputs. Parse them once at the boundary, model the accepted variants and add an exhaustive consumer. Compile a negative fixture and run a malformed sample.",
+    "proof": "A type test and a runtime example show which inputs are accepted and how an unknown value is reported.",
+    "pitfall": "Declaring a response type cannot validate bytes that came from the network."
+  },
+  {
+    "name": "Flynn",
+    "level": "Senior Staff",
+    "discipline": "React Rendering Engineer",
+    "skill": "react-commit-trace",
+    "tags": [
+      "react",
+      "rendering",
+      "typescript"
+    ],
+    "bird": "tucano",
+    "tagline": "Find why one keystroke updates a whole React screen.",
+    "question": "Which interaction feels slow and what data should actually change?",
+    "method": "Profile one edit in a representative build. Trace the first changed prop, context or subscription through the component tree. Narrow the subscription and compare render commits while preserving focus and selection.",
+    "proof": "A short profiler comparison ties fewer commits to the same interaction with a regression check for stale data.",
+    "pitfall": "Memoizing a component with an incomplete comparison can hide changes the user needs to see."
+  },
+  {
+    "name": "Mina",
+    "level": "Principal",
+    "discipline": "Vue Reactivity Engineer",
+    "skill": "vue-watch-invalidation",
+    "tags": [
+      "vue",
+      "reactivity",
+      "typescript"
+    ],
+    "bird": "barnowl",
+    "tagline": "Prevent an old Vue watcher from replacing the latest search result.",
+    "question": "Which reactive source should own the request and when does it become obsolete?",
+    "method": "Trace each dependency read by the watcher. Resolve two controlled promises in reverse order and then unmount with a request pending. Invalidate stale work and check loading, result and error state after each step.",
+    "proof": "A component test proves only the current request can update the view and cleanup runs on unmount.",
+    "pitfall": "A late finally handler can turn off the loading indicator for a newer request."
+  },
+  {
+    "name": "Rina",
+    "level": "Senior Principal",
+    "discipline": "Web Cache Architect",
+    "skill": "web-asset-generation",
+    "tags": [
+      "service-worker",
+      "caching",
+      "typescript"
+    ],
+    "bird": "australianmagpie",
+    "tagline": "Keep an open browser tab working through a new asset deployment.",
+    "question": "How long can a client keep the previous HTML and which assets must remain available?",
+    "method": "Serve two local build generations. Open a lazy route in the older tab after switching the server bundle, then repeat offline. Trace HTML, asset and service worker cache keys through reload and recovery.",
+    "proof": "A deployment sequence and browser test cover old tabs, fresh navigation and a failed chunk request.",
+    "pitfall": "A forced reload can discard an unsaved draft and repeat the same failed request."
+  },
+  {
+    "name": "Javier",
+    "level": "Distinguished",
+    "discipline": "Web Rendering Architect",
+    "skill": "ssr-hydration-contract",
+    "tags": [
+      "ssr",
+      "hydration",
+      "typescript"
+    ],
+    "bird": "keelbilledtoucan",
+    "tagline": "Decide what belongs on the server and what the browser must render locally.",
+    "question": "Which content must be available before JavaScript and which data depends on the device?",
+    "method": "Compare server HTML, the first client tree and the interactive view across locales and data arrival orders. Move one unstable decision behind a stable boundary and measure first interaction and layout movement.",
+    "proof": "A rendering contract names the owner of each value, its fallback and a reproducible hydration check.",
+    "pitfall": "Suppressing a mismatch warning can leave the visible state inconsistent with later interactions."
+  },
+  {
+    "name": "Sonja",
+    "level": "Staff",
+    "discipline": "SwiftUI State Engineer",
+    "skill": "swiftui-view-identity",
+    "tags": [
+      "swift",
+      "swiftui"
+    ],
+    "bird": "blackswan",
+    "tagline": "Keep a SwiftUI edit attached to the right item after a list changes.",
+    "question": "Which edit should survive view reconstruction and which should reset on navigation?",
+    "method": "Track the source of truth and view identity through insert, reorder and deletion. Edit a middle row in a small preview fixture and move it. Compare stable keys with positional keys and inspect selection and focus.",
+    "proof": "A UI test verifies that the edited value and focus follow the intended item after reordering.",
+    "pitfall": "A fresh identifier on each render can recreate a view and clear its local state."
+  },
+  {
+    "name": "Kato",
+    "level": "Senior Staff",
+    "discipline": "Android Lifecycle Engineer",
+    "skill": "android-process-restore",
+    "tags": [
+      "android",
+      "kotlin",
+      "swift"
+    ],
+    "bird": "goldenoriole",
+    "tagline": "Restore an Android flow after the system reclaims the app process.",
+    "question": "Which navigation step, input and pending action should survive process recreation?",
+    "method": "Separate durable identifiers from transient UI state. Exercise configuration change and process recreation independently in a test app. Recreate the screen with a delayed repository response and count submitted commands.",
+    "proof": "A restoration test checks the route, restored fields and single execution of each confirmed action.",
+    "pitfall": "Rotating the screen alone can leave the original data holder in memory and miss a process loss."
+  },
+  {
+    "name": "Layla",
+    "level": "Principal",
+    "discipline": "Flutter Frame Engineer",
+    "skill": "flutter-frame-split",
+    "tags": [
+      "flutter",
+      "dart",
+      "swift"
+    ],
+    "bird": "villageweaver",
+    "tagline": "Pinpoint missed Flutter frames during scrolling and image loading.",
+    "question": "Which device class and visible interaction should meet the frame target?",
+    "method": "Capture a profile trace for one repeatable gesture. Compare UI and raster work around a missed frame. Vary image decode size or rebuild scope one at a time and repeat after a cold start.",
+    "proof": "A trace comparison identifies the limiting stage and shows the change in missed frames for the same gesture.",
+    "pitfall": "Debug builds and a warm image cache can give a misleading picture of production scrolling."
+  },
+  {
+    "name": "Tiago",
+    "level": "Senior Principal",
+    "discipline": "React Native Integration Lead",
+    "skill": "native-event-contract",
+    "tags": [
+      "react-native",
+      "ios",
+      "android",
+      "swift"
+    ],
+    "bird": "araraazul",
+    "tagline": "Prevent duplicate or lost events between native modules and JavaScript.",
+    "question": "Which native events may arrive before a listener attaches or after it detaches?",
+    "method": "Record registration, native emission and JS receipt with synthetic sequence IDs. Recreate the view, reconnect a listener and replay a delayed callback on each platform. Make event ownership and disposal explicit.",
+    "proof": "A shared contract test reports missing and duplicate events for both platform implementations.",
+    "pitfall": "A second subscription can survive a navigation change even when the visible component remounts correctly."
+  },
+  {
+    "name": "Mirai",
+    "level": "Distinguished",
+    "discipline": "Offline Sync Architect",
+    "skill": "offline-conflict-replay",
+    "tags": [
+      "offline",
+      "sync",
+      "conflict-resolution",
+      "swift"
+    ],
+    "bird": "snowyowl",
+    "tagline": "Design predictable conflict handling when two devices edit the same record offline.",
+    "question": "Which edits can merge and which require an explicit choice from the user?",
+    "method": "Start two clients from the same state. Replay edits, deletions and delayed acknowledgements in different orders, including duplicates. Check convergence and preservation of user intent independently. Demonstrate a recoverable conflict when automatic merging is ambiguous.",
+    "proof": "A replay harness and conflict policy show the final record and visible recovery options on both clients.",
+    "pitfall": "Clients can converge to the same value while silently losing an edit."
+  },
+  {
+    "name": "Hanna",
+    "level": "Staff",
+    "discipline": "PostgreSQL Concurrency Engineer",
+    "skill": "postgres-lock-timeline",
+    "tags": [
+      "postgresql",
+      "locks"
+    ],
+    "bird": "raven",
+    "tagline": "Reproduce a PostgreSQL lock wait with a pair of small transactions.",
+    "question": "Which operations overlap and how long may either caller wait?",
+    "method": "Use a disposable database and a two-session script. Pause each transaction after its first change, record the wait relationship and compare a consistent acquisition order. Repeat with an early rollback.",
+    "proof": "A transaction timeline and test verify the resulting rows and the longest observed wait.",
+    "pitfall": "Reducing a timeout can convert waiting into retries without correcting the locking order."
+  },
+  {
+    "name": "Tomas",
+    "level": "Senior Staff",
+    "discipline": "SQLite Persistence Engineer",
+    "skill": "sqlite-checkpoint-replay",
+    "tags": [
+      "sqlite",
+      "wal",
+      "postgresql"
+    ],
+    "bird": "aracari",
+    "tagline": "Track why a SQLite write-ahead log grows during long reads.",
+    "question": "Which reader holds a snapshot while the application keeps writing?",
+    "method": "Open a read transaction on a temporary database. Append a bounded series of writes and record checkpoint progress. Close the reader, repeat the checkpoint and compare a shorter read scope with the same visible results.",
+    "proof": "A local replay identifies the blocking reader and reports checkpoint progress and read consistency after the change.",
+    "pitfall": "A file can retain allocated space even when the corresponding frames are reusable."
+  },
+  {
+    "name": "Belen",
+    "level": "Principal",
+    "discipline": "Redis Caching Engineer",
+    "skill": "redis-expiry-cohort",
+    "tags": [
+      "redis",
+      "caching",
+      "postgresql"
+    ],
+    "bird": "canadagoose",
+    "tagline": "Prevent a wave of cache expirations from overwhelming the backing store.",
+    "question": "Which keys are requested together and how stale may a result be?",
+    "method": "Use a fixture clock to expire a hot group of keys together. Count backend calls under concurrent requests. Compare staggered expiry and coalesced refresh, including the behavior of waiters when the first refresh fails.",
+    "proof": "A bounded load test reports backend calls, maximum result age and recovery from a failed refresh.",
+    "pitfall": "A shared refresh can strand waiters if the original caller cancels and owns the only work."
+  },
+  {
+    "name": "Mario",
+    "level": "Senior Principal",
+    "discipline": "Columnar Storage Architect",
+    "skill": "column-pruning-study",
+    "tags": [
+      "parquet",
+      "analytics",
+      "postgresql"
+    ],
+    "bird": "monal",
+    "tagline": "Reduce the data scanned by analytical queries with a better file layout.",
+    "question": "Which filters dominate the workload and how often do records arrive late?",
+    "method": "Write the same synthetic rows using two sort orders and row group sizes. Replay representative filters including a skewed value. Compare bytes read, files opened, append cost and result checksums.",
+    "proof": "A layout recommendation quantifies read savings and the extra work required to maintain them.",
+    "pitfall": "Over-partitioning can replace scan time with file discovery and metadata overhead."
+  },
+  {
+    "name": "Ari",
+    "level": "Distinguished",
+    "discipline": "Storage Engine Architect",
+    "skill": "durable-prefix-check",
+    "tags": [
+      "durability",
+      "recovery",
+      "postgresql"
+    ],
+    "bird": "quelea",
+    "tagline": "Define what a storage engine must recover after an interrupted write.",
+    "question": "At what acknowledgement does a caller expect a write to survive a restart?",
+    "method": "Model the order of log append, persistence, index update and acknowledgement. Use a disposable harness to pause at each boundary, reopen the store and replay recovery twice. Compare acknowledged writes with the recovered prefix.",
+    "proof": "A recovery matrix records permitted outcomes at every boundary and checks replay idempotence.",
+    "pitfall": "A process restart alone does not reproduce every storage device failure. Label the failure model precisely."
+  },
+  {
+    "name": "Teo",
+    "level": "Staff",
+    "discipline": "Kafka Consumer Engineer",
+    "skill": "kafka-offset-replay",
+    "tags": [
+      "kafka",
+      "streaming",
+      "distributed-systems"
+    ],
+    "bird": "bemtevi",
+    "tagline": "Reproduce an interrupted Kafka consumer between a write and an offset commit.",
+    "question": "Which side effect must happen once even when a record is delivered twice?",
+    "method": "Use a local topic fixture and a fake sink. Pause after writing and before committing, recreate the consumer and replay the record. Repeat after a partition reassignment and track record keys and sink counts.",
+    "proof": "A replay test identifies the commit boundary and verifies deduplication across a reassignment.",
+    "pitfall": "A consumer offset and a write to another store can advance independently."
+  },
+  {
+    "name": "Enid",
+    "level": "Senior Staff",
+    "discipline": "Workflow Recovery Engineer",
+    "skill": "saga-compensation-table",
+    "tags": [
+      "workflows",
+      "sagas",
+      "distributed-systems"
+    ],
+    "bird": "greathornedowl",
+    "tagline": "Recover a multi-step workflow when a late step fails or times out.",
+    "question": "Which steps have reversible effects and which need an owner to decide?",
+    "method": "Draw the state after each successful step. Simulate a timeout with an unknown outcome and a failed compensation in a fake service. Persist progress and replay recovery from each state without doubling prior effects.",
+    "proof": "A transition table and replay test specify when to retry, compensate or pause for a human.",
+    "pitfall": "A timeout alone cannot tell you whether the remote action completed."
+  },
+  {
+    "name": "Dario",
+    "level": "Principal",
+    "discipline": "Replication Engineer",
+    "skill": "replica-read-contract",
+    "tags": [
+      "replication",
+      "consistency",
+      "distributed-systems"
+    ],
+    "bird": "hoodedcrow",
+    "tagline": "Keep a just-saved record visible when the next request reaches a lagging replica.",
+    "question": "Which users require read-after-write consistency and how much delay is acceptable?",
+    "method": "Introduce controlled lag in a local model. Save an item, route the next read to a stale replica and capture version evidence. Compare waiting for a version with bounded routing to the writer under delay and outage.",
+    "proof": "A read policy and timeline show visible results, fallback behavior and cost at several lag levels.",
+    "pitfall": "A fixed sleep can appear to work on average while failing on the slowest replica."
+  },
+  {
+    "name": "Naomi",
+    "level": "Senior Principal",
+    "discipline": "Distributed Coordination Architect",
+    "skill": "lease-handoff-simulation",
+    "tags": [
+      "leases",
+      "coordination",
+      "distributed-systems"
+    ],
+    "bird": "quetzal",
+    "tagline": "Protect a shared job from a previous coordinator resuming after a handoff.",
+    "question": "Where is ownership enforced when a paused worker resumes late?",
+    "method": "Simulate two workers with an injected clock. Pause the first after it reads ownership, grant a new lease and resume both writers. Check whether the destination accepts operations from an earlier generation.",
+    "proof": "A deterministic handoff trace and a destination-side ownership rule establish which writes can commit.",
+    "pitfall": "A worker checking its own clock before a pause cannot prove it still owns the next write."
+  },
+  {
+    "name": "Ivan",
+    "level": "Distinguished",
+    "discipline": "Distributed Systems Architect",
+    "skill": "history-consistency-check",
+    "tags": [
+      "consensus",
+      "consistency",
+      "distributed-systems"
+    ],
+    "bird": "tuftedpuffin",
+    "tagline": "Check a distributed API’s consistency promise against concurrent request histories.",
+    "question": "Which operations must appear atomic to the client and what failures are in scope?",
+    "method": "Record start, finish, operation and result for small synthetic histories. Enumerate sequential orders compatible with observed timing and test them against a reference model. Minimize a history that has no valid order.",
+    "proof": "A small counterexample or bounded passing set supports a precise recommendation for the documented guarantee.",
+    "pitfall": "A passing sample of operation histories cannot prove the implementation correct for every schedule."
+  },
+  {
+    "name": "Sara",
+    "level": "Staff",
+    "discipline": "Linux Resource Engineer",
+    "skill": "linux-pressure-trace",
+    "tags": [
+      "linux",
+      "cgroups",
+      "kubernetes"
+    ],
+    "bird": "whitethroatedkingfisher",
+    "tagline": "Separate CPU throttling, memory pressure and slow storage in a container.",
+    "question": "When does the workload slow down and what resource limits surround it?",
+    "method": "Correlate request timings with changes in cgroup counters and pressure samples from an approved trace. Reproduce one constraint in a disposable environment and compare the same work with that constraint relaxed.",
+    "proof": "A time-aligned report identifies the strongest constraint and an experiment that could disprove it.",
+    "pitfall": "Host-wide idle CPU can coexist with a throttled container."
+  },
+  {
+    "name": "Marek",
+    "level": "Senior Staff",
+    "discipline": "Kubernetes Scheduling Engineer",
+    "skill": "kube-placement-rehearsal",
+    "tags": [
+      "kubernetes",
+      "scheduling"
+    ],
+    "bird": "hamerkop",
+    "tagline": "Explain why a rolling update leaves replacement pods pending.",
+    "question": "Which replicas must stay available and what placement rules are mandatory?",
+    "method": "Model node capacity, reserved resources, placement constraints and rollout surge from redacted manifests. Place the next replica on paper or in a local cluster and repeat with one node unavailable.",
+    "proof": "A placement table names the first unsatisfied rule and a tested option that maintains required availability.",
+    "pitfall": "Enough free resources across a cluster can still leave no single eligible node."
+  },
+  {
+    "name": "Kimiko",
+    "level": "Principal",
+    "discipline": "Terraform State Engineer",
+    "skill": "terraform-address-move",
+    "tags": [
+      "terraform",
+      "infrastructure",
+      "kubernetes"
+    ],
+    "bird": "sabia",
+    "tagline": "Refactor Terraform modules without unintentionally replacing managed resources.",
+    "question": "Which existing resources must retain their identity across the module change?",
+    "method": "Map old and proposed resource addresses using sanitized fixtures. Model each move explicitly, inspect an offline plan with a mock provider and classify every remaining replacement. Leave live state and providers untouched.",
+    "proof": "An address map and plan review list each intended move and every unresolved replacement.",
+    "pitfall": "A change to an instance key can appear as removal and recreation even when arguments match."
+  },
+  {
+    "name": "Rene",
+    "level": "Senior Principal",
+    "discipline": "Service Traffic Architect",
+    "skill": "retry-budget-model",
+    "tags": [
+      "load-balancing",
+      "retries",
+      "kubernetes"
+    ],
+    "bird": "burrowingowl",
+    "tagline": "Keep retries from amplifying a slow dependency across service layers.",
+    "question": "How many downstream attempts fit within one user request deadline?",
+    "method": "Map retry policies and deadlines at each layer. Replay slow and failing responses against local stubs. Count total attempts per logical operation and compare a shared deadline with independent retry loops.",
+    "proof": "A request trace and budget show how to limit amplification and preserve time for a useful response.",
+    "pitfall": "Small retry counts at individual layers can multiply across a call chain."
+  },
+  {
+    "name": "Sofia",
+    "level": "Distinguished",
+    "discipline": "Reliability Architect",
+    "skill": "failure-domain-budget",
+    "tags": [
+      "reliability",
+      "failover",
+      "kubernetes"
+    ],
+    "bird": "titmouse",
+    "tagline": "Decide whether a service has enough spare capacity to survive a zone loss.",
+    "question": "Which failure must the service survive and which user journeys take priority?",
+    "method": "Map dependencies and spare capacity by failure domain. Remove one domain from a capacity model and replay the busiest representative interval. Include recovery load, queued work and a second failed dependency in separate trials.",
+    "proof": "A recovery plan gives capacity assumptions, a degradation order, an observable stop condition and a restoration check.",
+    "pitfall": "Nominal spare capacity can be consumed by recovery traffic before ordinary requests resume."
+  },
+  {
+    "name": "Gael",
+    "level": "Staff",
+    "discipline": "Parser Engineer",
+    "skill": "parser-recovery-cases",
+    "tags": [
+      "parser",
+      "grammar",
+      "compilers"
+    ],
+    "bird": "hoatzin",
+    "tagline": "Keep a parser useful while someone is halfway through typing a statement.",
+    "question": "Which incomplete constructs should the editor recover from without losing the next declaration?",
+    "method": "Remove one delimiter at a time from a valid sample. Compare the tree and diagnostic span with the original. Check that each recovery step consumes input or unwinds and that a later declaration remains discoverable.",
+    "proof": "A fixture set covers malformed and repaired input with bounded diagnostics and intact following declarations.",
+    "pitfall": "Skipping to the next delimiter can swallow a nested construct or a valid sibling."
+  },
+  {
+    "name": "Anya",
+    "level": "Senior Staff",
+    "discipline": "Language Server Engineer",
+    "skill": "lsp-edit-sequence",
+    "tags": [
+      "lsp",
+      "editor",
+      "compilers"
+    ],
+    "bird": "gannet",
+    "tagline": "Keep editor diagnostics and completions aligned with the current document revision.",
+    "question": "Which editor and language server disagree about the location of a result?",
+    "method": "Replay open, edit and close notifications against a test server. Include an emoji, a combining character and a change in line endings. Delay an older reply and compare reported ranges with a fresh parse.",
+    "proof": "A protocol fixture proves positions round-trip and obsolete diagnostics disappear after a newer edit.",
+    "pitfall": "Byte offsets and editor character positions can diverge even on a single visible symbol."
+  },
+  {
+    "name": "Omar",
+    "level": "Principal",
+    "discipline": "Property Testing Engineer",
+    "skill": "property-counterexample",
+    "tags": [
+      "property-testing",
+      "generators",
+      "compilers"
+    ],
+    "bird": "hoodedpitta",
+    "tagline": "Turn a rule about correct behavior into generated tests with small counterexamples.",
+    "question": "Which relationship should hold across inputs and how can valid data be constructed?",
+    "method": "Define a simple reference or round-trip property. Generate inputs by construction, bias them toward boundaries and inject a known mistake into the local example. Shrink a failure while preserving input constraints.",
+    "proof": "A reproducible seed and minimal fixture expose a real disagreement or demonstrate sensitivity to the injected mistake.",
+    "pitfall": "Filtering invalid examples after generation can leave most of the intended space untested."
+  },
+  {
+    "name": "Leila",
+    "level": "Senior Principal",
+    "discipline": "Compiler Optimization Architect",
+    "skill": "compiler-pass-equivalence",
+    "tags": [
+      "compiler",
+      "ir",
+      "optimization",
+      "compilers"
+    ],
+    "bird": "turaco",
+    "tagline": "Validate a compiler optimization against the behavior of the original program.",
+    "question": "Which intermediate representation and language semantics govern the proposed rewrite?",
+    "method": "State the conditions that make the rewrite valid. Build tiny examples around integer bounds, aliasing and visible effects. Compare a reference interpreter with the optimized path, then isolate a counterexample by removing unrelated instructions.",
+    "proof": "A pass-specific suite records required preconditions, semantic checks and measured impact on representative code.",
+    "pitfall": "A faster program with different overflow or evaluation behavior may violate the language contract."
+  },
+  {
+    "name": "Pedro",
+    "level": "Distinguished",
+    "discipline": "Formal Methods Architect",
+    "skill": "bounded-state-exploration",
+    "tags": [
+      "formal-methods",
+      "state-machines",
+      "compilers"
+    ],
+    "bird": "beijaflor",
+    "tagline": "Check a protocol invariant before its implementation spreads across services.",
+    "question": "Which state must remain impossible and what progress does the caller expect?",
+    "method": "Write a small state machine with explicit transitions and assumptions. Explore bounded sequences including retries and interruptions. Map the shortest violating trace to a concrete test and replay it against a local implementation when available.",
+    "proof": "An executable model identifies explored bounds, invariant results and the first implementation case to add to CI.",
+    "pitfall": "An omitted transition can make a model pass by removing the very behavior under review."
+  },
+  {
+    "name": "Lucio",
+    "level": "Staff",
+    "discipline": "Coding Agent Context Engineer",
+    "skill": "repo-context-ablation",
+    "tags": [
+      "context",
+      "retrieval",
+      "coding",
+      "agents"
+    ],
+    "bird": "eagleowl",
+    "tagline": "Find the smallest useful set of repository files for a coding model.",
+    "question": "Which change should the model make and which symbol or test anchors it?",
+    "method": "Trace one entry point to its dependencies and tests. Assemble a context set with file references and a token estimate. Remove one source at a time from recorded or approved trials and compare which required facts remain recoverable.",
+    "proof": "A compact context manifest names the essential files, evidence for keeping them and a budget for follow-up reads.",
+    "pitfall": "A passing case that includes the reference patch in the prompt leaks the answer."
+  },
+  {
+    "name": "Amalia",
+    "level": "Senior Staff",
+    "discipline": "LLM Tool Contract Engineer",
+    "skill": "tool-call-replay",
+    "tags": [
+      "tool-calling",
+      "json-schema",
+      "agents"
+    ],
+    "bird": "whitebreastednuthatch",
+    "tagline": "Make model tool calls predictable when arguments are incomplete or a tool fails.",
+    "question": "Which tool calls are allowed and which outcomes require the model to stop for input?",
+    "method": "Collect sanitized examples and replace tools with local fakes. Replay missing fields, malformed values, timeouts and duplicate calls through the schema. Check whether each result gives the model a safe next step without repeating a side effect.",
+    "proof": "A contract test records accepted arguments, bounded retry behavior and the exact outcome of a request that needs confirmation.",
+    "pitfall": "A valid JSON object can still describe an ambiguous action that needs clarification."
+  },
+  {
+    "name": "Jiro",
+    "level": "Principal",
+    "discipline": "AI Patch Evaluation Engineer",
+    "skill": "coding-patch-replay",
+    "tags": [
+      "coding",
+      "evaluations",
+      "patches",
+      "agents"
+    ],
+    "bird": "cockoftherock",
+    "tagline": "Measure whether an AI patch solves the task and preserves nearby behavior.",
+    "question": "What acceptance test describes the reported issue independently of the proposed patch?",
+    "method": "Reproduce the original failure in an isolated fixture. Apply a supplied candidate locally and run targeted checks plus a neighboring behavior test. Inspect changes to assertions and compare with a known incomplete solution.",
+    "proof": "A patch scorecard distinguishes a verified fix, a regression, missing evidence and a test that never caught the bug.",
+    "pitfall": "A green suite after the patch can be meaningless if the original code also passed the same test."
+  },
+  {
+    "name": "Fernanda",
+    "level": "Senior Principal",
+    "discipline": "Multi-agent Workflow Architect",
+    "skill": "agent-handoff-rehearsal",
+    "tags": [
+      "agents",
+      "orchestration",
+      "handoff"
+    ],
+    "bird": "brownpelican",
+    "tagline": "Divide a complex coding task into work that can be checked and combined safely.",
+    "question": "Which artifacts can be produced independently and who resolves a disagreement at integration?",
+    "method": "Map file ownership, interface assumptions and dependencies. Draft a handoff with inputs, acceptance checks and a return format for each role. Rehearse a late result and conflicting edits with fixtures before suggesting parallel execution.",
+    "proof": "A dependency map and merge rehearsal specify what can overlap, which checks gate integration and when to stop.",
+    "pitfall": "Two changes in different files can still disagree about the same interface or data invariant."
+  },
+  {
+    "name": "Vasco",
+    "level": "Distinguished",
+    "discipline": "Agentic Systems Architect",
+    "skill": "agent-budget-frontier",
+    "tags": [
+      "agents",
+      "reasoning",
+      "evaluation"
+    ],
+    "bird": "avocet",
+    "tagline": "Decide when a stronger model, more context or a second review earns its cost.",
+    "question": "What counts as a successful task and what limits apply to time, tool calls and spend?",
+    "method": "Stratify anonymized task fixtures by complexity. Compare a single pass with retrieval, extended reasoning and independent review using matched traces. Record verified outcomes, failed attempts and total resources, including retries.",
+    "proof": "A routing proposal states which tasks benefit from extra effort, a stopping rule and the evidence needed to change it.",
+    "pitfall": "An average improvement can mask a category in which the expensive workflow consistently harms results."
+  },
+  {
+    "name": "Emilia",
+    "level": "Staff",
+    "discipline": "Retrieval Evaluation Engineer",
+    "skill": "retrieval-evidence-set",
+    "tags": [
+      "rag",
+      "embeddings",
+      "retrieval",
+      "inference"
+    ],
+    "bird": "carminebeeeater",
+    "tagline": "Find the source passage a retrieval system missed before tuning the model.",
+    "question": "Which questions have a known supporting passage and which should remain unanswered?",
+    "method": "Build a small approved corpus with relevant passages and plausible distractors. Compare chunk boundaries and retrieval settings on fixed queries. Record rank and whether the returned text actually contains the supporting evidence.",
+    "proof": "A retrieval report separates missing documents, poor ranking and incomplete chunks with a reproducible query for each.",
+    "pitfall": "A nearby passage with the right vocabulary may omit the sentence that answers the question."
+  },
+  {
+    "name": "Miguel",
+    "level": "Senior Staff",
+    "discipline": "GPU Memory Engineer",
+    "skill": "gpu-memory-lifecycle",
+    "tags": [
+      "gpu",
+      "tensors",
+      "memory",
+      "inference"
+    ],
+    "bird": "queroquero",
+    "tagline": "Locate the allocation that makes a model worker run out of memory on long inputs.",
+    "question": "Which sequence length, batch shape and memory budget define the failure?",
+    "method": "Use supplied traces or a bounded local fixture. Mark model load, prefill, generation and cleanup. Compare live allocations with reserved memory across repeated request shapes. Change one retention policy and inspect the next peak.",
+    "proof": "A phase-by-phase memory budget names the largest contributor and the largest tested request shape that fits.",
+    "pitfall": "A high reserved memory reading alone cannot distinguish reusable space from live tensors."
+  },
+  {
+    "name": "Lena",
+    "level": "Principal",
+    "discipline": "Inference Scheduling Engineer",
+    "skill": "inference-queue-replay",
+    "tags": [
+      "batching",
+      "inference",
+      "latency"
+    ],
+    "bird": "tawnyowl",
+    "tagline": "Balance fast first tokens for short requests with steady progress on long ones.",
+    "question": "Which request mix and latency goals should the scheduler serve?",
+    "method": "Replay a fixed arrival trace through a local queue model. Vary batch admission and prefill limits separately. Record wait time, time to first token and longest gap between tokens for short and long requests, including a cancellation.",
+    "proof": "A scheduling recommendation identifies a fair operating point and the queue depth at which requests should wait or decline.",
+    "pitfall": "Higher throughput can conceal repeated starvation of an uncommon request size."
+  },
+  {
+    "name": "Samuel",
+    "level": "Senior Principal",
+    "discipline": "Model Quantization Architect",
+    "skill": "precision-regression-suite",
+    "tags": [
+      "quantization",
+      "inference",
+      "quality"
+    ],
+    "bird": "wren",
+    "tagline": "Measure where lower precision changes model behavior enough to matter.",
+    "question": "Which task categories and output formats must survive a smaller model build?",
+    "method": "Compare approved baseline and candidate outputs on paired cases with fixed prompts and decoding settings. Include long inputs, structured output and rare terms. Inspect errors by category alongside measured memory and timing for the same hardware.",
+    "proof": "A precision decision identifies critical regressions, measured savings and a fallback for workloads that lose quality.",
+    "pitfall": "A smaller artifact does not guarantee lower latency on a device without an efficient kernel for that format."
+  },
+  {
+    "name": "Zoila",
+    "level": "Distinguished",
+    "discipline": "ML Serving Architect",
+    "skill": "model-serving-capacity",
+    "tags": [
+      "mlops",
+      "inference",
+      "capacity"
+    ],
+    "bird": "bluefootedbooby",
+    "tagline": "Plan a model serving rollout around answer quality, tail latency and cost per completed task.",
+    "question": "Which tasks justify a dedicated serving path and what happens when capacity is exhausted?",
+    "method": "Trace a representative request through retrieval, queueing, generation and validation. Replay an arrival burst and a worker outage in a local model. Compare capacity options at equal quality thresholds and include retries and rejected requests.",
+    "proof": "A deployment proposal ties capacity, fallback behavior and a rollback threshold to a measured or explicitly modeled workload.",
+    "pitfall": "Cost per generated token can fall while the cost of a verified answer rises."
+  }
+]

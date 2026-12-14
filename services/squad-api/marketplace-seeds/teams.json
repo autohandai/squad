@@ -659,5 +659,346 @@
         "name": "seo-growth"
       }
     ]
+  },
+  {
+    "slug": "team-go-services",
+    "name": "Go services lab",
+    "category": "engineering",
+    "tagline": "Build a fast Go service that stops cleanly and stays compatible as clients change.",
+    "description": "Start with a slow endpoint or a service that hangs on shutdown. The team follows a request through handlers, goroutines, memory and the wire contract. You get a reproducible case, a scoped fix and a release decision based on the same workload.",
+    "tags": [
+      "golang",
+      "go",
+      "concurrency",
+      "reliability"
+    ],
+    "lead": "engineering-go-runtime-envelope",
+    "members": [
+      "engineering-go-worker-lifetime",
+      "engineering-go-http-shutdown",
+      "engineering-go-heap-retention",
+      "engineering-go-module-consumer",
+      "engineering-go-rpc-mixed-version",
+      "engineering-go-runtime-envelope"
+    ],
+    "channels": [
+      {
+        "name": "go-services"
+      }
+    ]
+  },
+  {
+    "slug": "team-python-3",
+    "name": "Python 3 engineering lab",
+    "category": "engineering",
+    "tagline": "Take a Python 3 project from a working checkout to a package others can run.",
+    "description": "Bring a Python service, library or upgrade plan. The team tests its wheels in clean environments, checks async cancellation and typing, and measures native and interpreter tradeoffs. The handoff includes a supported-version matrix and release checks.",
+    "tags": [
+      "python",
+      "python-3",
+      "cpython",
+      "packaging"
+    ],
+    "lead": "engineering-python-execution-model",
+    "members": [
+      "engineering-python-wheel-smoke",
+      "engineering-python-task-cancellation",
+      "engineering-python-type-boundary",
+      "engineering-cpython-extension-lifetime",
+      "engineering-python-version-ladder",
+      "engineering-python-execution-model"
+    ],
+    "channels": [
+      {
+        "name": "python-3"
+      }
+    ]
+  },
+  {
+    "slug": "team-code-migration",
+    "name": "Code migration team",
+    "category": "engineering",
+    "tagline": "Replace a legacy code path in small steps and prove the results still match.",
+    "description": "Hand over one working example and the target stack. The team captures existing behavior, scripts repeatable edits, checks differences and designs a gradual cutover. Each change has a test and a way back before the old path disappears.",
+    "tags": [
+      "code-migration",
+      "refactoring",
+      "codemod",
+      "modernization"
+    ],
+    "lead": "engineering-migration-cutover-gates",
+    "members": [
+      "engineering-legacy-behavior-capture",
+      "engineering-symbol-aware-codemod",
+      "engineering-cross-language-parity",
+      "engineering-extract-service-seam",
+      "engineering-migration-cutover-gates"
+    ],
+    "channels": [
+      {
+        "name": "code-migration"
+      }
+    ]
+  },
+  {
+    "slug": "team-managed-runtimes",
+    "name": "JVM and .NET modernization",
+    "category": "engineering",
+    "tagline": "Modernize Java, Kotlin and C# services while keeping their shared contracts intact.",
+    "description": "Bring a managed service with a difficult upgrade or an expensive hot path. The team checks JVM scheduling, Kotlin lifetimes, .NET data access and serialization. It finishes with a compatibility plan for the clients on each runtime.",
+    "tags": [
+      "java",
+      "kotlin",
+      "dotnet",
+      "csharp"
+    ],
+    "lead": "engineering-managed-wire-roundtrip",
+    "members": [
+      "engineering-java-thread-contention",
+      "engineering-kotlin-scope-audit",
+      "engineering-dotnet-query-shape",
+      "engineering-jvm-target-matrix",
+      "engineering-managed-wire-roundtrip"
+    ],
+    "channels": [
+      {
+        "name": "managed-runtimes"
+      }
+    ]
+  },
+  {
+    "slug": "team-native-systems",
+    "name": "Native systems group",
+    "category": "engineering",
+    "tagline": "Make mixed Rust, C and C++ code easier to reason about across a native boundary.",
+    "description": "Start with one native call that is hard to test or ship. The group follows ownership, cleanup, linking and memory layout through a small caller and library. It produces a compatibility harness and a plan for evolving the boundary.",
+    "tags": [
+      "rust",
+      "cpp",
+      "ffi",
+      "systems"
+    ],
+    "lead": "engineering-ffi-abi-evolution",
+    "members": [
+      "engineering-rust-borrow-scope",
+      "engineering-cpp-raii-failure-path",
+      "engineering-native-link-map",
+      "engineering-cache-layout-trial",
+      "engineering-ffi-abi-evolution"
+    ],
+    "channels": [
+      {
+        "name": "native-systems"
+      }
+    ]
+  },
+  {
+    "slug": "team-web-runtime",
+    "name": "TypeScript and web runtime",
+    "category": "engineering",
+    "tagline": "Fix browser behavior from the first server render to the next offline visit.",
+    "description": "Bring a real user flow and a reduced fixture. The group covers TypeScript contracts, React rendering, Vue reactivity, cached assets and server rendering. Its release check follows both a fresh session and an older tab through the same action.",
+    "tags": [
+      "typescript",
+      "react",
+      "vue",
+      "web"
+    ],
+    "lead": "engineering-ssr-hydration-contract",
+    "members": [
+      "engineering-typescript-narrowing-cases",
+      "engineering-react-commit-trace",
+      "engineering-vue-watch-invalidation",
+      "engineering-web-asset-generation",
+      "engineering-ssr-hydration-contract"
+    ],
+    "channels": [
+      {
+        "name": "web-runtime"
+      }
+    ]
+  },
+  {
+    "slug": "team-mobile-runtime",
+    "name": "Mobile runtime team",
+    "category": "engineering",
+    "tagline": "Keep a mobile flow correct as views, processes and network connections change.",
+    "description": "Start with a lost edit, stale view or repeated action. Specialists cover Swift, Android, Flutter and React Native while the lead tests synchronization across devices. The team returns a lifecycle matrix and a clear recovery path.",
+    "tags": [
+      "swift",
+      "kotlin",
+      "flutter",
+      "react-native",
+      "mobile"
+    ],
+    "lead": "engineering-offline-conflict-replay",
+    "members": [
+      "engineering-swiftui-view-identity",
+      "engineering-android-process-restore",
+      "engineering-flutter-frame-split",
+      "engineering-native-event-contract",
+      "engineering-offline-conflict-replay"
+    ],
+    "channels": [
+      {
+        "name": "mobile-runtime"
+      }
+    ]
+  },
+  {
+    "slug": "team-storage-engines",
+    "name": "Storage engineering team",
+    "category": "engineering",
+    "tagline": "Investigate slow writes, competing transactions and recovery after interruption.",
+    "description": "Bring a reduced workload and a consistency rule. The team tests lock waits, SQLite checkpoints, Redis expiry, storage layouts and crash recovery against disposable data. Each proposal comes with a repeatable check for the data users expect to keep.",
+    "tags": [
+      "postgresql",
+      "sqlite",
+      "redis",
+      "storage"
+    ],
+    "lead": "engineering-durable-prefix-check",
+    "members": [
+      "engineering-postgres-lock-timeline",
+      "engineering-sqlite-checkpoint-replay",
+      "engineering-redis-expiry-cohort",
+      "engineering-column-pruning-study",
+      "engineering-durable-prefix-check"
+    ],
+    "channels": [
+      {
+        "name": "storage-engines"
+      }
+    ]
+  },
+  {
+    "slug": "team-distributed-services",
+    "name": "Distributed systems group",
+    "category": "engineering",
+    "tagline": "Test what happens when messages arrive late, twice or in the wrong order.",
+    "description": "Start with one event and a business rule that must survive a failure. The group checks consumer offsets, workflow recovery, replication and leadership changes. It gives you a small failure simulation and a decision about which guarantees the system can offer.",
+    "tags": [
+      "distributed-systems",
+      "kafka",
+      "queues",
+      "consistency"
+    ],
+    "lead": "engineering-history-consistency-check",
+    "members": [
+      "engineering-kafka-offset-replay",
+      "engineering-saga-compensation-table",
+      "engineering-replica-read-contract",
+      "engineering-lease-handoff-simulation",
+      "engineering-history-consistency-check"
+    ],
+    "channels": [
+      {
+        "name": "distributed-services"
+      }
+    ]
+  },
+  {
+    "slug": "team-platform-operations",
+    "name": "Platform resilience lab",
+    "category": "engineering",
+    "tagline": "Rehearse a platform rollout with real limits on capacity and recovery time.",
+    "description": "Bring a deployment plan and a representative workload. The team investigates Linux resource pressure, Kubernetes placement, infrastructure changes and traffic handling. The lead turns measured failure cases into rollout gates for a named service.",
+    "tags": [
+      "kubernetes",
+      "terraform",
+      "linux",
+      "sre"
+    ],
+    "lead": "engineering-failure-domain-budget",
+    "members": [
+      "engineering-linux-pressure-trace",
+      "engineering-kube-placement-rehearsal",
+      "engineering-terraform-address-move",
+      "engineering-retry-budget-model",
+      "engineering-failure-domain-budget"
+    ],
+    "channels": [
+      {
+        "name": "platform-operations"
+      }
+    ]
+  },
+  {
+    "slug": "team-language-tools",
+    "name": "Language tools and verification",
+    "category": "engineering",
+    "tagline": "Build developer tools that keep working on incomplete input and changing code.",
+    "description": "Give the team a grammar, editor feature or transformation. It exercises error recovery, incremental edits, generated examples and semantics. The lead connects a small executable model to a suite of counterexamples that can run in CI.",
+    "tags": [
+      "compilers",
+      "testing",
+      "lsp",
+      "formal-methods"
+    ],
+    "lead": "engineering-bounded-state-exploration",
+    "members": [
+      "engineering-parser-recovery-cases",
+      "engineering-lsp-edit-sequence",
+      "engineering-property-counterexample",
+      "engineering-compiler-pass-equivalence",
+      "engineering-bounded-state-exploration"
+    ],
+    "channels": [
+      {
+        "name": "language-tools"
+      }
+    ]
+  },
+  {
+    "slug": "team-agent-engineering",
+    "name": "Coding agent engineering",
+    "category": "engineering",
+    "tagline": "Give a coding model the right context, a clear tool contract and a way to verify the patch.",
+    "description": "Start with a coding task an agent struggled to finish. The team trims context, checks tool calls, replays the patch and tests handoffs. The lead compares the entire run against an explicit quality and cost budget before recommending a workflow.",
+    "tags": [
+      "agents",
+      "llm",
+      "tool-calling",
+      "context"
+    ],
+    "lead": "engineering-agent-budget-frontier",
+    "members": [
+      "engineering-repo-context-ablation",
+      "engineering-tool-call-replay",
+      "engineering-coding-patch-replay",
+      "engineering-agent-handoff-rehearsal",
+      "engineering-agent-budget-frontier"
+    ],
+    "channels": [
+      {
+        "name": "agent-engineering"
+      }
+    ]
+  },
+  {
+    "slug": "team-model-serving",
+    "name": "Model inference and retrieval",
+    "category": "engineering",
+    "tagline": "Improve a model-backed feature from document retrieval to the last streamed token.",
+    "description": "Start with approved traces or a synthetic workload. Specialists separate retrieval misses from generation errors, inspect batch scheduling, measure memory and test lower precision. The lead compares serving choices against user-visible latency and quality.",
+    "tags": [
+      "inference",
+      "rag",
+      "gpu",
+      "embeddings"
+    ],
+    "lead": "engineering-model-serving-capacity",
+    "members": [
+      "engineering-retrieval-evidence-set",
+      "engineering-gpu-memory-lifecycle",
+      "engineering-inference-queue-replay",
+      "engineering-precision-regression-suite",
+      "engineering-model-serving-capacity"
+    ],
+    "channels": [
+      {
+        "name": "model-serving"
+      }
+    ]
   }
 ]

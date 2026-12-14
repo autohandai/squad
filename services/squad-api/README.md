@@ -177,11 +177,19 @@ on a seeded database to add just those listings without updating curation.
 the original catalogue. Use `--presets-only` for those members. Write
 each batch to a fresh directory to keep earlier batch files separate.
 
+The 67 roles in `engineering-profiles.json` supply a question, method,
+proof and common pitfall to `scripts/engineering-seeds.mjs`. The 13 teams
+use those agents by slug. The `--engineering-only` batch keeps each
+listing together with its first version and preserves featured order.
+Run `node scripts/check-marketplace-seeds.mjs` to validate uniqueness,
+role coverage, team composition and skills before generating batches.
+
 ```sh
 node scripts/marketplace-seed.mjs --check                 # validate every seed
 node scripts/marketplace-seed.mjs --batches <folder>      # cf d1 query --batch files
 node scripts/marketplace-seed.mjs --crew-only --batches <folder>
 node scripts/marketplace-seed.mjs --presets-only --batches <folder>
+node scripts/marketplace-seed.mjs --engineering-only --batches <folder>
 ```
 
 ## Agent email

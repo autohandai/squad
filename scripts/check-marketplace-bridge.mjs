@@ -45,12 +45,12 @@ try {
   // Browsing ------------------------------------------------------------------
   const categories = await call("/api/marketplace/categories");
   assert.equal(categories.success, true, JSON.stringify(categories));
-  assert.equal(categories.data.total, 380); assert.equal(categories.data.teams, 27); assert.equal(categories.data.offline, false);
+  assert.equal(categories.data.total, 447); assert.equal(categories.data.teams, 40); assert.equal(categories.data.offline, false);
   const home = await call("/api/marketplace/home");
   assert.equal(home.success, true, JSON.stringify(home));
   assert.equal(home.data.featured[0].name, "Abner"); assert.equal(home.data.sections.length, 10);
   assert.ok(home.data.teams.every((item) => item.kind === "team" && item.faces.length >= 2));
-  assert.equal((await call("/api/marketplace/agents?kind=team&limit=50")).data.total, 27);
+  assert.equal((await call("/api/marketplace/agents?kind=team&limit=50")).data.total, 40);
   const payroll = await call("/api/marketplace/agents?q=payroll");
   const phoebe = payroll.data.agents.find((agent) => agent.name === "Phoebe");
   assert.ok(phoebe, "search finds Phoebe");
@@ -101,6 +101,17 @@ try {
     assert.equal(listing.kind, "agent");
     assert.equal(listing.summary.hasMemory, false);
     await checkListing(listing, "role");
+  }
+
+  // One verified download per team exercises every specialist and the shared channel.
+  const engineering = await selectSeedTemplates(["--engineering-only"]);
+  assert.equal(engineering.templates.length, 80);
+  assert.deepEqual(engineering.featured, []);
+  for (const listing of engineering.templates.filter(item => item.kind === "team")) await checkListing(listing, "name");
+  for (const term of ["golang", "python 3", "code migration"]) {
+    const result = await call(`/api/marketplace/agents?kind=all&q=${encodeURIComponent(term)}&limit=50`);
+    assert.ok(result.data.agents.some(item => item.kind === "team"), term);
+    assert.ok(result.data.agents.some(item => item.kind === "agent"), term);
   }
 
   // Pasted links ----------------------------------------------------------------

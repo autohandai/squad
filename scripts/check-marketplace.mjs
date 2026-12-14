@@ -6,10 +6,23 @@
 
 import assert from "node:assert/strict";
 import {
-  APP_ROUTE_PREFIX, ATTRIBUTION_ID, CATEGORIES, TEAM_APP_ROUTE_PREFIX, listingSummary, newAttributionId, teamTemplateFindings, teamTemplateFromMembers, validateTeamTemplate, appRouteForRequest, buildDeepLink, canonicalJson, contentHash, grokTemplate, memberTemplateFindings, parseDeepLink,
+  APP_ROUTE_PREFIX, newListingTimeLeft, ATTRIBUTION_ID, CATEGORIES, TEAM_APP_ROUTE_PREFIX, listingSummary, newAttributionId, teamTemplateFindings, teamTemplateFromMembers, validateTeamTemplate, appRouteForRequest, buildDeepLink, canonicalJson, contentHash, grokTemplate, memberTemplateFindings, parseDeepLink,
   parseGrokBotPage, parseMarketplaceLink, requestFromAppRoute, seedListingId, templateFromMember, validateAgentTemplate, validateListingInput,
 } from "../src/lib/marketplace.js";
 import { validateTeamFile } from "../src/lib/teams.js";
+
+// Age is independent of listing version, installation and local calendar days.
+{
+  const created = "2026-12-14T08:30:00+13:00";
+  const start = Date.parse(created);
+  const week = 604800000;
+  assert.equal(newListingTimeLeft(created, start), week);
+  assert.equal(newListingTimeLeft(created, start + week - 1), 1);
+  assert.equal(newListingTimeLeft(created, start + week), 0);
+  assert.equal(newListingTimeLeft(created, start + 2 * week), 0);
+  assert.equal(newListingTimeLeft(created, start - 1), 0);
+  for (const value of [null, undefined, "", "unavailable"]) assert.equal(newListingTimeLeft(value, start), 0);
+}
 
 const member = {
   name: "Quill", role: "Release notes writer", description: "Writes release notes.", instructions: "Act as a release notes writer.",

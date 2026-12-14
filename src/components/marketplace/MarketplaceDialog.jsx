@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { birdFaceSvg } from "@/lib/bird-faces";
-import { AUTOHAND_CREATOR_NAME, CATEGORIES, REPORT_REASONS, addedDate } from "@/lib/marketplace";
+import { AUTOHAND_CREATOR_NAME, CATEGORIES, REPORT_REASONS, addedDate, newListingTimeLeft } from "@/lib/marketplace";
 import { recordMarketplaceEvent } from "@/lib/product-telemetry";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +20,21 @@ const WEB_BASE = "https://autohand.ai/squad/marketplace/";
 
 export function BirdFace({ bird, size = "size-8", style, title = "" }) {
   return <span className={cn("member-face inline-block shrink-0 overflow-hidden rounded-full bg-muted", size)} role={title ? "img" : undefined} aria-label={title || undefined} aria-hidden={title ? undefined : "true"} dangerouslySetInnerHTML={{ __html: birdFaceSvg(bird || "kiwi", { style }) }} />;
+}
+
+// Expire the label even if the user leaves the listing open for a week.
+// Older listings do not start a timer. No background polling or server flag.
+export function NewListing({ createdAt, label = "New" }) {
+  const [, refresh] = useState(0);
+  const remaining = newListingTimeLeft(createdAt);
+  useEffect(() => {
+    if (!remaining) return;
+    const timer = setTimeout(() => refresh(value => value + 1), newListingTimeLeft(createdAt));
+    return () => clearTimeout(timer);
+  }, [createdAt, remaining]);
+  return remaining ? (
+    <span data-testid="marketplace-new"><span className="font-semibold text-foreground">{label}</span> · </span>
+  ) : null;
 }
 
 function errorText(error, fallback) {
@@ -340,7 +355,7 @@ function Home({ home, error, copy, avatarStyle, stateById, onRetry, onOpen, onVi
                     : <BirdFace bird={listing.bird} style={avatarStyle} size="size-14" />}
                   <span className="w-full min-w-0">
                     <span className="block truncate font-medium">{listing.name}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{subtitle(listing, copy)}</span>
+                    <span className="block truncate text-xs text-muted-foreground"><NewListing createdAt={listing.createdAt} label={copy.marketplaceNew} />{subtitle(listing, copy)}</span>
                   </span>
                   <span className="line-clamp-2 text-xs text-muted-foreground/90">{listing.tagline}</span>
                 </button>
@@ -384,13 +399,13 @@ function ListingRow({ agent, copy, avatarStyle, receipt, onOpen }) {
   const state = !receipt ? "" : receipt.contentHash && receipt.contentHash !== agent.contentHash ? "update" : "added";
   const meta = [subtitle(agent, copy), agent.categoryLabel, (copy.addedOn || "Added {date}").replace("{date}", addedDate(agent.createdAt)), agent.installsLabel ? (copy.marketplaceInstalls || "{n} installs").replace("{n}", agent.installsLabel) : ""].filter(Boolean).join(" · ");
   return (
-    <li className="min-w-0" data-state={state || "new"} data-kind={agent.kind || "agent"}>
-      <button type="button" onClick={onOpen} className="-mx-2 flex w-[calc(100%+1rem)] items-start gap-3 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none" aria-label={`${copy.view || "View"} ${agent.name}`}>
+    <li className="min-w-0" data-state={state || "available"} data-kind={agent.kind || "agent"}>
+      <button type="button" onClick={onOpen} className="-mx-2 flex w-[calc(100%+1rem)] items-start gap-3 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none" aria-label={`${copy.view || "View"} ${agent.name}`} aria-describedby={`marketplace-meta-${agent.id}`}>
         <span className="flex w-10 shrink-0 justify-start pt-0.5"><ListingFace listing={agent} style={avatarStyle} /></span>
         <span className="min-w-0 flex-1">
           <span className="block truncate"><span className="font-medium">{agent.name}</span><span className="text-muted-foreground"> {copy.by || "by"} {agent.creator?.name}</span></span>
           <span className="line-clamp-2 text-xs text-muted-foreground">{agent.tagline}</span>
-          <span className="block truncate pt-0.5 text-xs text-muted-foreground/80">{meta}</span>
+          <span id={`marketplace-meta-${agent.id}`} className="block truncate pt-0.5 text-xs text-muted-foreground/80"><NewListing createdAt={agent.createdAt} label={copy.marketplaceNew} />{meta}</span>
           {state ? (
             <span className={cn("flex min-w-0 items-center gap-1 pt-0.5 text-xs", state === "update" ? "text-foreground" : "text-muted-foreground")} data-testid="marketplace-row-state">
               {state === "update" ? <RotateCw className="size-3 shrink-0" aria-hidden="true" /> : <Check className="size-3 shrink-0" aria-hidden="true" />}
@@ -624,7 +639,7 @@ function AgentDetail({ entry, api, agents, copy, avatarStyle, onBack, onDone, on
         ) : null}
         {listing ? (
           <p className="border-b border-border/60 pb-2 text-xs text-muted-foreground">
-            {listing.categoryLabel} · {(copy.addedOn || "Added {date}").replace("{date}", addedDate(listing.createdAt))} · {copy.version || "version"} {listing.version}
+            <NewListing createdAt={listing.createdAt} label={copy.marketplaceNew} />{listing.categoryLabel} · {(copy.addedOn || "Added {date}").replace("{date}", addedDate(listing.createdAt))} · {copy.version || "version"} {listing.version}
             {listing.skills ? ` · ${listing.skills} ${listing.skills === 1 ? "skill" : "skills"}` : ""}
           </p>
         ) : null}

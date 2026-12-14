@@ -9,9 +9,9 @@
 //   node scripts/check-marketplace-seeds.mjs            every seed
 //   node scripts/check-marketplace-seeds.mjs <file>     one agents-more file, while writing it
 import { readFile, readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readCrewSeeds, readNovemberSeeds, readPresetSeeds, readSeeds, readTeamSeeds, readFeatured, seedTemplates, teamTemplates } from "./marketplace-seed.mjs";
+import { readCrewSeeds, readEngineeringSeeds, readNovemberSeeds, readPresetSeeds, readSeeds, readTeamSeeds, readFeatured, seedTemplates, teamTemplates } from "./marketplace-seed.mjs";
 import { CATEGORY_IDS } from "../../../src/lib/marketplace.js";
 import { roleTemplates } from "../../../src/lib/member-profiles.js";
 import { BIRD_FACE_IDS } from "../../../src/lib/bird-faces.js";
@@ -74,7 +74,9 @@ async function main() {
   const only = process.argv[2];
   const all = await readSeeds();
   const problems = [];
-  const fresh = only ? JSON.parse(await readFile(only, "utf8")) : all.slice(200);
+  const fresh = !only ? all.slice(200)
+    : basename(only) === "engineering-profiles.json" ? await readEngineeringSeeds(dirname(only))
+    : JSON.parse(await readFile(only, "utf8"));
   for (const seed of fresh) problems.push(...seedProblems(seed));
   // Unique across every seed (and the file being written, which may not be read yet).
   const pool = only ? [...all.filter((seed) => !fresh.some((item) => item.slug === seed.slug)), ...fresh] : all;
@@ -124,9 +126,30 @@ async function main() {
     if ((added[category] || 0) !== drawn[category]) throw new Error(`${category}: ${added[category] || 0} added, the seed drew ${drawn[category]}`);
   }
   const files = (await readdir(join(root, "marketplace-seeds", "agents-more"))).filter((name) => name.endsWith(".json"));
-  const teams = await teamTemplates(await readTeamSeeds(), pool);
+  const teamSeeds = await readTeamSeeds();
+  const teams = await teamTemplates(teamSeeds, pool);
+  const engineers = await readEngineeringSeeds();
+  const rolesInRelease = new Set(engineers.map(seed => seed.role.toLowerCase()));
+  const disciplines = new Set(engineers.map(seed => seed.role.replace(/^(Senior Staff|Staff|Senior Principal|Principal|Distinguished) /, "")));
+  const bySlug = new Map(engineers.map(seed => [seed.slug, seed]));
+  const releaseTeams = teamSeeds.filter(team => bySlug.has(team.lead));
+  const roster = releaseTeams.flatMap(team => team.members);
+  if (engineers.length !== 67 || disciplines.size !== 67 || rolesInRelease.size !== 67 ||
+      pool.filter(seed => rolesInRelease.has(seed.role.toLowerCase())).length !== 67) {
+    throw new Error("Expected 67 distinct engineering disciplines and unique roles");
+  }
+  if (releaseTeams.length !== 13 || roster.length !== 67 || engineers.some(seed => !roster.includes(seed.slug))) {
+    throw new Error("Every engineering specialist must belong to exactly one of the 13 teams");
+  }
+  for (const team of releaseTeams) {
+    const members = team.members.map(slug => bySlug.get(slug));
+    if (!bySlug.get(team.lead).role.startsWith("Distinguished ")) throw new Error(team.slug + ": missing lead");
+    for (const level of ["Staff", "Senior Staff", "Principal", "Senior Principal", "Distinguished"]) {
+      if (!members.some(seed => seed.role.startsWith(level + " "))) throw new Error(team.slug + ": missing " + level);
+    }
+  }
   const featured = await readFeatured();
-  console.log(`${templates.length} seed agents valid (${presets.length} standalone presets, ${crew.length} migrated, ${november.length} added from ${files.length} files: ${JSON.stringify(added)}); ${templates.reduce((sum, t) => sum + t.summary.skills.length, 0)} skills; ${teams.length} team templates; ${featured.length} featured`);
+  console.log(`${templates.length} seed agents valid (${engineers.length} engineering specialists, ${presets.length} standalone presets, ${crew.length} migrated, ${november.length} added from ${files.length} files: ${JSON.stringify(added)}); ${templates.reduce((sum, t) => sum + t.summary.skills.length, 0)} skills; ${teams.length} team templates; ${featured.length} featured`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

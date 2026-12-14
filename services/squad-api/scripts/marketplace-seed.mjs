@@ -3,7 +3,7 @@
 // ADR-0253): marketplace-seeds/agents.json (the first 200), agents-more/*.json
 // (added per category on 2026-11-17), crew.json (the specialists from the
 // former built-ins, ADR-0339), presets.json (standalone roles),
-// teams.json (team templates built from
+// engineering-profiles.json (engineering specialists), teams.json (team templates built from
 // those agents) and featured.json (the initial featured order), to rows in
 // the squad-db database.
 //
@@ -15,14 +15,16 @@
 //
 //   node scripts/marketplace-seed.mjs --check
 //   node scripts/marketplace-seed.mjs --presets-only --batches .cloudflare/presets
+//   node scripts/marketplace-seed.mjs --engineering-only --batches .cloudflare/engineering
 //   node scripts/marketplace-seed.mjs --batches .cloudflare/marketplace-seed
-//     writes batch-001.json … for `cf d1 query <db> --batch @<file>`, 40
+//     writes batch-001.json … for `cf d1 query <db> --batch @<file>`, up to 40
 //     statements each, so no request nears D1's size limits
 //   node scripts/marketplace-seed.mjs --out .cloudflare/marketplace-seed.sql
 //   node scripts/marketplace-seed.mjs --local .cloudflare/local-state
 import { readFile, readdir, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { engineeringSeed } from "./engineering-seeds.mjs";
 import { AUTOHAND_CREATOR_NAME, CATEGORY_IDS, contentHash, memberTemplateFindings, seedListingId, teamTemplateFindings, teamTemplateFromMembers, teamTemplateSummary, templateFromMember, templateSummary, validateAgentTemplate, validateListingInput, validateTeamTemplate } from "../../../src/lib/marketplace.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -34,7 +36,7 @@ const seedsDir = join(root, "marketplace-seeds");
 export async function readSeeds(path = join(seedsDir, "agents.json")) {
   const first = JSON.parse(await readFile(path, "utf8"));
   const directory = dirname(path);
-  return [...first, ...await readNovemberSeeds(directory), ...await readCrewSeeds(directory), ...await readPresetSeeds(directory)];
+  return [...first, ...await readNovemberSeeds(directory), ...await readCrewSeeds(directory), ...await readPresetSeeds(directory), ...await readEngineeringSeeds(directory)];
 }
 
 /** Keep the recorded November category draw independent of later releases. */
@@ -51,6 +53,9 @@ export async function readNovemberSeeds(directory = seedsDir) {
 /** Roles from the six original built-in teams, outside the November draw. */
 export const readCrewSeeds = (directory = seedsDir) => readOptionalSeeds(join(directory, "crew.json"));
 export const readPresetSeeds = (directory = seedsDir) => readOptionalSeeds(join(directory, "presets.json"));
+export async function readEngineeringSeeds(directory = seedsDir) {
+  return (await readOptionalSeeds(join(directory, "engineering-profiles.json"))).map(engineeringSeed);
+}
 export const readTeamSeeds = (path = join(seedsDir, "teams.json")) => readOptionalSeeds(path);
 
 async function readOptionalSeeds(path) {
@@ -188,7 +193,10 @@ export function seedSql(statements) {
 
 /** Add the six former built-ins without touching featured order or existing listings. */
 export async function crewTemplates() {
-  const agents = await readCrewSeeds();
+  return agentAndTeamTemplates(await readCrewSeeds());
+}
+
+async function agentAndTeamTemplates(agents) {
   const slugs = new Set(agents.map(agent => agent.slug));
   const teams = (await readTeamSeeds()).filter(team => slugs.has(team.lead));
   return { templates: [...await seedTemplates(agents), ...await teamTemplates(teams, agents)], featured: [] };
@@ -202,7 +210,8 @@ export async function selectSeedTemplates(args) {
   if (selectors.length === 1 && selectors[0] === "--presets-only") {
     return { templates: await seedTemplates(await readPresetSeeds()), featured: [] };
   }
-  throw new Error("Choose either --crew-only or --presets-only");
+  if (selectors.length === 1 && selectors[0] === "--engineering-only") return agentAndTeamTemplates(await readEngineeringSeeds());
+  throw new Error("Choose one of --crew-only, --presets-only or --engineering-only");
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -217,9 +226,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await mkdir(batches, { recursive: true });
     const statements = seedStatements(templates, undefined, featured);
     let count = 0;
-    for (let index = 0; index < statements.length; index += 40) {
+    for (let index = 0; index < statements.length;) {
+      let end = Math.min(index + 40, statements.length);
+      // Keep the listing and its version together, even between requests.
+      if (statements[end]?.sql.startsWith("INSERT OR IGNORE INTO listing_versions(")) end -= 1;
       count += 1;
-      await writeFile(join(batches, `batch-${String(count).padStart(3, "0")}.json`), JSON.stringify(statements.slice(index, index + 40)));
+      await writeFile(join(batches, `batch-${String(count).padStart(3, "0")}.json`), JSON.stringify(statements.slice(index, end)));
+      index = end;
     }
     console.log(`wrote ${count} batch files to ${batches}`);
   }
