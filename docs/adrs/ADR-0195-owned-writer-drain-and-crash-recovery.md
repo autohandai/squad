@@ -304,3 +304,33 @@ event IDs. No real notification was submitted by these tests. An isolated
 AppKit fixture under `.codex-artifacts/ownership` also ran a native NSAlert and
 called `abortModal`: it reported `modalAborted=true visibleAfterReturn=false`.
 That verifies the modal API behavior, not the full installed application flow.
+
+## Distinguishing a reused broker PID after reboot
+
+The native 0.1.27 startup alert reported a web timeout. The daemon and
+analytics service answered, but the bridge repeatedly exited in
+`createWorkerLedger` at the broker PID check. A local inspection of the
+worker record, kernel boot time and process table found a record from
+December 10, a December 14 boot and an unrelated application now using
+that PID. The recorded process group was absent. After preserving just
+that old record outside the ledger, the web service answered and the
+installed window showed the roster again. A longer readiness timeout
+would still have waited on the unrelated application.
+
+New pending and launched receipts carry the kernel boot UUID on macOS
+(`kern.bootsessionuuid`) and Linux (`/proc/sys/kernel/random/boot_id`).
+Only two valid, different boot IDs allow ignoring the old broker PID.
+The independent process-group check still runs, and Windows keeps its
+Job Object and drain receipt rules. No process is stopped during recovery.
+
+File age alone never licenses automatic cleanup. Legacy or malformed
+records, missing kernel identity and PID reuse during a single boot can
+still need manual investigation. A reused group number can likewise
+delay recovery. This trades some automatic recovery for preserving
+work when its owner cannot be determined.
+
+`bun run check:owned-lifecycle` exercises a live PID with matching,
+missing, malformed and different boot identities, both before and
+after launch. A simulated change of boot still refuses a real detached
+helper until its group exits. The test simulates the receipt change
+without rebooting the host.

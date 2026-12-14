@@ -302,6 +302,14 @@ cargo build --bins -j1
 affects a release. `bun run check:release` covers `.github/`, `scripts/`,
 release metadata and installer manifests.
 
+`bun run check:owned-lifecycle` tests restart recovery with a live process
+and a detached helper. On macOS and Linux, new records in
+`ownership-workers` include the boot UUID. A different boot can explain
+a reused broker PID. A surviving worker group still blocks startup. If
+the web log reports unfinished work, preserve the records and check the
+process identities before intervening. A PID match alone does not identify
+a process as Squad.
+
 Browser checks drive a disposable headless Chrome against an isolated bridge
 with fixture data. They need Chrome (or `CHROME_PATH`) and never read your
 real Squad data or call a model provider unless the name says `:live`. A few
@@ -344,6 +352,10 @@ changed.
 
 ## CI and release
 
+- `bun run voice:fetch` reuses files that match `kale-tts.lock.json`.
+  Temporary transfer failures retry the affected file up to twice. A
+  checksum mismatch stops the build. Run `bun run check:voice` to test
+  the retry policy without contacting the download host.
 - `.github/workflows/ci.yml` runs web checks, Rust runtime checks on macOS,
   Windows and Linux, and a release-manifest dry run.
 - `.github/workflows/release.yml` builds platform runtime assets, packages
