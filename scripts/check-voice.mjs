@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { downloadKaleFile } from "./fetch-kale-tts.mjs";
 
 import { spokenText, spokenUtterances, spokenUrl } from "../src/lib/spoken-text.js";
 import { DESKTOP_DICTATION_HINT, composeDictation, createDictation, dictationSupport } from "../src/lib/voice-input.js";
@@ -18,6 +19,34 @@ import { createVoicePlugin, engineFile, kaleRoot } from "../server/routes/voice.
 let passed = 0;
 async function check(name, run) { await run(); console.log(`ok ${++passed} - ${name}`); }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+await check("a temporary voice download failure retries only that file", async () => {
+  const waits = [];
+  let calls = 0;
+  const bytes = await downloadKaleFile("https://fixture.invalid/voice.bin", {
+    fetchImpl: async () => {
+      calls++;
+      if (calls === 1) throw new TypeError("fetch failed");
+      if (calls === 2) return new Response(null, { status: 503 });
+      return new Response("voice");
+    },
+    wait: async ms => waits.push(ms),
+    warn: () => {},
+  });
+  assert.equal(bytes.toString(), "voice");
+  assert.deepEqual(waits, [1000, 2000]);
+});
+await check("voice downloads stop on a missing file and cap temporary failures", async () => {
+  for (const [status, expected] of [[404, 1], [429, 3]]) {
+    let calls = 0;
+    await assert.rejects(downloadKaleFile("https://fixture.invalid/voice.bin", {
+      fetchImpl: async () => { calls++; return new Response(null, { status }); },
+      wait: async () => {},
+      warn: () => {},
+    }), new RegExp("voice.bin.*" + status));
+    assert.equal(calls, expected);
+  }
+});
 
 // --- spoken register --------------------------------------------------------
 await check("code fences become a short spoken placeholder and their contents vanish", () => {

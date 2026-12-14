@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,6 +44,28 @@ export const KALE_FILES = [
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+// Retry the transfer, including a dropped response body. A bad checksum
+// is a different failure and must stop the build immediately.
+export async function downloadKaleFile(url, { fetchImpl = fetch, wait = sleep, warn = console.warn } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetchImpl(url, { signal: AbortSignal.timeout(120_000) });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+      }
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      const retry = error.name === 'TimeoutError' || error instanceof TypeError ||
+        error.status === 408 || error.status === 429 || (error.status >= 500 && error.status < 600);
+      const reason = error.cause?.code || error.message;
+      if (!retry || attempt >= 3) throw new Error(`Voice download failed for ${url} (${reason})`, { cause: error });
+      warn(`Retrying voice download ${url} after ${reason} (attempt ${attempt + 1}/3)`);
+      await wait(attempt * 1000);
+    }
+  }
+}
+
 async function main() {
   const relock = process.argv.includes('--relock');
   const lock = JSON.parse(await readFile(lockPath, 'utf8'));
@@ -55,9 +78,7 @@ async function main() {
     const expected = lock.files?.[file];
     if (!relock && expected && existsSync(target) && sha256(await readFile(target)) === expected) { hashes[file] = expected; continue; }
     const url = `https://huggingface.co/spaces/${lock.space}/resolve/${lock.commit}/${file}`;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`${file}: ${response.status} from ${url}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
+    const bytes = await downloadKaleFile(url);
     const digest = sha256(bytes);
     if (!relock && digest !== expected) throw new Error(`${file}: sha256 ${digest} does not match kale-tts.lock.json (${expected || 'missing'})`);
     await mkdir(dirname(target), { recursive: true });

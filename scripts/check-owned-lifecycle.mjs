@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, stat, readFile, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireWriterLease } from '../server/ownership/writer-lease.mjs';
@@ -29,6 +29,26 @@ async function kill(child) {
   const exit = once(child, 'exit'); child.kill('SIGKILL'); await exit;
 }
 try {
+  if (['darwin', 'linux'].includes(process.platform)) {
+    const root = join(directory, 'reused-pid');
+    const workers = join(root, 'ownership-workers');
+    const ledger = await createWorkerLedger(root, 'original');
+    await ledger.pending();
+    const [name] = await readdir(workers);
+    const receipt = join(workers, name);
+    const pending = JSON.parse(await readFile(receipt, 'utf8'));
+    assert.ok(pending.bootSession, 'a new receipt identifies its kernel boot');
+    for (const bootSession of [pending.bootSession, undefined, 'broken']) {
+      await writeFile(receipt, JSON.stringify({ ...pending, bootSession }));
+      await assert.rejects(createWorkerLedger(root, 'replacement'), /previous private Squad process/);
+      assert.ok((await stat(receipt)).isFile(), 'a live or ambiguous owner retains its receipt');
+    }
+    // Our PID is alive but cannot be the broker from another boot.
+    await writeFile(receipt, JSON.stringify({ ...pending, bootSession: crypto.randomUUID() }));
+    await createWorkerLedger(root, 'replacement');
+    assert.deepEqual(await readdir(workers), [], 'a reused PID cannot block a pending receipt after reboot');
+  }
+
   const path = join(directory, 'writer.sqlite');
   const holder = await child(`import {acquireWriterLease} from ${JSON.stringify(leaseModule)}; await acquireWriterLease(process.env.FIXTURE_LEASE); process.send({ready:true}); setInterval(()=>{},1000);`, { FIXTURE_LEASE: path });
   await assert.rejects(acquireWriterLease(path), error => error.code === 'dataset_busy', 'another process cannot acquire a live lease');
@@ -68,6 +88,15 @@ try {
     await assert.rejects(native.capture(), /previous Squad process/, 'no daemon record does not mean its native process group exited');
     await assert.rejects(native.drain(null,crypto.randomUUID()), /previous Squad process/, 'an absent-daemon drain rechecks the durable native ledger');
     await assert.rejects(createWorkerLedger(root, 'replacement'), /previous private Squad process/, 'a released broker lease does not prove its detached helpers exited');
+    if (['darwin', 'linux'].includes(process.platform)) {
+      const workers = join(root, 'ownership-workers');
+      const [name] = await readdir(workers);
+      const receipt = join(workers, name);
+      const launched = JSON.parse(await readFile(receipt, 'utf8'));
+      assert.ok(launched.bootSession, 'launch retains the boot identity');
+      await writeFile(receipt, JSON.stringify({ ...launched, brokerPid: process.pid, bootSession: crypto.randomUUID() }));
+      await assert.rejects(createWorkerLedger(root, 'replacement'), /previous private Squad process/, 'a different boot cannot excuse a live group');
+    }
     process.kill(-helperGroup, 'SIGKILL');
     const deadline = Date.now() + 5000;
     while (true) { try { process.kill(-helperGroup, 0); } catch (error) { if (error.code === 'ESRCH') break; throw error; } assert.ok(Date.now() < deadline, 'fixture group did not exit'); await new Promise(resolve => setTimeout(resolve, 20)); }
@@ -75,6 +104,7 @@ try {
     assert.equal(await native.capture(),null);
     await native.drain(null,crypto.randomUUID());
     await createWorkerLedger(root, 'replacement');
+    assert.deepEqual(await readdir(join(root, 'ownership-workers')), [], 'the drained receipt is retired even after PID reuse');
   }
   assert.ok((await stat(path)).isFile(), 'stable lease inode is retained after release');
   console.log('Owned lifecycle: cross-process exclusion, crash-released lease, same-process inode safety and surviving-helper refusal passed.');

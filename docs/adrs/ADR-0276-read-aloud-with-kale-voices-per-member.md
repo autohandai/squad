@@ -173,3 +173,21 @@ selection. Keep the separate revision check for a remote member. Delaying
 one automatic save can now delay the first edit of that member. Changes
 from another window must still surface a conflict and leave Retry available.
 The browser fixture exercises both orderings.
+
+## Recovering an interrupted voice download
+
+[CI run 49175112356](https://github.com/autohandai/squad/actions/runs/49175112356)
+failed on the Intel Mac packaging runner at `voice:fetch`. Its only
+download diagnostic was `fetch failed`. The earlier PR dry run had passed
+on the same tree. The precise network cause is unknown.
+
+Retry a failed transfer of the current file up to twice, waiting one and
+then two seconds. Limit each transfer to two minutes. Include the pinned
+URL and available failure reason in the final error. Missing files and
+bad digests still stop packaging immediately. A persistent outage can
+take longer to report. No fallback host, model or checksum is substituted.
+
+`bun run check:voice` simulates a failed fetch followed by HTTP 503 and a
+successful response, an immediate 404 and repeated 429 responses. The
+local `bun run voice:fetch` checked all 77 cached files against the lock.
+That cache check alone cannot establish upstream availability.

@@ -10,6 +10,11 @@ list to the section for that version.
 
 ## [Unreleased]
 
+### Fixed
+
+- Squad can reopen after a Mac or Linux restart when another app gets the previous Squad process ID. New worker records identify the boot they came from. Squad still waits for any remaining work to stop.
+- A temporary interruption while downloading the reading voice can recover without restarting the whole build.
+
 ## [0.1.28] - 2026-12-14
 
 ### Added
