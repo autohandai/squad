@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The Marketplace inside Squad (ADR-0246, ADR-0253), in both layouts and three
-// skins, against a real bridge and the local Squad API (workerd, D1, the 371
+// skins, against a real bridge and the local Squad API (workerd, D1, the 380
 // seed agents and 27 teams): the first screen (Featured, Teams, a section per
 // category with View all), a team added whole from a website link with its
 // attribution id joined to the install, the marketplace product events (and
@@ -115,7 +115,8 @@ try {
   await pill("All");
   await homeShows();
   await search("autohand squad team");
-  await until(() => browser.evaluate(`/Autohand Squad team/.test(document.querySelector('[data-testid=marketplace-list] li')?.innerText || '') && document.querySelector('[data-testid=marketplace-page]').innerText.includes('398')`), "search by creator finds agents and teams");
+  await until(() => browser.evaluate(`/Autohand Squad team/.test(document.querySelector('[data-testid=marketplace-list] li')?.innerText || '') && document.querySelector('[data-testid=marketplace-page]').innerText.includes('407')`), "search by creator finds agents and teams");
+  await search("chief of staff", "Iara by Autohand Squad team");
   await search("phoebe", "Phoebe by Autohand Squad team");
   const row = await browser.evaluate(`document.querySelector('[data-testid=marketplace-list] li').innerText`);
   assert.match(row, /Phoebe by Autohand Squad team/); assert.match(row, /Added \d{1,2} \w{3} 20\d\d/);

@@ -14,6 +14,7 @@ list to the section for that version.
 - Try **Sketch** for dotted paper and ink outlines, or **Blueprint** for a drafting grid. Appearance previews each skin in your current light or dark mode.
 - Six more Brazilian birds are available in Flat, 3D and Clay. Search for Tiê-sangue, Tangará, Saíra-sete-cores, Topetinho-vermelho, Papagaio-verdadeiro or Pica-pau-amarelo.
 - Find Competitor watch, Engineering team, Inbox follow-up, Lead research team, Marketing campaign team and SEO growth team in Marketplace. You can also add any of their 21 specialists individually.
+- Nine new Marketplace members cover the remaining built-in roles. Search for Chief of Staff, Product Manager, Scrum Master, UX/UI Designer, Mobile Developer, Backend Engineer, Platform Engineer, Security Engineer or AI Engineer. Each comes with a skill you can preview.
 - Dictation shows a live waveform, timer, Cancel and Stop. Stop adds the transcript to your draft. Cancel keeps what you typed.
 
 ### Changed

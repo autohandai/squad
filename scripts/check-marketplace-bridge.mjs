@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startBridge } from "./lib/reliability-browser.mjs";
-import { crewTemplates } from "../services/squad-api/scripts/marketplace-seed.mjs";
+import { crewTemplates, selectSeedTemplates } from "../services/squad-api/scripts/marketplace-seed.mjs";
 import { startLocalMarketplace } from "../services/squad-api/scripts/local-marketplace.mjs";
 import { contentHash, newAttributionId, validateAgentTemplate, validateTeamTemplate } from "../src/lib/marketplace.js";
 import { LOCAL_ADMIN_TOKEN } from "../services/squad-api/scripts/local-marketplace.mjs";
@@ -45,7 +45,7 @@ try {
   // Browsing ------------------------------------------------------------------
   const categories = await call("/api/marketplace/categories");
   assert.equal(categories.success, true, JSON.stringify(categories));
-  assert.equal(categories.data.total, 371); assert.equal(categories.data.teams, 27); assert.equal(categories.data.offline, false);
+  assert.equal(categories.data.total, 380); assert.equal(categories.data.teams, 27); assert.equal(categories.data.offline, false);
   const home = await call("/api/marketplace/home");
   assert.equal(home.success, true, JSON.stringify(home));
   assert.equal(home.data.featured[0].name, "Abner"); assert.equal(home.data.sections.length, 10);
@@ -83,14 +83,24 @@ try {
   // verified path as any other listing, as is every individual specialist.
   const { templates } = await crewTemplates();
   assert.equal(templates.length, 27);
-  for (const { id, kind, hash, document, summary } of templates) {
-    const results = await call(`/api/marketplace/agents?kind=${kind}&q=${encodeURIComponent(summary.name)}`);
+  const presets = await selectSeedTemplates(["--presets-only"]);
+  assert.equal(presets.templates.length, 9);
+  assert.deepEqual(presets.featured, []);
+  await assert.rejects(selectSeedTemplates(["--presets-only", "--crew-only"]));
+  async function checkListing({ id, kind, hash, document, summary }, searchBy) {
+    const results = await call(`/api/marketplace/agents?kind=${kind}&q=${encodeURIComponent(summary[searchBy])}`);
     assert.ok(results.data.agents.some(item => item.id === id), summary.name);
     const result = await call("/api/marketplace/fetch", "POST", { id, sha256: hash });
     assert.equal(result.success, true, JSON.stringify(result));
     assert.equal(result.data.kind, kind);
     assert.deepEqual(result.data.document, document);
     assert.equal(await contentHash(result.data.document), hash);
+  }
+  for (const listing of templates) await checkListing(listing, "name");
+  for (const listing of presets.templates) {
+    assert.equal(listing.kind, "agent");
+    assert.equal(listing.summary.hasMemory, false);
+    await checkListing(listing, "role");
   }
 
   // Pasted links ----------------------------------------------------------------

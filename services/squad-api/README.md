@@ -173,11 +173,15 @@ Agents live in `marketplace-seeds/agents.json` and its companion seed files.
 `crew.json` holds the specialists from the former built-in teams. Their
 listings in `teams.json` refer to these agents by slug. Use `--crew-only`
 on a seeded database to add just those listings without updating curation.
+`presets.json` holds the nine standalone members for roles missing from
+the original catalogue. Use `--presets-only` for those members. Write
+each batch to a fresh directory to keep earlier batch files separate.
 
 ```sh
 node scripts/marketplace-seed.mjs --check                 # validate every seed
 node scripts/marketplace-seed.mjs --batches <folder>      # cf d1 query --batch files
 node scripts/marketplace-seed.mjs --crew-only --batches <folder>
+node scripts/marketplace-seed.mjs --presets-only --batches <folder>
 ```
 
 ## Agent email

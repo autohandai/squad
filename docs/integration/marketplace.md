@@ -309,6 +309,11 @@ returned 371 agents and 27 teams. Public detail hashes matched all 27 new
 seeds. For future changes resolve `SQUAD_DATABASE_ID` against the active
 binding. Historical identifiers above describe the original rollout.
 
+The next batch added nine standalone members from `presets.json`.
+Their public profiles and skills match the seed hashes. The live catalogue
+then held 380 agents, 27 teams and eight featured listings. Both incremental
+batches have already been applied to production.
+
 For a fresh account, follow these steps.
 
 Squad API (`services/squad-api`, Cloudflare account that owns `autohand.ai`):
@@ -333,10 +338,13 @@ Squad API (`services/squad-api`, Cloudflare account that owns `autohand.ai`):
 6. Seed the agents, teams and featured order (idempotent; `createdAt` is the time you run it):
    `node scripts/marketplace-seed.mjs --batches .cloudflare/marketplace-seed`, then
    for each file `node_modules/.bin/cf d1 query <id> --batch @<file>`.
-   For an existing catalogue with the earlier seeds, use `--crew-only`
-   to create just the batch for the former built-ins. Check
+   For an existing catalogue, `--crew-only` selects the former built-in
+   teams and their specialists. `--presets-only` selects the nine standalone
+   roles. Generate each incremental batch in its own empty directory.
+   Compare listing IDs and names with the target database before applying it.
+   Neither incremental batch changes featured order. Check
    `/v1/marketplace/home?per=6` and `/v1/marketplace/agents?kind=team&limit=50`.
-   A fresh seed has 371 agents, 27 teams and eight featured listings.
+   A fresh seed has 380 agents, 27 teams and eight featured listings.
 7. Smoke: `GET /v1/marketplace/agents?q=payroll`, one `/template` whose
    `contentHash` matches the listing, and an admin call with the token and
    `X-Marketplace-Admin` that returns `agents`.

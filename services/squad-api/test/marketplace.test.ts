@@ -8,7 +8,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { contentHash, newAttributionId, validateAgentTemplate, validateTeamTemplate } from "../../../src/lib/marketplace.js";
-import { allSeedStatements, readCrewSeeds, readTeamSeeds } from "../scripts/marketplace-seed.mjs";
+import { allSeedStatements, readCrewSeeds, readPresetSeeds, readTeamSeeds } from "../scripts/marketplace-seed.mjs";
 import { installsLabel } from "../src/marketplace.js";
 
 let runtime: Miniflare; let alice = ""; let bob = ""; let carol = "";
@@ -71,9 +71,9 @@ before(async () => {
 after(async () => { await runtime?.dispose(); });
 
 const additions = JSON.parse(await readFile("marketplace-seeds/additions-2026-11.json", "utf8")) as { counts: Record<string, number>; total: number };
-const crew: { category: string }[] = await readCrewSeeds();
-const AGENTS = 200 + additions.total + crew.length;
-const categorySize = (id: string) => 20 + additions.counts[id] + crew.filter(agent => agent.category === id).length;
+const specialists: { category: string }[] = [...await readCrewSeeds(), ...await readPresetSeeds()];
+const AGENTS = 200 + additions.total + specialists.length;
+const categorySize = (id: string) => 20 + additions.counts[id] + specialists.filter(agent => agent.category === id).length;
 
 test("all Autohand seed agents and team specialists are browsable by category, creator and search, with stable pagination", async () => {
   const categories = await call("/v1/marketplace/categories");

@@ -2,7 +2,8 @@
 // The marketplace's Autohand Squad team agents and teams (ADR-0246,
 // ADR-0253): marketplace-seeds/agents.json (the first 200), agents-more/*.json
 // (added per category on 2026-11-17), crew.json (the specialists from the
-// former built-ins, ADR-0339), teams.json (team templates built from
+// former built-ins, ADR-0339), presets.json (standalone roles),
+// teams.json (team templates built from
 // those agents) and featured.json (the initial featured order), to rows in
 // the squad-db database.
 //
@@ -13,6 +14,7 @@
 // `createdAt` is when the SQL is generated, i.e. when the rows are added.
 //
 //   node scripts/marketplace-seed.mjs --check
+//   node scripts/marketplace-seed.mjs --presets-only --batches .cloudflare/presets
 //   node scripts/marketplace-seed.mjs --batches .cloudflare/marketplace-seed
 //     writes batch-001.json … for `cf d1 query <db> --batch @<file>`, 40
 //     statements each, so no request nears D1's size limits
@@ -28,25 +30,30 @@ export const AUTOHAND_PUBLISHER = Object.freeze({ id: "autohand-squad-team", kin
 
 const seedsDir = join(root, "marketplace-seeds");
 
-/** Every agent seed: the first 200, then agents-more/<category>.json in category order. */
+/** Every agent seed, in release order. */
 export async function readSeeds(path = join(seedsDir, "agents.json")) {
   const first = JSON.parse(await readFile(path, "utf8"));
-  const more = join(dirname(path), "agents-more");
+  const directory = dirname(path);
+  return [...first, ...await readNovemberSeeds(directory), ...await readCrewSeeds(directory), ...await readPresetSeeds(directory)];
+}
+
+/** Keep the recorded November category draw independent of later releases. */
+export async function readNovemberSeeds(directory = seedsDir) {
+  const more = join(directory, "agents-more");
   let files = [];
   try { files = (await readdir(more)).filter((name) => name.endsWith(".json")); } catch { files = []; }
   files.sort((a, b) => CATEGORY_IDS.indexOf(a.replace(/\.json$/, "")) - CATEGORY_IDS.indexOf(b.replace(/\.json$/, "")) || a.localeCompare(b));
   const rest = [];
   for (const name of files) rest.push(...JSON.parse(await readFile(join(more, name), "utf8")));
-  return [...first, ...rest, ...await readCrewSeeds(dirname(path))];
+  return rest;
 }
 
 /** Roles from the six original built-in teams, outside the November draw. */
-export async function readCrewSeeds(directory = seedsDir) {
-  try { return JSON.parse(await readFile(join(directory, 'crew.json'), 'utf8')); }
-  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
-}
+export const readCrewSeeds = (directory = seedsDir) => readOptionalSeeds(join(directory, "crew.json"));
+export const readPresetSeeds = (directory = seedsDir) => readOptionalSeeds(join(directory, "presets.json"));
+export const readTeamSeeds = (path = join(seedsDir, "teams.json")) => readOptionalSeeds(path);
 
-export async function readTeamSeeds(path = join(seedsDir, "teams.json")) {
+async function readOptionalSeeds(path) {
   try { return JSON.parse(await readFile(path, "utf8")); } catch (error) { if (error.code === "ENOENT") return []; throw error; }
 }
 
@@ -187,9 +194,20 @@ export async function crewTemplates() {
   return { templates: [...await seedTemplates(agents), ...await teamTemplates(teams, agents)], featured: [] };
 }
 
+/** Incremental batches never update curation or include unrelated listings. */
+export async function selectSeedTemplates(args) {
+  const selectors = args.filter(arg => arg.startsWith("--") && arg.endsWith("-only"));
+  if (selectors.length === 0) return allSeedTemplates();
+  if (selectors.length === 1 && selectors[0] === "--crew-only") return crewTemplates();
+  if (selectors.length === 1 && selectors[0] === "--presets-only") {
+    return { templates: await seedTemplates(await readPresetSeeds()), featured: [] };
+  }
+  throw new Error("Choose either --crew-only or --presets-only");
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const { templates, featured } = await (args.includes("--crew-only") ? crewTemplates() : allSeedTemplates());
+  const { templates, featured } = await selectSeedTemplates(args);
   const counts = {};
   for (const t of templates) if (t.kind === "agent") counts[t.listing.category] = (counts[t.listing.category] || 0) + 1;
   const agents = templates.filter((t) => t.kind === "agent");
@@ -211,6 +229,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await writeFile(out, seedSql(seedStatements(templates, undefined, featured)));
     console.log(`wrote ${out}`);
   }
+  if (args.includes("--local")) {
+    const persistTo = args[args.indexOf("--local") + 1];
+    if (!persistTo) throw new Error("Usage: node scripts/marketplace-seed.mjs --local <persist-to dir>");
+    const count = await seedLocal({ persistTo, statements: seedStatements(templates, undefined, featured) });
+    console.log(`local marketplace now holds ${count} Autohand Squad team listings`);
+  }
 }
 
 /**
@@ -220,7 +244,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
  * that holds the marketplace schema. Local only: production uses the batch
  * files through `cf d1 query --batch`.
  */
-export async function seedLocal({ persistTo }) {
+export async function seedLocal({ persistTo, statements }) {
   const { DatabaseSync } = await import("node:sqlite");
   const { readdir } = await import("node:fs/promises");
   const folder = join(persistTo, "v3", "d1", "miniflare-D1DatabaseObject");
@@ -233,7 +257,7 @@ export async function seedLocal({ persistTo }) {
   const db = new DatabaseSync(path);
   try {
     db.exec("BEGIN");
-    for (const { sql, params } of await allSeedStatements()) db.prepare(sql).run(...params);
+    for (const { sql, params } of statements ?? await allSeedStatements()) db.prepare(sql).run(...params);
     db.exec("COMMIT");
     return db.prepare("SELECT count(*) AS n FROM listings WHERE creator_kind='autohand'").get().n;
   } catch (error) {
@@ -242,11 +266,4 @@ export async function seedLocal({ persistTo }) {
   } finally {
     db.close();
   }
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes("--local")) {
-  const args = process.argv.slice(2);
-  const persistTo = args[args.indexOf("--local") + 1];
-  if (!persistTo) throw new Error("Usage: node scripts/marketplace-seed.mjs --local <persist-to dir>");
-  console.log(`local marketplace now holds ${await seedLocal({ persistTo })} Autohand Squad team agents`);
 }
