@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, Cloud, ExternalLink, Laptop, Plus, RefreshCw, Server, X } from "lucide-react";
 
@@ -78,7 +79,9 @@ function AddSshForm({ api, keys, onAdded, onCancel }) {
         <div className="flex flex-col gap-1.5"><Label htmlFor="ssh-squad-port" className="text-xs">Squad’s port there</Label><Input id="ssh-squad-port" type="number" min="1" max="65535" value={form.remotePort} onChange={set("remotePort")} className="h-9 bg-card" /></div>
       </div>
       <p className="text-xs leading-5 text-muted-foreground">Squad signs in with your key, never a password, and connects to Squad on that computer through SSH. Nothing is opened to the internet.</p>
-      {result ? <p role="status" data-testid="ssh-result" className={result.reachable && result.squad !== false ? "text-xs text-foreground" : "text-xs text-destructive"}>{result.message}</p> : null}
+      {result && (!result.reachable || result.squad === false)
+        ? <SettingsNotice role="status" data-testid="ssh-result">{result.message}</SettingsNotice>
+        : result ? <p role="status" data-testid="ssh-result" className="text-xs text-foreground">{result.message}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" disabled={!ready || Boolean(busy)} onClick={() => run("test")}>{busy === "test" ? <Spinner /> : <RefreshCw data-icon="inline-start" />}Test</Button>
         <Button type="submit" size="sm" disabled={!ready || Boolean(busy)}>{busy === "add" ? <Spinner /> : null}Add computer</Button>
@@ -147,7 +150,7 @@ export function RunPlacesSettings({ api, memberCount = 0, memberNames = {} }) {
     } catch (failure) { setError(failure.message); }
     finally { setBusy(""); }
   }
-  if (!data) return error ? <p role="alert" className="text-sm text-destructive">{error}</p> : <p role="status" className="text-sm text-muted-foreground">Loading computers…</p>;
+  if (!data) return error ? <SettingsNotice role="alert">{error}</SettingsNotice> : <p role="status" className="text-sm text-muted-foreground">Loading computers…</p>;
   const away = new Set([...data.ssh.flatMap((row) => row.members), ...data.bridges.flatMap((row) => row.members)]);
   const others = (account?.computers || []).filter((row) => !row.thisComputer);
   return (
@@ -180,7 +183,7 @@ export function RunPlacesSettings({ api, memberCount = 0, memberNames = {} }) {
           : others.length ? others.map((row) => <Row key={row.computerID} icon={Laptop} title={row.name || "A computer without a name yet"} detail={`${row.team ? "Team Squad · " : ""}Last connected ${new Date(row.lastSeenAt).toLocaleString()}`} />)
           : <p className="text-xs text-muted-foreground">No other computers in your account yet.</p>}
       </Section>
-      {error ? <p role="alert" className="py-3 text-sm text-destructive">{error}</p> : null}
+      {error ? <SettingsNotice role="alert" className="py-3">{error}</SettingsNotice> : null}
       <CloudDialog open={cloudOpen} onOpenChange={setCloudOpen} providers={data.providers} onUseSsh={() => setAdding(true)} />
     </div>
   );

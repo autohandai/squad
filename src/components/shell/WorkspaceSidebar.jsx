@@ -1,6 +1,6 @@
 import { ownedLocalStorage } from "@/lib/owned-storage";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { Bot, Brain, CheckCheck, ChevronDown, ChevronRight, Ellipsis, Hash, Inbox, LayoutTemplate, Lock, PanelLeft, Pencil, Pin, Plus, Search, UserPlus, Users, Store } from "lucide-react";
+import { Bot, Brain, CheckCheck, ChevronDown, ChevronRight, Ellipsis, Hash, Inbox, Lock, PanelLeft, Pencil, Pin, Plus, Search, UserPlus, Users, Store } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -136,7 +136,6 @@ function MoreMenu({ copy = {}, onNavigate = {} }) {
     null,
     [UserPlus, copy.newMember || 'New member', onNavigate.createMember],
     [Users, copy.newTeamMenu || 'New team…', onNavigate.createTeam],
-    [LayoutTemplate, copy.templatesMenu || 'Templates…', onNavigate.templates],
     [Store, copy.marketplaceMenu || 'Marketplace…', onNavigate.marketplace],
   ].filter(item => item === null || item[2]);
   return (
@@ -423,15 +422,14 @@ export function WorkspaceSidebar({
           onToggle={() => setDmsExpanded((open) => !open)}
           hiddenUnread={visibleAgents.filter((agent) => (unreadCountByAgent.get(agent.id) || 0) > 0).length}
           action={
-            onNavigate.newMessage ? <Button variant="ghost" size="icon-sm" className="size-6" aria-label="New message" onClick={onNavigate.newMessage}><Plus className="size-3.5" /></Button> : onNavigate.createTeam || onNavigate.templates ? (
+            onNavigate.newMessage ? <Button variant="ghost" size="icon-sm" className="size-6" aria-label="New message" onClick={onNavigate.newMessage}><Plus className="size-3.5" /></Button> : onNavigate.createTeam ? (
               // The same plus, now a short menu: Chat with a new member (ADR-0126),
-              // New member, New team…, Templates… (ADR-0118).
+              // New member, New team… (ADR-0118).
               <CreateMenu
                 copy={copy}
                 onChatNewMember={onNavigate.chatNewMember}
                 onNewMember={onNavigate.createMember}
                 onNewTeam={onNavigate.createTeam}
-                onTemplates={onNavigate.templates}
                 onMarketplace={onNavigate.marketplace}
                 trigger={
                   <Button variant="ghost" size="icon-sm" className="size-6" aria-label={copy.addMemberLabel || "Add a member or team"}>

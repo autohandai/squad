@@ -74,15 +74,15 @@ try {
         titleInset:css.getPropertyValue('--titlebar-inset').trim()}; })()`);
     const rgb = hex => `rgb(${[1,3,5].map(offset => parseInt(hex.slice(offset, offset + 2), 16)).join(', ')})`;
     const report = [];
-    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-skin-option]').length`), 8);
+    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-skin-option]').length`), SKINS.length);
     assert.equal(await browser.evaluate(`document.querySelector('[data-skin-option="grut"]').getAttribute('role')`), 'radio');
     // The picker is a real roving-focus radio group, with visible keyboard focus.
     await browser.evaluate(`document.querySelector('[data-skin-option="grut"]').focus()`);
     for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'ArrowDown', code: 'ArrowDown' });
-    await until(() => browser.evaluate(`document.activeElement.dataset.skinOption==='paper'`), 'roving focus moves to Paper');
+    await until(() => browser.evaluate(`document.activeElement.dataset.skinOption==='sketch'`), 'roving focus moves to Sketch');
     for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
-    await until(() => browser.evaluate(`document.documentElement.dataset.skin==='paper'`), 'keyboard selection');
-    assert.equal(await browser.evaluate(`document.querySelector('[data-skin-option="paper"]').getAttribute('aria-checked')`), 'true');
+    await until(() => browser.evaluate(`document.documentElement.dataset.skin==='sketch'`), 'keyboard selection');
+    assert.equal(await browser.evaluate(`document.querySelector('[data-skin-option="sketch"]').getAttribute('aria-checked')`), 'true');
 
     // Keep non-default Autohand presets while custom skins own their palette.
     await selectSkin('default');
@@ -126,6 +126,10 @@ try {
         assert.equal(chat.background, expected);
         assert.equal(chat.surface, mode);
         if (skin.id !== 'default') assert.equal(chat.sidebar, rgb(skin.tokens[mode].card), `${skin.id}/${mode}: sidebar follows the palette`);
+        if (['blueprint', 'sketch'].includes(skin.id)) {
+          const texture = await browser.evaluate("getComputedStyle(document.querySelector('.conversation-canvas')).backgroundImage");
+          assert.match(texture, skin.id === 'blueprint' ? /linear-gradient/ : /radial-gradient/);
+        }
         assert.ok(chat.input, 'composer rendered');
         assert.ok(chat.overflow <= 1, `${skin.id}/${mode}: conversation fits`);
         await browser.screenshot(`${shots}/${skin.id}-${mode}-chat.png`);
@@ -182,7 +186,7 @@ try {
       assert.deepEqual(sample.body, [77,141,240,255]);
     }
     await writeFile(`${shots}/results.json`, JSON.stringify({ desktop, variants: report, blobSamples: pixels.length }, null, 2));
-    console.log(`Appearance matrix passed (${desktop ? 'desktop CSS' : 'browser'}): 8 skins, 16 explicit surfaces, System changes, preset retention, reload, keyboard, narrow layout, About and ${pixels.length} blob raster samples.`);
+    console.log(`Appearance matrix passed (${desktop ? 'desktop CSS' : 'browser'}): ${SKINS.length} skins, ${SKINS.length * 2} explicit surfaces, System changes, preset retention, reload, keyboard, narrow layout, About and ${pixels.length} blob raster samples.`);
   }
   assert.deepEqual(browser.errors, []);
   console.log('Appearance regression checks passed: Grut Light and skin-specific preset visibility.');

@@ -524,5 +524,140 @@
         "name": "studio"
       }
     ]
+  },
+  {
+    "slug": "team-competitor-watch",
+    "name": "Competitor watch",
+    "category": "product",
+    "tagline": "Compare releases and pricing changes in a weekly digest with links to the evidence.",
+    "description": "Sage tracks sources, Theo compares changes and Luz writes the weekly digest. The team shares #competitor-watch. Optional connections include Web research. You can set up Daily watch (weekdays at 08:00), Weekly digest (Monday at 09:00). Schedules and connections stay off until you set them up.",
+    "tags": [
+      "competitor-watch",
+      "watch-list"
+    ],
+    "lead": "product-watch-list",
+    "members": [
+      "product-watch-list",
+      "product-price-comparison",
+      "product-change-digest"
+    ],
+    "channels": [
+      {
+        "name": "competitor-watch"
+      }
+    ]
+  },
+  {
+    "slug": "team-engineering",
+    "name": "Engineering team",
+    "category": "engineering",
+    "tagline": "Take a change from architecture through implementation, verification and release.",
+    "description": "Atlas records the design, Corbin implements the change, Bento tests it and Ridge checks the release. The team shares #engineering. Optional connections include GitHub, Sentry. You can set up Daily CI and open PR review (weekdays at 09:00), Weekly architecture notes (Friday at 16:00). Schedules and connections stay off until you set them up.",
+    "tags": [
+      "engineering",
+      "architecture-decision"
+    ],
+    "lead": "engineering-architecture-decision",
+    "members": [
+      "engineering-architecture-decision",
+      "engineering-feature-slice",
+      "engineering-release-regression",
+      "engineering-release-runbook"
+    ],
+    "channels": [
+      {
+        "name": "engineering"
+      }
+    ]
+  },
+  {
+    "slug": "team-inbox-follow-up",
+    "name": "Inbox follow-up",
+    "category": "support",
+    "tagline": "Find conversations that need a reply and turn recurring questions into support articles.",
+    "description": "Aroha triages the queue, Joana turns repeated questions into documentation and Nara reproduces customer reports. The team shares #inbox. Optional connections include Linear. You can set up Daily follow-up sweep (weekdays at 09:00), Weekly unanswered-questions report (Friday at 16:00). Schedules and connections stay off until you set them up.",
+    "tags": [
+      "inbox-follow-up",
+      "reply-triage"
+    ],
+    "lead": "support-reply-triage",
+    "members": [
+      "support-reply-triage",
+      "support-help-article",
+      "support-support-reproduction"
+    ],
+    "channels": [
+      {
+        "name": "inbox"
+      }
+    ]
+  },
+  {
+    "slug": "team-lead-research",
+    "name": "Lead research team",
+    "category": "sales",
+    "tagline": "Qualify accounts, draft an opening message and measure the research pipeline.",
+    "description": "Rumi checks account fit, Gil drafts messages for review and Davi tracks coverage. The team shares #lead-research. Optional connections include Web research. You can set up Daily lead list refresh (weekdays at 08:00), Weekly pipeline summary (Friday at 15:00). Schedules and connections stay off until you set them up.",
+    "tags": [
+      "lead-research",
+      "account-fit"
+    ],
+    "lead": "sales-account-fit",
+    "members": [
+      "sales-account-fit",
+      "sales-introduction-draft",
+      "sales-pipeline-coverage"
+    ],
+    "channels": [
+      {
+        "name": "lead-research"
+      }
+    ]
+  },
+  {
+    "slug": "team-marketing-campaign",
+    "name": "Marketing campaign team",
+    "category": "marketing",
+    "tagline": "Choose a campaign goal, plan the content calendar and report on the change each week.",
+    "description": "Maya sets the goal, Noah plans content, Bia checks search visibility and Tito reports progress. The team shares #marketing-campaign. Optional connections include Web research. You can set up Weekly campaign status (Monday at 09:00), Next week's content calendar (Friday at 15:00), Weekly numbers report (Monday at 08:00). Schedules and connections stay off until you set them up.",
+    "tags": [
+      "marketing-campaign",
+      "campaign-plan"
+    ],
+    "lead": "marketing-campaign-plan",
+    "members": [
+      "marketing-campaign-plan",
+      "marketing-campaign-calendar",
+      "marketing-campaign-discovery",
+      "marketing-campaign-measurement"
+    ],
+    "channels": [
+      {
+        "name": "marketing-campaign"
+      }
+    ]
+  },
+  {
+    "slug": "team-seo-growth",
+    "name": "SEO growth team",
+    "category": "marketing",
+    "tagline": "Map search intent to pages, prioritise fixes and check ranking changes each week.",
+    "description": "Kai maps queries to pages, Nina refreshes content, Tarsila reviews the docs and Pica fixes page structure and speed. The team shares #seo-growth. Optional connections include Web research, GitHub. You can set up Weekly ranking and crawl review (Monday at 08:00), Monthly content gap audit (day one of each month at 09:00). Schedules and connections stay off until you set them up.",
+    "tags": [
+      "seo-growth",
+      "query-map"
+    ],
+    "lead": "marketing-query-map",
+    "members": [
+      "marketing-query-map",
+      "marketing-page-brief",
+      "marketing-search-copy",
+      "marketing-search-interface"
+    ],
+    "channels": [
+      {
+        "name": "seo-growth"
+      }
+    ]
   }
 ]

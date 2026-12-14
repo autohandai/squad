@@ -13,19 +13,16 @@
 
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { readSkillFrontmatter } from "../skills/local.mjs";
 import { STORE_FILE as WORKFLOW_STORE_FILE, importWorkflows, removeChannelWorkflows } from "../routes/workflows.route.mjs";
 import { STORE_FILE as ROUTINES_STORE_FILE } from "../routines/store.mjs";
-import { TEAM_FILE_SUFFIX, TEAM_LIMITS, buildTeamFile, planImport, presetFileName, presetFromMember, presetRecord, slug, teamFileName, validateTeamFile } from "../../src/lib/teams.js";
+import { TEAM_LIMITS, buildTeamFile, planImport, presetFileName, presetFromMember, presetRecord, slug, teamFileName } from "../../src/lib/teams.js";
 
 export const PRESETS_FILE = "presets.json";
 export const IMPORTED_SKILLS_DIR = "skills";
-// Built-in team templates (ADR-0118): one team file each, shipped with the
-// bridge and bundled into the web app from the same folder.
-export const TEMPLATES_DIR = join("server", "teams", "templates");
 
 function safeId(value) {
   const safe = String(value || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -409,26 +406,6 @@ export async function createConnectors(ctx, plan) {
     added.push({ id: saved.id, name: saved.name });
   }
   return { added, kept };
-}
-
-// --- built-in templates -------------------------------------------------------
-
-/** The built-in team templates: `{ id, name, description, document }` each, validated. */
-export async function listTemplates(ctx) {
-  const dir = join(ctx.rootDir, TEMPLATES_DIR);
-  if (!existsSync(dir)) return [];
-  const names = (await readdir(dir)).filter((name) => name.endsWith(TEAM_FILE_SUFFIX)).sort();
-  const out = [];
-  for (const name of names) {
-    try {
-      const result = validateTeamFile(await readFile(join(dir, name), "utf8"));
-      if (!result.ok) continue;
-      out.push({ id: basename(name, TEAM_FILE_SUFFIX), name: result.document.team.name, description: result.document.team.description, document: result.document });
-    } catch {
-      // A template that cannot be read is not offered.
-    }
-  }
-  return out;
 }
 
 export { slug };

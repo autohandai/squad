@@ -30,6 +30,7 @@ export function ConversationComposer({ agents = [], channels = [], presenceFor, 
   const [open, setOpen] = useState(true);
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
+  const navigating = useRef(false);
   const wantsChannel = search.startsWith("#");
   const term = search.replace(/^[@#]/, "");
   const memberMatches = wantsChannel ? [] : available.filter(agent => !selected.includes(agent.id) && `${agent.name} ${agent.role || ""}`.toLocaleLowerCase().includes(term));
@@ -40,11 +41,20 @@ export function ConversationComposer({ agents = [], channels = [], presenceFor, 
     if (option.kind === "channel") { onOpenChannel?.(option.channel); return; }
     if (selected.length >= GROUP_CHAT_MAX_MEMBERS) return;
     setSelected(current => [...current, option.agent.id]);
-    setQuery(""); setActive(0); inputRef.current?.focus();
+    navigating.current = false;
+    setQuery(""); setActive(0); inputRef.current?.focus(); setOpen(false);
   }
   function onKey(event) {
-    if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setActive(index => Math.min(index + 1, options.length - 1)); }
-    else if (event.key === "ArrowUp") { event.preventDefault(); setActive(index => Math.max(index - 1, 0)); }
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      navigating.current = true;
+      setOpen(true);
+      setActive(index => !open ? 0 : Math.max(0, Math.min(index + (event.key === "ArrowDown" ? 1 : -1), options.length - 1)));
+    }
+    // Empty Enter opens the selected chat. Only an intentional arrow-key
+    // selection can add someone else from the unfiltered suggestions.
+    else if (event.key === "Enter" && recipients.length && !query.trim() && (!open || !navigating.current)) void start(event);
     else if (event.key === "Enter" && open && options[active]) { event.preventDefault(); choose(options[active]); }
     else if (event.key === "Backspace" && !query && selected.length) setSelected(current => current.slice(0, -1));
     else if (event.key === "Escape") setOpen(false);
@@ -104,9 +114,10 @@ export function ConversationComposer({ agents = [], channels = [], presenceFor, 
                   placeholder={recipients.length ? "Add someone" : onOpenChannel ? "@member or #channel" : "@member"}
                   value={query}
                   disabled={pending}
-                  onFocus={() => setOpen(true)}
-                  onBlur={() => setTimeout(() => setOpen(false), 120)}
-                  onChange={event => { setQuery(event.target.value); setActive(0); setOpen(true); }}
+                  onClick={() => setOpen(true)}
+                  onFocus={() => { navigating.current = false; setOpen(true); }}
+                  onBlur={event => { if (!event.relatedTarget?.closest("#recipient-options")) setOpen(false); }}
+                  onChange={event => { navigating.current = false; setQuery(event.target.value); setActive(0); setOpen(true); }}
                   onKeyDown={onKey}
                 />
               </div>

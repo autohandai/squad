@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { PairedPhones } from "./PairedPhones";
@@ -15,7 +16,7 @@ export function PairingCode({ offer, width = 300 }) {
     });
     return () => { active = false; };
   }, [offer.link, width]);
-  return <>{error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}<canvas ref={canvas} role="img" aria-label={`Private pairing code for ${offer.computerName}`} className="max-w-full" /></>;
+  return <>{error ? <SettingsNotice role="alert">{error}</SettingsNotice> : null}<canvas ref={canvas} role="img" aria-label={`Private pairing code for ${offer.computerName}`} className="max-w-full" /></>;
 }
 
 function Row({ label, id, children }) {
@@ -52,7 +53,7 @@ function RelayAddress({ relay, busy, onSave, problem = '' }) {
     {/* Not a <form>: this sits inside the routes form, and a nested submit would also save the routes. */}
     {open ? <div className="space-y-2">
       <Input aria-label="Relay address" value={value} onChange={event => setValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (value.trim()) submit(); } }} placeholder="https://relay.example.com" inputMode="url" spellCheck={false} disabled={busy} className="h-8 font-mono text-xs" />
-      {problem ? <p role="alert" data-testid="relay-problem" className="text-xs text-destructive">{problem}</p> : null}
+      {problem ? <SettingsNotice data-testid="relay-problem">{problem}</SettingsNotice> : null}
       <p className="text-xs leading-5 text-muted-foreground">Your own relay runs Squad’s API (services/squad-api). It checks your Autohand sign-in, so use only one you or your team run. Paired phones learn the new address the next time they reach this computer.</p>
       <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={busy || !value.trim()} onClick={submit}>Use this relay</Button>{relay.custom ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void onSave('').then(saved => { if (saved) setOpen(false); })}>Use Squad relay by Autohand</Button> : null}<Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button></div>
     </div> : <button type="button" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => setOpen(true)}>{relay.custom ? 'Change relay' : 'Use a different relay'}</button>}
@@ -102,7 +103,7 @@ export function ComputersSettings({ api }) {
     } catch (failure) { if (mounted.current) setError(failure.message); }
     finally { sequence.current++; editing.current = false; if (mounted.current) setBusy(false); }
   }
-  if (!status) return <><p role="status" className="text-sm text-muted-foreground">Loading computers…</p>{readError ? <p role="alert" className="mt-3 text-sm text-destructive">{readError}</p> : null}</>;
+  if (!status) return <><p role="status" className="text-sm text-muted-foreground">Loading computers…</p>{readError ? <SettingsNotice role="alert" className="mt-3">{readError}</SettingsNotice> : null}</>;
   const shown = ROUTES.filter(route => !route.optional || status.icloud?.available);
   const dirty = shown.some(route => Boolean(routes[route.key]) !== Boolean(status.config[route.key])) || endpoint !== status.config.endpoint || Number(port) !== status.config.port;
   const live = kind => (status.routes || []).find(route => route.kind === kind);
@@ -133,6 +134,6 @@ export function ComputersSettings({ api }) {
       <Switch id="phone-confirm-adds" checked={status.preferences?.confirmPhoneAdds !== false} disabled={busy} onCheckedChange={confirmPhoneAdds => change('/api/mobile/preferences', 'PUT', { confirmPhoneAdds })} />
     </div>
     <div className="py-5"><h3 className="text-sm font-medium">Paired phones</h3>{status.devices.length ? <div className="mt-2"><PairedPhones devices={status.devices} busy={busy} onDisconnect={device => change(`/api/mobile/devices/${device.id}`, 'DELETE')} /></div> : <p className="mt-2 text-xs text-muted-foreground">No phones connected yet.</p>}</div>
-    {error || readError || status.error ? <p role="alert" className="py-3 text-sm text-destructive">{error || readError || status.error}</p> : null}
+    {error || readError || status.error ? <SettingsNotice role="alert" className="py-3">{error || readError || status.error}</SettingsNotice> : null}
   </div>;
 }

@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 
@@ -94,7 +95,7 @@ export function RelaySettings({ config = {}, status = {}, onSave, onSync, copy =
         <Input id="relay-workspace" value={workspace} placeholder="team" autoComplete="off" spellCheck={false} onChange={(event) => setWorkspace(event.target.value)} className="max-w-sm" />
       </Row>
       <div className="flex items-center justify-end gap-2 py-3">
-        {error ? <p className="mr-auto text-sm text-destructive">{error}</p> : null}
+        {error ? <SettingsNotice className="mr-auto">{error}</SettingsNotice> : null}
         <Button size="sm" variant="outline" disabled={!dirty || saving} onClick={saveFields}>
           {saving ? copy.saving || "Saving…" : copy.save || "Save"}
         </Button>

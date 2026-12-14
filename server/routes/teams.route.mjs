@@ -8,7 +8,6 @@
 //                                       members the browser creates next
 //   GET    /api/teams/presets           presets offered in New member
 //   DELETE /api/teams/presets/:id       forget an imported preset
-//   GET    /api/teams/templates         the built-in team templates (ADR-0118)
 //
 // An import also creates the file's routines (paused, through the routines
 // route) and connectors (off) when `choices.routines` / `choices.connectors`
@@ -19,7 +18,7 @@
 // only ever hands back the drafts. See docs/integration/teams.md.
 
 import { TeamFileError, parseTeamUpload } from "../teams/validate.mjs";
-import { addPresets, assemblePresetExport, assembleTeamExport, createChannelsAndWorkflows, createConnectors, createRoutines, listTemplates, planTeamImport, readPresets, removePreset, writeImportedSkills } from "../teams/package.mjs";
+import { addPresets, assemblePresetExport, assembleTeamExport, createChannelsAndWorkflows, createConnectors, createRoutines, planTeamImport, readPresets, removePreset, writeImportedSkills } from "../teams/package.mjs";
 import { TEAM_LIMITS } from "../../src/lib/teams.js";
 import { channelGoalInstruction, channelGoalSystemInstruction, channelGoalProposal, CHANNEL_GOAL_LIMIT } from "../../src/lib/channel-goals.js";
 import { roleTemplates } from "../../src/lib/member-profiles.js";
@@ -178,14 +177,6 @@ export async function handle(req, res, url, ctx) {
         dropped: routineError ? [...plan.dropped, { what: "routines", reason: routineError }] : plan.dropped,
         warnings,
       });
-    } catch (error) {
-      return fail(ctx, res, error);
-    }
-  }
-
-  if (path === "/api/teams/templates" && req.method === "GET") {
-    try {
-      return ok(ctx, res, 200, { templates: await listTemplates(ctx) });
     } catch (error) {
       return fail(ctx, res, error);
     }

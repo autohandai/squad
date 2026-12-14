@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-// New team and Templates in a real browser (ADR-0118): a throwaway bridge
-// serving dist/, headless Chrome over the DevTools protocol, a seeded
-// member, then: open New team from the Squad page, type an objective, expect
-// the proposal (members, a lead, a channel, paused routines), and save a
-// screenshot; open Templates from the overflow, expect the built-in rows,
-// save a screenshot; load one, expect the detail, save a screenshot; press
+// New team in a real browser. Fill an objective, check the proposal and press
 // Add team, expect the dialog to close at once and the directory to show
 // the first member as "Preparing…" (the non-blocking path), save a
 // screenshot. Screenshots land under .codex-artifacts/lanes/team-builder/.
@@ -147,30 +142,20 @@ try {
   await cdp.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
   await waitFor(async () => !(await text()).includes("Primary objective"), "the dialog to close");
 
-  // 2. Templates from the overflow.
-  assert.ok(await clickButton("/Team actions/"), "the overflow menu beside New member");
-  await waitFor(async () => (await text()).includes("Templates…"), "the menu");
-  assert.ok(await clickButton("/^\\s*Templates…\\s*$/"), "the Templates item");
-  await waitFor(async () => { const t = await text(); return t.includes("Built-in templates") && t.includes("Engineering team") && t.includes("Inbox follow-up"); }, "the Templates dialog");
-  const list = await text();
-  for (const name of ["Marketing campaign team", "SEO growth team", "Lead research team", "Competitor watch"]) assert.ok(list.includes(name), `${name} is listed`);
-  assert.ok(/4 members · 2 routines · needs GitHub, Sentry/.test(list), "the Engineering row carries its meta line");
-  await delay(300);
-  await save("templates-dialog.png");
+  // Marketplace is the only catalogue. Private files still have their own import.
+  assert.ok(await clickButton("/Team actions/"));
+  await waitFor(async () => (await text()).includes("Marketplace"), "the team menu");
+  assert.doesNotMatch(await text(), /Templates…/);
+  await cdp.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await waitFor(async () => !await cdp.evaluate("Boolean(document.querySelector('[data-testid=open-marketplace]'))"), "the menu closes");
+  assert.ok(await clickTestId("new-team"));
+  await waitFor(async () => typeInto('[data-testid="new-team-objective"]', "Engineering team"), "objective field");
+  await waitFor(async () => (await text()).includes("Solution Architect"), "engineering proposal");
+  assert.doesNotMatch(await text(), /Start from a template/);
 
-  // 3. A template's detail.
-  const loaded = await cdp.evaluate(`(() => { const row = [...document.querySelectorAll('li')].find((el) => /Engineering team/.test(el.textContent || '')); const button = row && [...row.querySelectorAll('button')].find((el) => /Load/.test(el.textContent || '')); if (!button) return false; button.click(); return true; })()`);
-  assert.ok(loaded, "Load on the Engineering row");
-  await waitFor(async () => { const t = await text(); return t.includes("Team members") && t.includes("Atlas leads") && t.includes("What gets created") && t.includes("stays off"); }, "the template detail");
-  const detail = await text();
-  assert.ok(/existing member and their conversations stay unchanged/.test(detail), "the footer names the existing member");
-  assert.ok(/arrives paused/.test(detail), "routines are shown paused");
-  await delay(300);
-  await save("template-detail.png");
-
-  // 4. Add team is non-blocking: the dialog closes and the directory shows the preparing rows.
-  assert.ok(await clickTestId("template-add-team"), "Add team");
-  await waitFor(async () => !(await text()).includes("What gets created"), "the dialog to close at once", 5000);
+  // Add team is non-blocking: the dialog closes and the directory shows the preparing rows.
+  assert.ok(await clickTestId("new-team-add"), "Add team");
+  await waitFor(async () => !(await text()).includes("Primary objective"), "the dialog to close at once", 5000);
   await waitFor(async () => cdp.evaluate(`document.querySelectorAll('[data-testid="team-build-row"]').length >= 4`), "four preparing rows in the directory", 10000);
   const preparing = await text();
   assert.ok(/4 preparing/.test(preparing), "the summary counts them");

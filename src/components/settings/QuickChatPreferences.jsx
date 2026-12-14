@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { ownedLocalStorage } from "@/lib/owned-storage";
 import { currentOwnership } from "@/lib/ownership-client";
 import { useEffect, useState } from "react";
@@ -71,7 +72,7 @@ export function QuickChatPreferences({ api }) {
       <FieldContent><FieldTitle><label htmlFor="menu-bar-attention-dot">Show when something needs you</label></FieldTitle><FieldDescription>Adds a small dot to the Squad icon in the menu bar while a question or approval is waiting, and VoiceOver announces it. The dot goes when you answer.</FieldDescription></FieldContent>
       <Switch id="menu-bar-attention-dot" checked={settings?.menuBarAttentionDot !== false} disabled={!settings || busy} onCheckedChange={value => change("menuBarAttentionDot", value)} />
     </Field>
-    {error ? <div className="py-3 text-sm" role="alert"><p className="text-destructive">{error}</p>{!settings ? <Button variant="ghost" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry</Button> : null}</div> : null}
+    {error ? <div className="py-3 text-sm"><SettingsNotice>{error}</SettingsNotice>{!settings ? <Button variant="ghost" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry</Button> : null}</div> : null}
     {notice ? <p className="py-3 text-sm text-muted-foreground" role="status">{notice}</p> : null}
     <p className="py-4 text-xs text-muted-foreground">Menu bar behavior is available in the macOS desktop app. Preferences are saved on this computer.</p>
   </FieldGroup>;

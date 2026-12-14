@@ -13,7 +13,11 @@ installs are counted and traceable from a website click to the install.
 Decisions and their evidence are in
 [ADR-0246](../adrs/ADR-0246-agent-marketplace.md) and
 [ADR-0253](../adrs/ADR-0253-marketplace-teams-featured-and-install-analytics.md).
-This page is the contract.
+[ADR-0339](../adrs/ADR-0339-one-team-catalogue.md) covers the move from
+the built-in team catalogue to Marketplace. The `marketplace-seeds/crew.json`
+specialists are also individually installable. The matching teams refer to
+their slugs in `teams.json`. Schedules and suggested connections are setup
+notes in the description.
 
 ## Parts
 
@@ -298,7 +302,14 @@ secret, deploy a2c68db (version 2fe2e5c2), 19 seed batches. Checked:
 its `contentHash`; the admin list answers with the token and an actor.
 The CI deploy job now passes the marketplace database and email sending.
 
-The steps, for a fresh account:
+On 14 Dec 2026 the current `MARKETPLACE` binding was missing migration
+0003. Category counts worked while home and listing reads returned 500.
+After applying 0003 and adding the six teams and 21 specialists, home
+returned 371 agents and 27 teams. Public detail hashes matched all 27 new
+seeds. For future changes resolve `SQUAD_DATABASE_ID` against the active
+binding. Historical identifiers above describe the original rollout.
+
+For a fresh account, follow these steps.
 
 Squad API (`services/squad-api`, Cloudflare account that owns `autohand.ai`):
 
@@ -322,10 +333,10 @@ Squad API (`services/squad-api`, Cloudflare account that owns `autohand.ai`):
 6. Seed the agents, teams and featured order (idempotent; `createdAt` is the time you run it):
    `node scripts/marketplace-seed.mjs --batches .cloudflare/marketplace-seed`, then
    for each file `node_modules/.bin/cf d1 query <id> --batch @<file>`.
-   Check: `curl -s https://squad.autohand.ai/v1/marketplace/categories` reports
-   `total: 350`, `teams: 21`, and per category 20 plus the counts in
-   `marketplace-seeds/additions-2026-11.json`; `/v1/marketplace/featured`
-   lists the eight seeded featured listings.
+   For an existing catalogue with the earlier seeds, use `--crew-only`
+   to create just the batch for the former built-ins. Check
+   `/v1/marketplace/home?per=6` and `/v1/marketplace/agents?kind=team&limit=50`.
+   A fresh seed has 371 agents, 27 teams and eight featured listings.
 7. Smoke: `GET /v1/marketplace/agents?q=payroll`, one `/template` whose
    `contentHash` matches the listing, and an admin call with the token and
    `X-Marketplace-Admin` that returns `agents`.

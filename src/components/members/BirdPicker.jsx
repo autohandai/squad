@@ -8,7 +8,7 @@ import { BIRDS, birdAvatarSrc, birdById, birdFromAvatar, searchBirds } from "@/l
 import { birdFaceSvg } from "@/lib/bird-faces";
 import { cn } from "@/lib/utils";
 
-// The bird picker (ADR-0243): 300 birds, searchable by name, the current bird
+// The bird picker (ADR-0243): 306 birds, searchable by name, the current bird
 // first, never grouped by country. One keyboard stop (roving focus: arrows,
 // Home/End, Enter), fixed 48px cells so the grid never reflows while faces
 // arrive, and faces drawn only once their cell scrolls near view.

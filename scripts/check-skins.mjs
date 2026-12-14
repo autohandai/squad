@@ -37,8 +37,8 @@ const tokenBlock = app.slice(app.indexOf("const THEME_TOKEN_NAMES = ["), app.ind
 const TOKEN_NAMES = [...tokenBlock.matchAll(/"([a-z0-9-]+)"/g)].map((match) => match[1]);
 assert.ok(TOKEN_NAMES.length >= 20, `found ${TOKEN_NAMES.length} theme tokens`);
 
-assert.equal(SKINS.length, 8, 'the three existing skins and five new designs are available');
-for (const id of ['paper', 'slate', 'grove', 'blueprint', 'ember']) assert.ok(isSkinId(id), `new skin ${id} is selectable`);
+assert.equal(SKINS.length, 9, 'Sketch joins the eight saved skin choices');
+for (const id of ['paper', 'slate', 'grove', 'blueprint', 'ember', 'sketch']) assert.ok(isSkinId(id), `new skin ${id} is selectable`);
 assert.equal(SKINS[0].id, DEFAULT_SKIN_ID, "the default skin is first, so it is what a new install lands on");
 assert.equal(new Set(SKINS.map((skin) => skin.id)).size, SKINS.length, "skin ids are unique");
 
@@ -164,19 +164,21 @@ assert.equal(new Set(roster10).size, 10, `ten unknown-role members get ten birds
 assert.ok(roster10.every(src => BIRDS.find(bird => bird.id === birdFromAvatar(src))?.region === "nz"), "the first ten members get New Zealand birds");
 assert.equal(BIRDS.find(bird => bird.id === birdFromAvatar(birdAvatarForRole("", "Generalist", "eleventh", roster10))).region, "br", "the eleventh gets the next bird in cast order");
 
-// 300 birds (ADR-0243): the 26 drawn faces unchanged, 274 composed from one
+// 306 birds (ADR-0243): the 26 drawn faces unchanged, 280 composed from one
 // line per species, no country grouping. Assignment still hashes over the
 // ten New Zealand birds, so no member's bird moved when the cast grew.
-assert.equal(BIRDS.length, 300, "the cast has 300 birds");
-assert.equal(COMPOSED_BIRDS.length, 274, "274 composed birds");
+assert.equal(BIRDS.length, 306, "the cast has 306 birds");
+assert.equal(COMPOSED_BIRDS.length, 280, "280 composed birds");
 assert.deepEqual(BIRDS.filter(bird => bird.region === "nz").map(bird => bird.id), ["kiwi", "tui", "kea", "kereru", "pukeko", "ruru", "fantail", "takahe", "kakapo", "kotare"]);
 assert.ok(BIRD_IDS.every(id => /^[a-z]+$/.test(id)), "bird ids are lowercase letters (birdFromAvatar reads them from the URL)");
-assert.equal(new Set(BIRD_IDS).size, 300, "bird ids are unique");
+assert.equal(new Set(BIRD_IDS).size, 306, "bird ids are unique");
 for (const id of BIRD_IDS) assert.equal(birdFromAvatar(`/avatars/birds/${id}.webp`), id, `${id} round-trips through its URL`);
 assert.equal(createHash("sha256").update(BIRD_IDS.slice(0, 26).map(id => birdFaceSvg(id, { drawn: true })).join("")).digest("hex"), "4cd1225793251d32a69a04d768cf563062a45a01d08a9eec0dcb0d2f37f0cfb9", "the 26 drawn faces are byte-identical to ADR-0241's");
 assert.deepEqual(searchBirds("tui").map(bird => bird.id), ["tui"]);
 assert.ok(searchBirds("owl").every(bird => !["peafowl", "guineafowl"].includes(bird.id)) && searchBirds("owl").some(bird => bird.id === "barnowl"), "search matches the start of a word");
 assert.ok(searchBirds("silvereye").some(bird => bird.id === "silvereye") && searchBirds("kingfisher").some(bird => bird.id === "kotare"), "search knows English names for Māori and Portuguese labels");
+assert.equal(searchBirds("saíra")[0]?.id, "sairasetecores");
+assert.equal(searchBirds("Brazilian tanager")[0]?.label, "Tiê-sangue");
 assert.equal(birdById("TUI")?.label, "Tūī");
 // Distinct by eye, not only by markup: two composed birds with the same head,
 // beak, crest and marks must differ clearly in some colour.
@@ -238,7 +240,7 @@ assert.ok(blobSvg({ shape: "circle" }).includes('aria-hidden="true"'), "an unnam
 // pooled in the corners. DESIGN.md asks for 4-8px and names bulbous corners
 // explicitly.
 const WINDOW_FRAME_RADIUS_PX = 12;
-const SKIN_INSET_PX = { default: 0, soft: 4, grut: 0, paper: 0, slate: 0, grove: 0, blueprint: 0, ember: 0 };
+const SKIN_INSET_PX = { default: 0, soft: 4, grut: 0, paper: 0, slate: 0, grove: 0, blueprint: 0, sketch: 0, ember: 0 };
 const css = readFileSync("src/styles.css", "utf8");
 for (const skin of SKINS) {
   // The PANEL radius, not --radius. They are two jobs: --radius is the skin's
@@ -315,8 +317,13 @@ for (const bird of BIRD_IDS) {
 for (const style of ["flat", "3d", "clay"]) {
   for (const bird of BIRD_IDS) {
     const face = birdFaceSvg(bird, { style });
-    if (INSTALLED_ART[style].includes(bird)) assert.ok(face.includes(`<image href="${paintedAvatarSrc(bird, style, 256)}"`), `${bird} ${style} shows its painted picture`);
-    else assert.ok(!face.includes("<image"), `${bird} ${style} keeps its drawn face`);
+    if (INSTALLED_ART[style].includes(bird)) {
+      assert.ok(face.includes(`<image href="${paintedAvatarSrc(bird, style, 256)}"`), `${bird} ${style} shows its painted picture`);
+      for (const size of [256, 512]) {
+        assert.ok(existsSync(`public${paintedAvatarSrc(bird, style, size)}`), `${bird} ${style} has a ${size}px asset`);
+      }
+      if (style === "flat") assert.ok(existsSync(`assets/birds-svg/${bird}.svg`), `${bird} has a Marketplace export`);
+    } else assert.ok(!face.includes("<image"), `${bird} ${style} keeps its drawn face`);
   }
 }
 console.log(`check-skins: avatar styles ok (${AVATAR_STYLES.length} styles x ${BIRD_IDS.length} birds)`);

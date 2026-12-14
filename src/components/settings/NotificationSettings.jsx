@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BellRing } from "lucide-react";
 
@@ -101,7 +102,7 @@ export function NotificationSettings({ settings, channels = [], onChannelChange,
               <FieldDescription role="status" aria-live="polite">
                 {permissionState.busy ? permissionState.requesting ? "Waiting for macOS permission…" : "Checking macOS permission…" : permissionState.value === "granted" ? "Allowed by macOS. Banner display follows System Settings and Focus mode." : permissionState.value === "denied" ? "Notifications are off for Autohand Squad. Allow them in System Settings." : permissionState.value === "not-determined" ? "Allow Autohand Squad to show notifications on this Mac." : "macOS notification permission could not be confirmed."}
               </FieldDescription>
-              {permissionState.error ? <p className="text-xs text-destructive" role="alert">{permissionState.error}</p> : null}
+              {permissionState.error ? <SettingsNotice role="alert">{permissionState.error}</SettingsNotice> : null}
             </FieldContent>
             {permissionState.value === "not-determined" ? <Button type="button" variant="ghost" size="sm" disabled={permissionState.busy || testState.busy} onClick={() => refreshPermission(true)}>{permissionState.requesting ? "Waiting for permission…" : "Enable notifications"}</Button>
               : permissionState.value === "denied" ? <Button type="button" variant="ghost" size="sm" disabled={permissionState.busy || testState.busy} onClick={openSystemSettings}>Open System Settings</Button>
@@ -126,8 +127,10 @@ export function NotificationSettings({ settings, channels = [], onChannelChange,
           <BellRing data-icon="inline-start" />
           {testState.busy ? "Submitting notification…" : copy.sendTestNotification || "Send test notification"}
         </Button>
-        {testState.message ? (
-          <span role="status" className={testState.failed ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+        {testState.failed && testState.message ? (
+          <SettingsNotice role="status">{testState.message}</SettingsNotice>
+        ) : testState.message ? (
+          <span role="status" className="text-xs text-muted-foreground">
             {testState.message}
           </span>
         ) : null}
@@ -155,7 +158,7 @@ export function NotificationSettings({ settings, channels = [], onChannelChange,
         })}
         <p className="pt-3 text-xs text-muted-foreground">Hidden channels remain available under Hidden channels in the sidebar.</p>
       </div> : null}
-      {saveError ? <div className="mt-3 flex items-center gap-2"><p role="alert" className="text-xs text-destructive">{saveError}</p><Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => { if (retry.current) void save(retry.current); }}>Retry save</Button></div> : null}
+      {saveError ? <div className="mt-3 flex items-center gap-2"><SettingsNotice role="alert">{saveError}</SettingsNotice><Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => { if (retry.current) void save(retry.current); }}>Retry save</Button></div> : null}
     </div>
   );
 }

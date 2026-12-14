@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { ArrowDownToLine, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -63,9 +64,9 @@ export function UpdatesSettings({
         </p>
         <UpdateProgress operation={visibleOperation} bar={false} />
         {view.failure ? (
-          <p role="alert" className="text-sm text-destructive" data-selectable>
+          <SettingsNotice data-selectable>
             {view.failure}
-          </p>
+          </SettingsNotice>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
           {ready ? (

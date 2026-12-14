@@ -33,6 +33,8 @@ require('fs').appendFileSync(process.env.VOICE_LOG || '/dev/null', 'run ' + comm
 if (command === 'status') { emit({ modelReady: true, engine: 'autohand-voice' }); process.exit(0); }
 if (command === 'listen') {
   emit({ event: 'listening' });
+  let sample = 0;
+  setInterval(() => emit({ event: 'level', value: ++sample % 2 ? 0.2 : 0.8 }), 50);
   let buffer = '';
   process.stdin.on('data', chunk => {
     buffer += chunk; require('fs').appendFileSync(process.env.VOICE_LOG || '/dev/null', 'stdin ' + chunk);
@@ -63,11 +65,22 @@ try {
   await until(() => browser.evaluate(`${mic('Dictate')}?.dataset.dictationEngine === 'parakeet'`), 'the composer is using on-device voice');
   await browser.evaluate(`${mic('Dictate')}.click()`);
   await until(() => browser.evaluate(`!!${mic('Stop dictation')}`), 'the mic is listening');
-  // Give the button time to settle in "listening" before stopping.
-  await new Promise(resolve => setTimeout(resolve, 800));
+  await until(() => browser.evaluate(`new Set([...document.querySelectorAll('[data-testid=voice-waveform] span')].map(n=>n.style.height)).size>=3`), 'the live bars follow the helper levels');
+  await until(() => browser.evaluate(`document.querySelector('[data-recording] time')?.textContent === '0:01'`), 'elapsed time is visible');
+  assert.equal(await browser.evaluate("document.querySelector('textarea').readOnly"), true, "the recording keeps the draft safe");
+  await browser.screenshot('.codex-artifacts/dictation/listening.png');
+  await browser.evaluate(`${mic('Cancel dictation')}.click()`);
+  await until(async () => (await log()).includes("stdin cancel"), 'cancel reaches only our helper');
+  await browser.fill("textarea", "Typed first.");
+  await browser.evaluate(`${mic('Dictate')}.click()`);
+  await until(() => browser.evaluate(`!!${mic('Stop dictation')}`), 'can start a second recording');
   await browser.evaluate(`${mic('Stop dictation')}.click()`);
-  await until(() => browser.evaluate("[...document.querySelectorAll('textarea')].some(area => area.value.includes('Summarise the open pull requests.'))"), 'the words land in the composer', 20000);
+  await until(() => browser.evaluate("[...document.querySelectorAll('textarea')].some(area => area.value === 'Typed first. Summarise the open pull requests.')"), 'the words land in the composer', 20000);
   assert.equal(await browser.evaluate("document.body.innerText.includes('Dictation is not listening')"), false, 'no "not listening" error');
+  await browser.evaluate(`${mic('Dictate')}.click()`);
+  await until(() => browser.evaluate(`!!${mic('Stop dictation')}`), 'another recording can start');
+  await browser.navigate(`${bridge.origin}/settings/appearance`);
+  await until(async () => (await log()).split("stdin cancel").length === 3, 'leaving the page releases the microphone');
   console.log('PASS dictation: Dictate, then Stop dictation, puts the transcribed words in the composer.');
 } finally {
   await browser?.close();

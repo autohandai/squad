@@ -1,4 +1,4 @@
-// The agent marketplace (ADR-0246) in workerd with real D1: the 200 seeds,
+// The agent marketplace (ADR-0246) in workerd with real D1: the complete seed catalogue,
 // public browsing and caching, verified templates, publishing with
 // idempotency, versions and team authority, reports, admin moderation and
 // the audit trail. Only the Autohand identity provider is a fixture.
@@ -8,9 +8,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { contentHash, newAttributionId, validateAgentTemplate, validateTeamTemplate } from "../../../src/lib/marketplace.js";
-import { readTeamSeeds } from "../scripts/marketplace-seed.mjs";
+import { allSeedStatements, readCrewSeeds, readTeamSeeds } from "../scripts/marketplace-seed.mjs";
 import { installsLabel } from "../src/marketplace.js";
-import { allSeedStatements } from "../scripts/marketplace-seed.mjs";
 
 let runtime: Miniflare; let alice = ""; let bob = ""; let carol = "";
 const ADMIN = "fixture-marketplace-admin-credential-0123456789";
@@ -72,14 +71,16 @@ before(async () => {
 after(async () => { await runtime?.dispose(); });
 
 const additions = JSON.parse(await readFile("marketplace-seeds/additions-2026-11.json", "utf8")) as { counts: Record<string, number>; total: number };
-const AGENTS = 200 + additions.total;
+const crew: { category: string }[] = await readCrewSeeds();
+const AGENTS = 200 + additions.total + crew.length;
+const categorySize = (id: string) => 20 + additions.counts[id] + crew.filter(agent => agent.category === id).length;
 
-test("the Autohand seed agents (200 plus the 2026-11 additions) are browsable by category, creator and search, with stable pagination", async () => {
+test("all Autohand seed agents and team specialists are browsable by category, creator and search, with stable pagination", async () => {
   const categories = await call("/v1/marketplace/categories");
   assert.equal(categories.json.data.total, AGENTS);
   assert.equal(categories.json.data.autohand, AGENTS);
   assert.equal(categories.json.data.teams, (await readTeamSeeds()).length);
-  for (const category of categories.json.data.categories) assert.equal(category.count, 20 + additions.counts[category.id], category.id);
+  for (const category of categories.json.data.categories) assert.equal(category.count, categorySize(category.id), category.id);
   const seen = new Set<string>(); let cursor = ""; let pages = 0;
   do {
     const page = await call(`/v1/marketplace/agents?limit=37${cursor ? `&cursor=${cursor}` : ""}`);
@@ -91,7 +92,7 @@ test("the Autohand seed agents (200 plus the 2026-11 additions) are browsable by
   const first = (await call("/v1/marketplace/agents?limit=1")).json.data.agents[0];
   assert.deepEqual(Object.keys(first.creator), ["kind", "name"]);
   assert.equal(first.creator.name, "Autohand Squad team"); assert.equal(first.createdAt, "2026-11-17T09:00:00.000Z");
-  assert.equal((await call("/v1/marketplace/agents?category=finance&limit=50")).json.data.total, 20 + additions.counts.finance);
+  assert.equal((await call("/v1/marketplace/agents?category=finance&limit=50")).json.data.total, categorySize("finance"));
   assert.equal((await call("/v1/marketplace/agents?q=autohand%20squad%20team")).json.data.total, AGENTS);
   assert.equal((await call("/v1/marketplace/agents?q=autohand%20squad%20team&kind=all")).json.data.total, AGENTS + (await readTeamSeeds()).length);
   // Public rows carry a coarse installs label, never exact counters.

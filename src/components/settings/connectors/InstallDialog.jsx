@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useMemo, useState } from "react";
 import { Check, ExternalLink, Eye, EyeOff } from "lucide-react";
 
@@ -156,13 +157,13 @@ export function InstallDialog({ api, entry, open, onOpenChange, onInstalled, goo
             ) : null}
             {chosen ? <p className="text-sm leading-6 text-muted-foreground">{optionSentence(chosen, entry.title)}</p> : null}
             {chosen?.preview ? <code className="block overflow-x-auto rounded-md border border-border/70 px-2.5 py-1.5 font-mono text-xs leading-5 whitespace-pre-wrap break-all text-muted-foreground" data-testid="install-command-preview">{chosen.preview}</code> : null}
-            {chosen?.blocked ? <p className="text-sm leading-6 text-destructive">{chosen.blocked}</p> : null}
+            {chosen?.blocked ? <SettingsNotice>{chosen.blocked}</SettingsNotice> : null}
             {chosen && !chosen.available && chosen.needs && !chosen.blocked && chosen.kind !== "google" ? (
-              <p className="text-sm leading-6 text-destructive">
+              <SettingsNotice>
                 {chosen.needs} isn't installed on this computer.{" "}
                 {RUNTIME_HELP[chosen.needs] ? <a className="underline underline-offset-2" href={RUNTIME_HELP[chosen.needs]} target="_blank" rel="noreferrer noopener">How to install it</a> : null}
                 {entry.options.some((candidate) => candidate.available && candidate.id !== option) ? " Or choose another way to run it." : ""}
-              </p>
+              </SettingsNotice>
             ) : null}
             {needsGoogleClient ? (
               <div className="space-y-3 border-t border-border/65 pt-4">
@@ -205,11 +206,10 @@ export function InstallDialog({ api, entry, open, onOpenChange, onInstalled, goo
           </div>
         ) : null}
         {phase === "error" ? (
-          <div className="space-y-1" role="alert">
-            <p className="text-sm font-medium">{entry.title} isn't ready yet</p>
-            <p className="text-sm leading-6 text-destructive">{error}</p>
-            {connectorId ? <p className="text-xs leading-5 text-muted-foreground">It's saved and switched off. Fix it from its row in Connectors.</p> : null}
-          </div>
+          <SettingsNotice title={`${entry.title} isn't ready yet`}>
+            {error}
+            {connectorId ? <p className="mt-1 text-xs leading-5">It's saved and switched off. Fix it from its row in Connectors.</p> : null}
+          </SettingsNotice>
         ) : null}
 
         <DialogFooter>

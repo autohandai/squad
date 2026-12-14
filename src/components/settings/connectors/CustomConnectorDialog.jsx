@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 import { Lock, LockOpen, Plus, X } from "lucide-react";
 
@@ -7,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 
 const SECRET_NAME = /(token|secret|key|password|passwd|auth|bearer|credential|cookie|session)/i;
 
@@ -177,8 +177,10 @@ export function CustomConnectorDialog({ api, open, onOpenChange, connector = nul
               <span className="block text-xs leading-5 text-muted-foreground">The "mcpServers" block most servers show for Claude, Cursor or VS Code. Values whose names look like keys are sealed on this computer. Each server is checked and turned on if it works.</span>
             </label>
           ) : null}
-          {sentence ? <p className={cn("text-sm leading-6", sentence.tone === "error" ? "text-destructive" : "text-muted-foreground")} role="status" data-testid="custom-connector-check">{sentence.text}</p> : null}
-          {error ? <p className="text-sm leading-6 text-destructive" role="alert">{error}</p> : null}
+          {sentence?.tone === "error"
+            ? <SettingsNotice role="status" data-testid="custom-connector-check">{sentence.text}</SettingsNotice>
+            : sentence ? <p className="text-sm leading-6 text-muted-foreground" role="status" data-testid="custom-connector-check">{sentence.text}</p> : null}
+          {error ? <SettingsNotice role="alert">{error}</SettingsNotice> : null}
         </form>
         <DialogFooter className="gap-2">
           <Button type="button" variant="ghost" disabled={Boolean(busy)} onClick={() => onOpenChange(false)}>Cancel</Button>

@@ -1,3 +1,4 @@
+import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { useEffect, useState } from "react";
 import { Check, ExternalLink, RefreshCw } from "lucide-react";
 
@@ -106,9 +107,9 @@ export function RemoteAccessSettings({ status = {}, onConnect, onDisconnect, onU
       </Row>
 
       <div className="flex items-center justify-between gap-6 py-4">
-        <p className={cn("min-w-0 text-sm leading-6", status?.error ? "text-destructive" : "text-muted-foreground")} data-testid="remote-access-sentence">
-          {error || sentence}
-        </p>
+        {error || status?.error
+          ? <SettingsNotice data-testid="remote-access-sentence">{error || sentence}</SettingsNotice>
+          : <p className="min-w-0 text-sm leading-6 text-muted-foreground" data-testid="remote-access-sentence">{sentence}</p>}
         {status?.configured ? (
           <Button size="sm" variant="ghost" disabled={busy === "disconnect"} onClick={() => run("disconnect", onDisconnect)}>
             {copy.disconnect || "Disconnect"}

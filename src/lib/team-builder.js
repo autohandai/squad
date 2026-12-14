@@ -381,54 +381,6 @@ export function teamDocumentFromProposal(proposal, { roleTemplates = [], app = "
   };
 }
 
-// --- templates --------------------------------------------------------------
-
-/** One line of meta for a template row: "4 members · 2 routines · needs GitHub". */
-export function templateMeta(document) {
-  const members = document?.members?.length || 0;
-  const routines = document?.routines?.length || 0;
-  const parts = [`${members} ${members === 1 ? "member" : "members"}`];
-  if (routines) parts.push(`${routines} ${routines === 1 ? "routine" : "routines"}`);
-  const needs = (document?.connectors || []).map((connector) => connector.name).filter(Boolean);
-  if (needs.length) parts.push(`needs ${needs.join(", ")}`);
-  return parts.join(" · ");
-}
-
-/** The chips under a template's title: who leads, what it creates, what stays off. */
-export function templateFacts(document) {
-  const facts = [];
-  if (document?.team?.lead) facts.push(`${document.team.lead} leads`);
-  const channels = document?.channels?.length || 0;
-  if (channels) facts.push(`${channels} ${channels === 1 ? "channel" : "channels"}`);
-  const routines = document?.routines?.length || 0;
-  if (routines) facts.push(`${routines} paused ${routines === 1 ? "routine" : "routines"}`);
-  const connectors = document?.connectors?.length || 0;
-  if (connectors) facts.push(`${connectors} ${connectors === 1 ? "connection" : "connections"} off`);
-  const skills = document?.skills?.length || 0;
-  if (skills) facts.push(`${skills} ${skills === 1 ? "skill" : "skills"}`);
-  return facts;
-}
-
-/** Template rows that match a search, by name, purpose, member role or connector. */
-export function filterTemplates(templates = [], query = "") {
-  const needle = clean(query, 80).toLowerCase();
-  if (!needle) return templates;
-  return templates.filter((template) => {
-    const document = template.document || {};
-    const haystack = [
-      template.name,
-      document.team?.name,
-      document.team?.description,
-      ...(document.members || []).map((member) => `${member.name} ${member.role}`),
-      ...(document.connectors || []).map((connector) => connector.name),
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(needle);
-  });
-}
-
 // --- the build record ---------------------------------------------------------
 
 export const BUILD_MEMBER_STATUSES = Object.freeze(["preparing", "ready", "failed", "interrupted"]);
@@ -528,7 +480,7 @@ export function buildFinishedEvent(build) {
 export function buildMemberDraft(member, name, { trusted = false } = {}) {
   const draft = memberDraftFromRecord(member, name);
   if (trusted) {
-    // The app's own proposals and built-in templates switch their catalog
+    // The app's own proposals switch their catalog
     // skills on, like a role picked in New member.
     draft.skills = [...member.skills];
     draft.importedSkills = [];

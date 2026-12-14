@@ -14,5 +14,6 @@ let package = Package(
     ],
     targets: [
         .executableTarget(name: "squad-voice", dependencies: [.product(name: "AutohandVoiceCore", package: "voice")], path: "Sources/SquadVoice"),
+        .testTarget(name: "SquadVoiceTests", dependencies: ["squad-voice"]),
     ]
 )

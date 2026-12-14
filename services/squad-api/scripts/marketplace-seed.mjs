@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The marketplace's Autohand Squad team agents and teams (ADR-0246,
 // ADR-0253): marketplace-seeds/agents.json (the first 200), agents-more/*.json
-// (added per category on 2026-11-17), teams.json (team templates built from
+// (added per category on 2026-11-17), crew.json (the specialists from the
+// former built-ins, ADR-0339), teams.json (team templates built from
 // those agents) and featured.json (the initial featured order), to rows in
 // the squad-db database.
 //
@@ -36,7 +37,13 @@ export async function readSeeds(path = join(seedsDir, "agents.json")) {
   files.sort((a, b) => CATEGORY_IDS.indexOf(a.replace(/\.json$/, "")) - CATEGORY_IDS.indexOf(b.replace(/\.json$/, "")) || a.localeCompare(b));
   const rest = [];
   for (const name of files) rest.push(...JSON.parse(await readFile(join(more, name), "utf8")));
-  return [...first, ...rest];
+  return [...first, ...rest, ...await readCrewSeeds(dirname(path))];
+}
+
+/** Roles from the six original built-in teams, outside the November draw. */
+export async function readCrewSeeds(directory = seedsDir) {
+  try { return JSON.parse(await readFile(join(directory, 'crew.json'), 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
 }
 
 export async function readTeamSeeds(path = join(seedsDir, "teams.json")) {
@@ -172,9 +179,17 @@ export function seedSql(statements) {
   }).join("\n") + "\n";
 }
 
+/** Add the six former built-ins without touching featured order or existing listings. */
+export async function crewTemplates() {
+  const agents = await readCrewSeeds();
+  const slugs = new Set(agents.map(agent => agent.slug));
+  const teams = (await readTeamSeeds()).filter(team => slugs.has(team.lead));
+  return { templates: [...await seedTemplates(agents), ...await teamTemplates(teams, agents)], featured: [] };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const { templates, featured } = await allSeedTemplates();
+  const { templates, featured } = await (args.includes("--crew-only") ? crewTemplates() : allSeedTemplates());
   const counts = {};
   for (const t of templates) if (t.kind === "agent") counts[t.listing.category] = (counts[t.listing.category] || 0) + 1;
   const agents = templates.filter((t) => t.kind === "agent");

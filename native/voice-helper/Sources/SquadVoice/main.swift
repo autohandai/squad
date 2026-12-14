@@ -7,8 +7,8 @@
 //
 //   squad-voice status            → {"modelReady":bool,"modelDirectory":"…"}
 //   squad-voice prepare           → {"event":"progress","fraction":0.42} … {"event":"ready"}
-//   squad-voice listen            → {"event":"listening"}; then on a line "stop"
-//                                   on stdin → {"event":"text","text":"…"}
+//   squad-voice listen            → {"event":"listening"} then {"event":"level","value":0.42}
+//                                   "stop" on stdin → {"event":"text","text":"…"}
 //                                   ("cancel" ends with {"event":"cancelled"})
 //   squad-voice transcribe <file> → {"event":"text","text":"…"}
 //
@@ -75,11 +75,23 @@ func listen() async {
     guard format.sampleRate > 0, format.channelCount > 0 else { fail("no_microphone", "No microphone is available.") }
     let recording = FileManager.default.temporaryDirectory.appendingPathComponent("squad-voice-\(UUID().uuidString).caf")
     defer { try? FileManager.default.removeItem(at: recording) }
-    let file: AVAudioFile
-    do { file = try AVAudioFile(forWriting: recording, settings: format.settings) } catch { fail("record", "Recording could not start: \(error.localizedDescription)") }
-    input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in try? file.write(from: buffer) }
-    do { try engine.start() } catch { fail("record", "The microphone could not start: \(error.localizedDescription)") }
+    let writer: Recording
+    do { writer = try Recording(url: recording, format: format) }
+    catch { fail("record", "Recording could not start: \(error.localizedDescription)") }
+    input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in writer.append(buffer) }
+    do { try engine.start() } catch {
+        input.removeTap(onBus: 0)
+        _ = writer.finish()
+        try? FileManager.default.removeItem(at: recording)
+        fail("record", "The microphone could not start: \(error.localizedDescription)")
+    }
     emit(["event": "listening"])
+    let meter = Task.detached {
+        while !Task.isCancelled {
+            do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
+            emit(["event": "level", "value": writer.takeLevel()])
+        }
+    }
 
     let command: String = await withCheckedContinuation { continuation in
         let once = Once()
@@ -90,12 +102,17 @@ func listen() async {
     }
     input.removeTap(onBus: 0)
     engine.stop()
+    meter.cancel()
+    await meter.value
+    let writeError = writer.finish()
     if command == "cancel" { emit(["event": "cancelled"]); return }
     do {
+        if let writeError { throw writeError }
         _ = await warm.value
         let text = try await transcribe(recording)
         emit(["event": "text", "text": text])
     } catch {
+        try? FileManager.default.removeItem(at: recording)
         fail("transcribe", "Transcription failed: \(error.localizedDescription)")
     }
 }

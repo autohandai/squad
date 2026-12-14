@@ -84,6 +84,7 @@ try {
   const mode = async () => (await bridge.api('/api/channels')).data.agentChannelAccess[eva.id]?.agent?.permissions?.permissionMode;
   await browser.evaluate("[...document.querySelectorAll('[data-testid=member-permissions-popover] [role=radio]')].find(item => item.innerText.startsWith('Play it safe')).click()");
   await until(async () => (await mode()) === 'restricted', 'Play it safe reaches the bridge as restricted');
+  await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=member-permissions-popover] [role=radio]')].find(item => item.innerText.startsWith('Play it safe'))?.getAttribute('aria-checked') === 'true'`), 'Play it safe is selected in the UI');
   await browser.evaluate("[...document.querySelectorAll('[data-testid=member-permissions-popover] [role=radio]')].find(item => item.innerText.startsWith('Ask me first')).click()");
   await until(async () => (await mode()) === 'interactive', 'Ask me first returns it to interactive');
 

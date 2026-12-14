@@ -1,28 +1,17 @@
 #!/usr/bin/env node
-// Teams from an objective and from templates (ADR-0118).
-//
-// Pure checks first: the proposal builder (an objective becomes three to
-// five members with names, roles, skills, a lead, a channel and paused
-// routines; names never collide with the squad; the proposal is a valid
-// team file), the format's routines and connectors, every built-in template
-// file, and the build record a reload resumes. Then a real bridge in an
-// isolated state directory: the templates route lists the files, an import
-// of one creates the channel, paused routines and switched-off connectors
-// without a single secret, and a team.built event lands in the feed.
+// Build from an objective and verify private file import, including paused routines.
 
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 
 import { roleTemplates } from "../src/lib/member-profiles.js";
-import { TEAM_FILE_SUFFIX, buildTeamFile, planImport, validateTeamFile } from "../src/lib/teams.js";
+import { buildTeamFile, planImport, validateTeamFile } from "../src/lib/teams.js";
 import {
   PROPOSAL_MEMBER_RANGE,
   buildFinishedEvent,
   buildMemberDraft,
   buildProgress,
   createTeamBuild,
-  filterTemplates,
   kitForObjective,
   patchBuildMember,
   pendingBuildMembers,
@@ -31,15 +20,14 @@ import {
   resumeBuilds,
   teamDocumentFromProposal,
   teamNameFromObjective,
-  templateFacts,
-  templateMeta,
   updateProposal,
 } from "../src/lib/team-builder.js";
 import { NOTIFICATION_EVENTS, notificationFor, settingKeyFor } from "../server/notify/policy.mjs";
 import { startBridge } from "./lib/reliability-browser.mjs";
 
-const root = resolve(new URL("..", import.meta.url).pathname);
-const templatesDir = join(root, "server", "teams", "templates");
+const engineeringFile = new URL("./fixtures/import-engineering.squad-team.json", import.meta.url);
+const engineeringSample = validateTeamFile(await readFile(engineeringFile, "utf8"));
+assert.ok(engineeringSample.ok);
 
 // ---------------------------------------------------------------------------
 // A team from an objective
@@ -164,46 +152,10 @@ const templatesDir = join(root, "server", "teams", "templates");
 }
 
 // ---------------------------------------------------------------------------
-// The built-in templates
-
-const templateFiles = (await readdir(templatesDir)).filter((name) => name.endsWith(TEAM_FILE_SUFFIX)).sort();
-const templates = [];
-{
-  assert.ok(templateFiles.length >= 6, `six or more templates ship (${templateFiles.length})`);
-  for (const file of templateFiles) {
-    const result = validateTeamFile(await readFile(join(templatesDir, file), "utf8"));
-    assert.equal(result.ok, true, `${file}: ${result.error}`);
-    assert.equal(result.warnings.length, 0, `${file} carries nothing that looks like a secret`);
-    const { document } = result;
-    assert.ok(document.team.description, `${file} says what it is for`);
-    assert.ok(document.members.length >= 3, `${file} has a team`);
-    assert.ok(document.members.some((member) => member.name === document.team.lead), `${file} names a lead who is a member`);
-    assert.equal(document.channels.length, 1, `${file} has one channel`);
-    assert.equal(document.channels[0].members.length, document.members.length, `${file}: everyone is in the channel`);
-    assert.ok(document.routines.length >= 1, `${file} has routines`);
-    for (const member of document.members) {
-      assert.ok(member.instructions.length > 80, `${file}: ${member.name} has instructions`);
-      assert.ok(member.skills.length, `${file}: ${member.name} has skills`);
-      for (const field of ["purpose", "defaultWorkflow", "allowedTools", "escalationRules", "definitionOfDone", "reviewStyle", "memoryPolicy"]) assert.ok(member.brainCard[field], `${file}: ${member.name} brain card ${field}`);
-      if (member.look.employeeType) assert.ok(roleTemplates.some((template) => template.id === member.look.employeeType), `${file}: ${member.name} names a real role template`);
-    }
-    templates.push({ id: file.replace(TEAM_FILE_SUFFIX, ""), name: document.team.name, description: document.team.description, document });
-  }
-  const names = new Set(templates.map((template) => template.name));
-  for (const wanted of ["Marketing campaign team", "SEO growth team", "Engineering team", "Lead research team", "Competitor watch", "Inbox follow-up"]) assert.ok(names.has(wanted), `${wanted} ships`);
-  const engineering = templates.find((template) => template.name === "Engineering team");
-  assert.equal(templateMeta(engineering.document), "4 members · 2 routines · needs GitHub, Sentry");
-  assert.deepEqual(templateFacts(engineering.document), ["Atlas leads", "1 channel", "2 paused routines", "2 connections off"]);
-  assert.equal(filterTemplates(templates, "github").length, 2, "search matches a connector");
-  assert.equal(filterTemplates(templates, "inbox").length, 1);
-  assert.equal(filterTemplates(templates, "").length, templates.length);
-}
-
-// ---------------------------------------------------------------------------
 // The build record
 
 {
-  const engineering = templates.find((template) => template.name === "Engineering team").document;
+  const engineering = engineeringSample.document;
   const plan = planImport(engineering, { existingMemberNames: ["Atlas"] });
   const memberIds = Object.fromEntries(plan.members.map((member, index) => [member.key, `asq_t${index}`]));
   const drafts = Object.fromEntries(plan.members.map((member) => [member.key, buildMemberDraft(engineering.members.find((record) => record.key === member.key), member.name, { trusted: true })]));
@@ -211,7 +163,7 @@ const templates = [];
   assert.equal(builds[0].name, "Engineering team");
   assert.equal(builds[0].members[0].name, "Atlas 2", "the build carries the plan's unique names");
   assert.equal(builds[0].members[0].id, "asq_t0");
-  assert.deepEqual(builds[0].members[0].draft.skills, engineering.members[0].skills, "a built-in template's skills are on");
+  assert.deepEqual(builds[0].members[0].draft.skills, engineering.members[0].skills, "a team file's skills are on");
   assert.equal(pendingBuildMembers(builds[0]).length, 4);
   builds = patchBuildMember(builds, "build_1", "atlas", { status: "ready" });
   assert.equal(pendingBuildMembers(builds[0]).length, 3, "a ready member leaves the pending rows");
@@ -244,13 +196,7 @@ console.log("team-builder: pure checks passed");
 
 const bridge = await startBridge();
 try {
-  const listed = await bridge.api("/api/teams/templates");
-  assert.equal(listed.status, 200, JSON.stringify(listed));
-  assert.equal(listed.data.templates.length, templateFiles.length, "the bridge serves every template file");
-  const engineering = listed.data.templates.find((template) => template.name === "Engineering team");
-  assert.ok(engineering, "the Engineering team is served");
-  assert.equal(engineering.id, "engineering-team");
-  assert.equal(engineering.document.routines.length, 2);
+  const engineering = engineeringSample;
 
   // Plan: names made unique, routines and connectors in the plan.
   const planned = await bridge.api("/api/teams/import/plan", "POST", { document: engineering.document, existingMemberNames: ["Atlas"] });
@@ -270,7 +216,7 @@ try {
   assert.equal(imported.data.routines.length, 2, "both routines were created");
   assert.ok(imported.data.routines.every((routine) => routine.enabled === false), "and they are paused");
   assert.deepEqual(imported.data.connectors.added.map((connector) => connector.name), ["GitHub", "Sentry"]);
-  assert.equal(imported.data.presets.added.length, 0, "a built-in template adds no presets when asked not to");
+  assert.equal(imported.data.presets.added.length, 0, "a team file adds no presets when asked not to");
   const routines = (await bridge.api("/api/routines")).data.routines;
   assert.equal(routines.length, 2);
   for (const routine of routines) {

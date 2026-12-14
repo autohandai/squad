@@ -153,6 +153,21 @@ await check("a recogniser that throws on start reports and returns to idle", asy
   assert.equal(dictation.state, "idle");
   assert.deepEqual(problems, ["Dictation could not start: already started."]);
 });
+await check("a cancelled recognition cannot write late text or stop the next recording", async () => {
+  const words = [];
+  const speech = createDictation({ Recognition: FakeRecognition, onText: value => words.push(value) });
+  await speech.start();
+  const cancelled = FakeRecognition.instances.at(-1);
+  speech.abort();
+  await speech.start();
+  cancelled.hear(["wrong chat"], []);
+  cancelled.onend();
+  assert.equal(speech.state, "listening");
+  assert.deepEqual(words, []);
+  FakeRecognition.instances.at(-1).hear(["new chat"], []);
+  assert.deepEqual(words, ["new chat"]);
+  speech.stop();
+});
 await check("the draft keeps what was typed and appends what was heard", () => {
   assert.equal(composeDictation("", "hello", " world"), "hello world");
   assert.equal(composeDictation("Fix the", " build", ""), "Fix the build");

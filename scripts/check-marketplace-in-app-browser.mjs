@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Marketplace inside Squad (ADR-0246, ADR-0253), in both layouts and three
-// skins, against a real bridge and the local Squad API (workerd, D1, the 350
-// seed agents and 21 teams): the first screen (Featured, Teams, a section per
+// skins, against a real bridge and the local Squad API (workerd, D1, the 371
+// seed agents and 27 teams): the first screen (Featured, Teams, a section per
 // category with View all), a team added whole from a website link with its
 // attribution id joined to the install, the marketplace product events (and
 // none under Global Privacy Control), browse a category, search by creator
@@ -109,11 +109,13 @@ try {
   await browser.evaluate(`document.querySelector('[data-testid=marketplace-view-all-design]').click()`);
   await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].length === 24 && [...document.querySelectorAll('[data-testid=marketplace-list] li')].every((row) => row.innerText.includes('Design'))`), "View all: the Design list");
   await pill("Teams");
-  await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].length === 21 && [...document.querySelectorAll('[data-testid=marketplace-list] li')].every((row) => row.dataset.kind === 'team')`), "Teams list");
+  await until(() => browser.evaluate(`document.querySelectorAll('[data-testid=marketplace-list] li[data-kind=team]').length === 24`), "first page of teams");
+  await browser.click("Load more");
+  await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].length === 27 && [...document.querySelectorAll('[data-testid=marketplace-list] li')].every((row) => row.dataset.kind === 'team')`), "Teams list");
   await pill("All");
   await homeShows();
   await search("autohand squad team");
-  await until(() => browser.evaluate(`/Autohand Squad team/.test(document.querySelector('[data-testid=marketplace-list] li')?.innerText || '') && document.querySelector('[data-testid=marketplace-page]').innerText.includes('371')`), "search by creator finds agents and teams");
+  await until(() => browser.evaluate(`/Autohand Squad team/.test(document.querySelector('[data-testid=marketplace-list] li')?.innerText || '') && document.querySelector('[data-testid=marketplace-page]').innerText.includes('398')`), "search by creator finds agents and teams");
   await search("phoebe", "Phoebe by Autohand Squad team");
   const row = await browser.evaluate(`document.querySelector('[data-testid=marketplace-list] li').innerText`);
   assert.match(row, /Phoebe by Autohand Squad team/); assert.match(row, /Added \d{1,2} \w{3} 20\d\d/);

@@ -48,6 +48,7 @@ export function MessageComposer({
     if (value === undefined) setInternal(next);
     onValueChange?.(next);
   };
+  const [dictating, setDictating] = useState(false);
   const textareaRef = useRef(null);
   const listId = useId();
   const fileRef = useRef(null);
@@ -81,6 +82,7 @@ export function MessageComposer({
   }, [autoFocus]);
 
   function submit() {
+    if (dictating) return;
     const body = text.trim();
     if ((!body && !hasAttachments) || busy || disabled || attachmentsPending) return;
     if (submitBlocked || onSubmit?.(body) === false) return;
@@ -115,6 +117,7 @@ export function MessageComposer({
   }
 
   function onKeyDown(event) {
+    if (dictating) return;
     if (event.nativeEvent?.isComposing) return;
     if (mention && mentionMatches.length) {
       if (event.key === "ArrowDown") {
@@ -198,6 +201,7 @@ export function MessageComposer({
       ) : null}
       <textarea
         ref={textareaRef}
+        readOnly={dictating}
         value={text}
         rows={1}
         placeholder={placeholder}
@@ -211,7 +215,7 @@ export function MessageComposer({
         onKeyDown={onKeyDown}
         onBlur={() => setTimeout(() => setMention(null), 120)}
       />
-      <div className="flex items-center gap-0.5 px-2 pb-2 text-muted-foreground">
+      <div className="voice-toolbar flex items-center gap-0.5 px-2 pb-2 text-muted-foreground">
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Mention" disabled={disabled} onClick={() => { insertAtCaret("@"); setMention({ query: "", start: (textareaRef.current?.selectionStart ?? text.length) }); }}>
           <AtSign className="size-4" />
         </Button>
@@ -242,7 +246,7 @@ export function MessageComposer({
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Format bold" disabled={disabled} onClick={() => wrapSelection("**")}>
           <Type className="size-4" />
         </Button>
-        <VoiceInputButton value={text} onValueChange={setText} disabled={disabled} noticeClassName="ml-1 max-w-[14rem]" />
+        <VoiceInputButton onActiveChange={setDictating} value={text} onValueChange={setText} disabled={disabled} noticeClassName="ml-1 max-w-[14rem]" />
         {hint ? <span title={hint} className="ml-2 hidden min-w-0 truncate text-xs sm:inline">{hint}</span> : null}
         <span className="flex-1" />
         {busy && onStop ? (

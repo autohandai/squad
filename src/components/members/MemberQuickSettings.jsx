@@ -1,3 +1,4 @@
+import { ComputerUsePermissions } from "@/components/computer-use/ComputerUsePermissions";
 import { MemberConnectorsSheet } from "@/components/members/MemberConnectorsSheet";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, Copy } from "lucide-react";
@@ -18,7 +19,7 @@ import { cn } from "@/lib/utils";
  *   any member's setup, permissions included (ADR-0317).
  * - Email: its address on code.autohandai.com (ADR-0262), or the offer.
  * - Connectors: what it can use, and where to connect more.
- * - Computer Use: the current grant, set on the Permissions page.
+ * - Computer Use shares its switch and native consent with Permissions.
  */
 /**
  * Communications (ADR-0266): every way to reach the member, in one view. Its
@@ -37,7 +38,6 @@ export function MemberQuickSettings({ agent, api, updateAgent, navigate, section
   const [mailBusy, setMailBusy] = useState(false);
   const [mailError, setMailError] = useState("");
   const [connectors, setConnectors] = useState(null);
-  const [computer, setComputer] = useState(null);
   const [copied, setCopied] = useState(false);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const base = `/squad-members/${encodeURIComponent(agent.id)}`;
@@ -60,7 +60,6 @@ export function MemberQuickSettings({ agent, api, updateAgent, navigate, section
   useEffect(() => {
     if (sections.includes("email")) void loadMail();
     if (sections.includes("connectors")) api("/api/connectors").then((data) => setConnectors((data?.connectors || []).filter((item) => item.enabled && !item.managed))).catch(() => setConnectors([]));
-    if (sections.includes("computer")) api(`/api/computer-use/status?memberId=${encodeURIComponent(agent.id)}`).then(setComputer).catch(() => setComputer(null));
   }, [api, agent.id, loadMail, sections.join(",")]);
 
   const team = managesTeam(agent.permissions);
@@ -103,9 +102,6 @@ export function MemberQuickSettings({ agent, api, updateAgent, navigate, section
   function copyAddress() {
     try { void navigator.clipboard.writeText(mail.address); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* the address stays visible */ }
   }
-
-  const scope = computer?.grant?.scope;
-  const computerWords = scope === "control" ? "Can operate your computer" : scope === "observe" ? "Can look at apps and screenshots" : "Not allowed";
 
   return (
     <div className="divide-y divide-border/70 border-y border-border/70" data-testid="member-quick-settings">
@@ -210,27 +206,22 @@ export function MemberQuickSettings({ agent, api, updateAgent, navigate, section
       {sections.includes("connectors") ? (
         <Row
           title="Connectors"
-          detail={connectors === null ? "Checking…" : !usesConnectors(agent.permissions)
-            ? (connectors.length ? `Off for ${agent.name}. Turn on to let it use ${connectors.map((item) => item.name).slice(0, 3).join(", ")}.` : `Off for ${agent.name}, and nothing is connected yet.`)
-            : connectors.length
-              ? `Can use ${connectors.map((item) => item.name).slice(0, 3).join(", ")}${connectors.length > 3 ? ` and ${connectors.length - 3} more` : ""}.`
-              : "Nothing connected yet. Connect mail, calendar or code so it can do more on its own."}
+          detail={!usesConnectors(agent.permissions) ? "Off. Connected tools are unavailable."
+            : connectors === null ? "Checking connected tools…"
+            : connectors.length ? connectors.slice(0, 2).map(item => item.name).join(", ") + (connectors.length > 2 ? ` +${connectors.length - 2} more` : "")
+            : "On. No tools connected yet."}
         >
           <div className="flex items-center gap-2">
             <Switch checked={usesConnectors(agent.permissions)} onCheckedChange={(on) => updateAgent?.(agent.id, { permissions: withConnectors(agent.permissions, on), updatedAt: new Date().toISOString() })} disabled={!updateAgent} aria-label={`Let ${agent.name} use connectors`} data-testid="quick-connectors-switch" />
             <Button type="button" variant="ghost" size="sm" onClick={() => setConnectorsOpen(true)} data-testid="quick-connectors-manage">
-              {connectors?.length ? "Manage" : "Connect"}<ArrowRight data-icon="inline-end" />
+              Manage<ArrowRight data-icon="inline-end" />
             </Button>
           </div>
         </Row>
       ) : null}
 
       {sections.includes("computer") ? (
-        <Row title="Computer Use" detail={computer ? computerWords : "Checking…"}>
-          <Button type="button" variant="ghost" size="sm" onClick={() => navigate?.(`${base}/permissions`)}>
-            Change<ArrowRight data-icon="inline-end" />
-          </Button>
-        </Row>
+        <ComputerUsePermissions key={agent.id} member={agent} api={api} quick onOpenPermissions={() => navigate?.(`${base}/permissions`)} />
       ) : null}
 
       {sections.includes("connectors") ? <MemberConnectorsSheet agent={agent} api={api} navigate={navigate} updateAgent={updateAgent} open={connectorsOpen} onOpenChange={(open) => { setConnectorsOpen(open); if (!open) api("/api/connectors").then((data) => setConnectors((data?.connectors || []).filter((item) => item.enabled && !item.managed))).catch(() => {}); }} /> : null}

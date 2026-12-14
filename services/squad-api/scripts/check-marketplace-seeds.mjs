@@ -11,7 +11,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readSeeds, readTeamSeeds, readFeatured, seedTemplates, teamTemplates } from "./marketplace-seed.mjs";
+import { readCrewSeeds, readSeeds, readTeamSeeds, readFeatured, seedTemplates, teamTemplates } from "./marketplace-seed.mjs";
 import { CATEGORY_IDS } from "../../../src/lib/marketplace.js";
 import { BIRD_FACE_IDS } from "../../../src/lib/bird-faces.js";
 
@@ -109,7 +109,9 @@ async function main() {
   const manifest = JSON.parse(await readFile(join(root, "marketplace-seeds", "additions-2026-11.json"), "utf8"));
   const drawn = drawnCounts(manifest);
   const added = {};
-  for (const seed of all.slice(200)) added[seed.category] = (added[seed.category] || 0) + 1;
+  const crew = await readCrewSeeds();
+  if (crew.length !== 21) throw new Error('Expected all 21 roles from the original six teams');
+  for (const seed of all.slice(200, all.length - crew.length)) added[seed.category] = (added[seed.category] || 0) + 1;
   for (const category of manifest.order) {
     if (drawn[category] !== manifest.counts[category]) throw new Error(`${category}: manifest says ${manifest.counts[category]}, the seed draws ${drawn[category]}`);
     if ((added[category] || 0) !== drawn[category]) throw new Error(`${category}: ${added[category] || 0} added, the seed drew ${drawn[category]}`);
@@ -117,7 +119,7 @@ async function main() {
   const files = (await readdir(join(root, "marketplace-seeds", "agents-more"))).filter((name) => name.endsWith(".json"));
   const teams = await teamTemplates(await readTeamSeeds(), pool);
   const featured = await readFeatured();
-  console.log(`${templates.length} seed agents valid (${all.length - 200} added from ${files.length} files: ${JSON.stringify(added)}); ${templates.reduce((sum, t) => sum + t.summary.skills.length, 0)} skills; ${teams.length} team templates; ${featured.length} featured`);
+  console.log(`${templates.length} seed agents valid (${crew.length} migrated, ${all.length - 200 - crew.length} added from ${files.length} files: ${JSON.stringify(added)}); ${templates.reduce((sum, t) => sum + t.summary.skills.length, 0)} skills; ${teams.length} team templates; ${featured.length} featured`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

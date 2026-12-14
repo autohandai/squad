@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The agent marketplace through a real bridge (ADR-0246): the local Squad API
-// (workerd, D1, the 200 seeds) and a loopback stand-in for x.ai. Browsing,
+// (workerd, D1, all published seeds) and a loopback stand-in for x.ai. Browsing,
 // verified template fetches, checksum refusals, offline fallback, receipts,
 // Grok Bot previews and their limits, and publishing with the signed-in
 // fixture account, including secret refusal, versions and unpublishing.
@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startBridge } from "./lib/reliability-browser.mjs";
+import { crewTemplates } from "../services/squad-api/scripts/marketplace-seed.mjs";
 import { startLocalMarketplace } from "../services/squad-api/scripts/local-marketplace.mjs";
 import { contentHash, newAttributionId, validateAgentTemplate, validateTeamTemplate } from "../src/lib/marketplace.js";
 import { LOCAL_ADMIN_TOKEN } from "../services/squad-api/scripts/local-marketplace.mjs";
@@ -44,12 +45,12 @@ try {
   // Browsing ------------------------------------------------------------------
   const categories = await call("/api/marketplace/categories");
   assert.equal(categories.success, true, JSON.stringify(categories));
-  assert.equal(categories.data.total, 350); assert.equal(categories.data.teams, 21); assert.equal(categories.data.offline, false);
+  assert.equal(categories.data.total, 371); assert.equal(categories.data.teams, 27); assert.equal(categories.data.offline, false);
   const home = await call("/api/marketplace/home");
   assert.equal(home.success, true, JSON.stringify(home));
   assert.equal(home.data.featured[0].name, "Abner"); assert.equal(home.data.sections.length, 10);
   assert.ok(home.data.teams.every((item) => item.kind === "team" && item.faces.length >= 2));
-  assert.equal((await call("/api/marketplace/agents?kind=team&limit=50")).data.total, 21);
+  assert.equal((await call("/api/marketplace/agents?kind=team&limit=50")).data.total, 27);
   const payroll = await call("/api/marketplace/agents?q=payroll");
   const phoebe = payroll.data.agents.find((agent) => agent.name === "Phoebe");
   assert.ok(phoebe, "search finds Phoebe");
@@ -77,6 +78,20 @@ try {
   assert.ok(validateTeamTemplate(teamFetch.data.document).ok);
   assert.equal(teamFetch.data.document.members.length, 4);
   assert.equal(teamFetch.data.contentHash, await contentHash(teamFetch.data.document));
+
+  // Each former built-in is discoverable and installable through the same
+  // verified path as any other listing, as is every individual specialist.
+  const { templates } = await crewTemplates();
+  assert.equal(templates.length, 27);
+  for (const { id, kind, hash, document, summary } of templates) {
+    const results = await call(`/api/marketplace/agents?kind=${kind}&q=${encodeURIComponent(summary.name)}`);
+    assert.ok(results.data.agents.some(item => item.id === id), summary.name);
+    const result = await call("/api/marketplace/fetch", "POST", { id, sha256: hash });
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(result.data.kind, kind);
+    assert.deepEqual(result.data.document, document);
+    assert.equal(await contentHash(result.data.document), hash);
+  }
 
   // Pasted links ----------------------------------------------------------------
   assert.deepEqual((await call("/api/marketplace/resolve", "POST", { link: `https://autohand.ai/squad/marketplace/${phoebe.id}` })).data, { kind: "marketplace", listing: "agent", id: phoebe.id });
