@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Marketplace inside Squad (ADR-0246, ADR-0253), in both layouts and three
-// skins, against a real bridge and the local Squad API (workerd, D1, the 447
-// seed agents and 40 teams): the first screen (Featured, Teams, a section per
+// skins, against a real bridge and the local Squad API (workerd, D1, the full
+// catalogue): the first screen (Featured, Teams, a section per
 // category with View all), a team added whole from a website link with its
 // attribution id joined to the install, the marketplace product events (and
 // none under Global Privacy Control), browse a category, search by creator
@@ -20,7 +20,10 @@ import { startBridge, startBrowser, until } from "./lib/reliability-browser.mjs"
 import { seedOwnedBrowserFixture } from "./lib/owned-bridge-fixture.mjs";
 import { LOCAL_ADMIN_TOKEN, startLocalMarketplace } from "../services/squad-api/scripts/local-marketplace.mjs";
 import { newAttributionId } from "../src/lib/marketplace.js";
+import { readSeeds, readTeamSeeds } from "../services/squad-api/scripts/marketplace-seed.mjs";
 
+const teamCount = (await readTeamSeeds()).length;
+const listingCount = (await readSeeds()).length + teamCount;
 const artifact = ".codex-artifacts/marketplace-in-app";
 await mkdir(artifact, { recursive: true });
 const freePort = () => new Promise((resolve) => { const server = createServer(); server.listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
@@ -114,12 +117,27 @@ try {
   await pill("Teams");
   await until(() => browser.evaluate(`document.querySelectorAll('[data-testid=marketplace-list] li[data-kind=team]').length === 24`), "first page of teams");
   assert.ok(await browser.evaluate(`!!document.querySelector('[data-kind=team] [data-testid=marketplace-new]')`));
-  await browser.click("Load more");
-  await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].length === 40 && [...document.querySelectorAll('[data-testid=marketplace-list] li')].every((row) => row.dataset.kind === 'team')`), "Teams list");
+  for (let offset = 24; offset < teamCount; offset += 24) {
+    await browser.click("Load more");
+    await until(() => browser.evaluate(`document.querySelectorAll('[data-testid=marketplace-list] li').length === ${Math.min(teamCount, offset + 24)}`), "next page of teams");
+  }
+  await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].length === ${teamCount} && [...document.querySelectorAll('[data-testid=marketplace-list] li')].every((row) => row.dataset.kind === 'team')`), "Teams list");
   await pill("All");
   await homeShows();
+  const toggleNew = () => browser.evaluate(`document.querySelector('[data-testid=marketplace-new-filter]').click()`);
+  const recentCount = (count) => browser.evaluate(`document.querySelectorAll('[data-testid=marketplace-list] li').length === ${count} && document.querySelectorAll('[data-testid=marketplace-list] [data-testid=marketplace-new]').length === ${count}`);
+  await toggleNew();
+  await until(() => recentCount(3), "only the three new listings");
+  await pill("Agents");
+  await until(() => recentCount(2), "only new agents");
+  await pill("Teams");
+  await until(() => recentCount(1), "only the new team");
+  await browser.screenshot(`${artifact}/whats-new.png`);
+  await pill("All");
+  await toggleNew();
+  await homeShows();
   await search("autohand squad team");
-  await until(() => browser.evaluate(`/Autohand Squad team/.test(document.querySelector('[data-testid=marketplace-list] li')?.innerText || '') && document.querySelector('[data-testid=marketplace-page]').innerText.includes('487')`), "search by creator finds agents and teams");
+  await until(() => browser.evaluate(`/Autohand Squad team/.test(document.querySelector('[data-testid=marketplace-list] li')?.innerText || '') && document.querySelector('[data-testid=marketplace-page]').innerText.includes('${listingCount}')`), "search by creator finds agents and teams");
   await search("golang concurrency");
   for (const label of ["Kimi", "Go services lab"]) {
     await until(() => browser.evaluate(`!!document.querySelector('[aria-label="View ${label}"] [data-testid=marketplace-new]')`), `new result for ${label}`);

@@ -95,6 +95,12 @@ each team from those agents exactly as they are listed.
 | `faces` | teams only: member birds, lead first, at most 8 |
 | `installsLabel` | "" under ten installs, then `10+`, `50+`, `100+`, `500+`, `1k+`, `5k+`; exact counts are admin-only |
 
+## Browsing recent additions
+
+Use [What’s new](https://autohand.ai/squad/marketplace/?new=1) or the button next to search in Squad. This client view combines the current query with a seven-day creation window. The website also accepts `category=agents`, `category=teams` or a category ID alongside `new=1`. Filtered totals cover all matching listings in the window. Each Show more or Load more reveals another 24 rows.
+
+The clients rely on the ordering of the public list endpoint. Keep featured results together at the beginning and regular results in descending creation order, with the ID as a tie breaker. The website uses a maximum page size of 48. No scheduled work or stored flag is required. See [ADR-0344](../adrs/ADR-0344-marketplace-discovery.md).
+
 ## HTTP
 
 All responses use the Squad API envelope (`{success,data}` /
@@ -312,9 +318,17 @@ binding. Historical identifiers above describe the original rollout.
 The next batch added nine standalone members from `presets.json`.
 Their public profiles and skills match the seed hashes. The live catalogue
 then held 380 agents, 27 teams and eight featured listings. The engineering
-batch then added 67 agents and 13 teams. The resulting catalogue has 447
-agents, 40 teams and eight featured listings. All three incremental imports
-have already been applied to production.
+batch then added 67 agents and 13 teams. That brought the catalogue to 447
+agents, 40 teams and eight featured listings.
+
+The 14 December specialist import added 53 agents and 15 teams, bringing
+the live catalogue to 500 agents and 55 teams. All 487 previous listings
+kept their versions, hashes, status and curation. The 68 public details
+matched their seed hashes. See [workflow coverage and team links](marketplace-coverage.md).
+This import has already been applied to production. To reproduce the
+increment locally, generate `--specialists-only --batches <fresh-directory>`
+with `scripts/marketplace-seed.mjs` from the Squad API directory.
+The schema and the featured list are unchanged.
 
 For a fresh account, follow these steps.
 

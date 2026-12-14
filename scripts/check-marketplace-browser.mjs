@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The agent marketplace in the app (ADR-0246), against a real bridge, the
-// local Squad API (workerd, D1, the 447 seed agents and 40 teams) and a loopback stand-in for x.ai:
+// local Squad API (workerd, D1, the full catalogue) and a loopback stand-in for x.ai:
 // Explore by category and search, an agent's page, Add to squad, the
 // squad://-style route with its checksum, Add another, a refused checksum, a
 // Grok Bot link, Publish to marketplace from the member menu, and the
@@ -14,7 +14,11 @@ import { join } from "node:path";
 import { startBridge, startBrowser, until } from "./lib/reliability-browser.mjs";
 import { seedOwnedBrowserFixture } from "./lib/owned-bridge-fixture.mjs";
 import { startLocalMarketplace } from "../services/squad-api/scripts/local-marketplace.mjs";
+import { readSeeds, readTeamSeeds } from "../services/squad-api/scripts/marketplace-seed.mjs";
 
+const teamCount = (await readTeamSeeds()).length;
+const seedAgents = await readSeeds();
+const listingCount = seedAgents.length + teamCount;
 const artifact = ".codex-artifacts/marketplace";
 await mkdir(artifact, { recursive: true });
 const freePort = () => new Promise((resolve) => { const server = createServer(); server.listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
@@ -61,11 +65,11 @@ try {
   await until(() => browser.evaluate(`!!document.querySelector('[data-testid=open-marketplace]')`), "Marketplace… in the overflow");
   await browser.evaluate(`document.querySelector('[data-testid=open-marketplace]').click()`);
   await until(() => browser.evaluate(`document.querySelectorAll('[data-testid=marketplace-featured] li').length >= 4`), "the first screen with Featured", 20000);
-  assert.match(await text("[data-testid=marketplace-page]"), /All\s*487/);
+  assert.match(await text("[data-testid=marketplace-page]"), new RegExp(`All\\s*${listingCount}`));
   assert.match(await text("[data-testid=marketplace-section-engineering] li"), /by Autohand Squad team/);
   await new Promise((resolve) => setTimeout(resolve, 500));
   await browser.screenshot(`${artifact}/explore.png`);
-  await clickIn("[data-testid=marketplace-page]", "Finance36");
+  await clickIn("[data-testid=marketplace-page]", `Finance${seedAgents.filter(seed => seed.category === "finance").length}`);
   await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].length === 24 && document.querySelector('[data-testid=marketplace-list]').innerText.includes('Finance')`), "Finance category");
   await browser.fill('[data-testid=marketplace-search]', "payroll");
   await until(() => browser.evaluate(`[...document.querySelectorAll('[data-testid=marketplace-list] li')].some((row) => row.innerText.includes('Phoebe by Autohand Squad team')) && [...document.querySelectorAll('[data-testid=marketplace-list] li')].every((row) => /payroll/i.test(row.innerText) || row.dataset.kind === 'agent')`), "search finds Phoebe");

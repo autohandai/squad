@@ -3,7 +3,7 @@
 // ADR-0253): marketplace-seeds/agents.json (the first 200), agents-more/*.json
 // (added per category on 2026-11-17), crew.json (the specialists from the
 // former built-ins, ADR-0339), presets.json (standalone roles),
-// engineering-profiles.json (engineering specialists), teams.json (team templates built from
+// engineering-profiles.json, specialist-profiles.json, teams.json (team templates built from
 // those agents) and featured.json (the initial featured order), to rows in
 // the squad-db database.
 //
@@ -15,6 +15,7 @@
 //
 //   node scripts/marketplace-seed.mjs --check
 //   node scripts/marketplace-seed.mjs --presets-only --batches .cloudflare/presets
+//   node scripts/marketplace-seed.mjs --specialists-only --batches .cloudflare/specialists
 //   node scripts/marketplace-seed.mjs --engineering-only --batches .cloudflare/engineering
 //   node scripts/marketplace-seed.mjs --batches .cloudflare/marketplace-seed
 //     writes batch-001.json … for `cf d1 query <db> --batch @<file>`, up to 40
@@ -24,6 +25,7 @@
 import { readFile, readdir, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { specialistSeed } from "./specialist-seeds.mjs";
 import { engineeringSeed } from "./engineering-seeds.mjs";
 import { AUTOHAND_CREATOR_NAME, CATEGORY_IDS, contentHash, memberTemplateFindings, seedListingId, teamTemplateFindings, teamTemplateFromMembers, teamTemplateSummary, templateFromMember, templateSummary, validateAgentTemplate, validateListingInput, validateTeamTemplate } from "../../../src/lib/marketplace.js";
 
@@ -36,7 +38,7 @@ const seedsDir = join(root, "marketplace-seeds");
 export async function readSeeds(path = join(seedsDir, "agents.json")) {
   const first = JSON.parse(await readFile(path, "utf8"));
   const directory = dirname(path);
-  return [...first, ...await readNovemberSeeds(directory), ...await readCrewSeeds(directory), ...await readPresetSeeds(directory), ...await readEngineeringSeeds(directory)];
+  return [...first, ...await readNovemberSeeds(directory), ...await readCrewSeeds(directory), ...await readPresetSeeds(directory), ...await readEngineeringSeeds(directory), ...await readSpecialistSeeds(directory)];
 }
 
 /** Keep the recorded November category draw independent of later releases. */
@@ -55,6 +57,9 @@ export const readCrewSeeds = (directory = seedsDir) => readOptionalSeeds(join(di
 export const readPresetSeeds = (directory = seedsDir) => readOptionalSeeds(join(directory, "presets.json"));
 export async function readEngineeringSeeds(directory = seedsDir) {
   return (await readOptionalSeeds(join(directory, "engineering-profiles.json"))).map(engineeringSeed);
+}
+export async function readSpecialistSeeds(directory = seedsDir) {
+  return (await readOptionalSeeds(join(directory, "specialist-profiles.json"))).map(specialistSeed);
 }
 export const readTeamSeeds = (path = join(seedsDir, "teams.json")) => readOptionalSeeds(path);
 
@@ -211,7 +216,8 @@ export async function selectSeedTemplates(args) {
     return { templates: await seedTemplates(await readPresetSeeds()), featured: [] };
   }
   if (selectors.length === 1 && selectors[0] === "--engineering-only") return agentAndTeamTemplates(await readEngineeringSeeds());
-  throw new Error("Choose one of --crew-only, --presets-only or --engineering-only");
+  if (selectors.length === 1 && selectors[0] === "--specialists-only") return agentAndTeamTemplates(await readSpecialistSeeds());
+  throw new Error("Choose one of --crew-only, --presets-only, --engineering-only or --specialists-only");
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

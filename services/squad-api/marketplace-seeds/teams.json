@@ -1000,5 +1000,384 @@
         "name": "model-serving"
       }
     ]
+  },
+  {
+    "slug": "team-art-direction",
+    "name": "Character art studio",
+    "category": "design",
+    "tagline": "Develop an original character that reads in a sprite sheet, a profile picture and a text description.",
+    "description": "Start with a character idea or an authorised portrait. The art director proposes a silhouette and palette, the portrait specialist checks icon crops and the accessibility writer describes the final artwork in context. Review the three treatments together at their actual sizes.",
+    "tags": [
+      "illustration",
+      "characters",
+      "sprites",
+      "accessibility"
+    ],
+    "lead": "design-sprite-silhouette-test",
+    "members": [
+      "design-sprite-silhouette-test",
+      "design-portrait-icon-study",
+      "design-image-purpose-pass"
+    ],
+    "channels": [
+      {
+        "name": "art-direction"
+      }
+    ]
+  },
+  {
+    "slug": "team-post-production",
+    "name": "Video post-production studio",
+    "category": "design",
+    "tagline": "Turn one recording into a review cut, captioned vertical highlights and accessible thumbnails.",
+    "description": "Provide cleared footage and the intended destinations. The editor owns a shared timeline. The team pulls stills, checks vertical crops, writes image descriptions and reconciles caption timing. You get a cut list and local previews when rendering tools are available.",
+    "tags": [
+      "video",
+      "editing",
+      "captions",
+      "thumbnails"
+    ],
+    "lead": "design-motion-edit-timeline",
+    "members": [
+      "design-motion-edit-timeline",
+      "design-frame-selection-sheet",
+      "marketing-vertical-highlight-cut",
+      "design-image-purpose-pass"
+    ],
+    "channels": [
+      {
+        "name": "post-production"
+      }
+    ]
+  },
+  {
+    "slug": "team-release-checks",
+    "name": "Release acceptance desk",
+    "category": "engineering",
+    "tagline": "Trace work from the project board to a specific deployment and check what a customer can actually do.",
+    "description": "The delivery lead reconciles branches with board items. Two testers compare the deployed build with acceptance criteria and the last stable journey. A maintenance specialist isolates one follow-up fix. The result is an evidence-backed release recommendation and a list of unresolved checks.",
+    "tags": [
+      "ci",
+      "acceptance",
+      "release",
+      "qa"
+    ],
+    "lead": "engineering-branch-readiness-board",
+    "members": [
+      "engineering-branch-readiness-board",
+      "operations-project-lane-handoff",
+      "engineering-deploy-acceptance-run",
+      "product-journey-change-log",
+      "engineering-maintenance-slice"
+    ],
+    "channels": [
+      {
+        "name": "release-checks"
+      }
+    ]
+  },
+  {
+    "slug": "team-integration-lab",
+    "name": "Developer integration lab",
+    "category": "engineering",
+    "tagline": "Prove one developer workflow with a small API tool, a runnable example and tested documentation.",
+    "description": "Choose a single question and an approved API sample. The team builds a read-only tool and companion demo with synthetic data. A tester follows the documented instructions and returns a contract, example output and first-run failures for review.",
+    "tags": [
+      "mcp",
+      "api",
+      "demo",
+      "documentation"
+    ],
+    "lead": "engineering-api-mcp-contract",
+    "members": [
+      "engineering-api-mcp-contract",
+      "engineering-library-demo-slice",
+      "engineering-deploy-acceptance-run",
+      "support-versioned-answer-check"
+    ],
+    "channels": [
+      {
+        "name": "integration-lab"
+      }
+    ]
+  },
+  {
+    "slug": "team-agent-workshop",
+    "name": "Squad setup workshop",
+    "category": "operations",
+    "tagline": "Convert a workflow or an approved assistant export into a Squad member with clear boundaries.",
+    "description": "The designer drafts one job and two trial tasks. The migration planner maps portable instructions, and the roster auditor checks for duplicated duties and missing review owners. You receive a draft and a rehearsal plan with integrations off.",
+    "tags": [
+      "agents",
+      "migration",
+      "skills",
+      "governance"
+    ],
+    "lead": "operations-member-charter-trial",
+    "members": [
+      "operations-member-charter-trial",
+      "engineering-portable-agent-inventory",
+      "operations-agent-remit-audit"
+    ],
+    "channels": [
+      {
+        "name": "agent-workshop"
+      }
+    ]
+  },
+  {
+    "slug": "team-paid-search",
+    "name": "Paid search review desk",
+    "category": "marketing",
+    "tagline": "Check search visibility and advertising spend before reviewing the next campaign draft.",
+    "description": "Compare organic answer citations with paid search reports. The lead checks pacing, the mobile analyst isolates mature install cohorts and the campaign builder prepares paused drafts. The handoff separates observed costs from experiments and requires a person to authorise any spend.",
+    "tags": [
+      "advertising",
+      "search",
+      "cpi",
+      "budget"
+    ],
+    "lead": "marketing-spend-pacing-audit",
+    "members": [
+      "marketing-spend-pacing-audit",
+      "marketing-search-ad-draft",
+      "marketing-apple-search-cohorts",
+      "marketing-answer-presence-panel"
+    ],
+    "channels": [
+      {
+        "name": "paid-search"
+      }
+    ]
+  },
+  {
+    "slug": "team-event-programme",
+    "name": "Field events office",
+    "category": "marketing",
+    "tagline": "Take a speaking or sponsorship request from intake to a private event plan and guest handoff.",
+    "description": "The intake reviewer scores the opportunity. The team prepares a registration preview, reconciles seats with host schedules, rehearses the partnership conversation and identifies the approvals needed before an invitation goes out.",
+    "tags": [
+      "events",
+      "hospitality",
+      "sponsorship",
+      "rsvp"
+    ],
+    "lead": "marketing-event-invitation-review",
+    "members": [
+      "marketing-event-invitation-review",
+      "marketing-event-rsvp-preview",
+      "operations-guest-allocation-plan",
+      "operations-executive-day-brief",
+      "sales-partnership-call-replay"
+    ],
+    "channels": [
+      {
+        "name": "event-programme"
+      }
+    ]
+  },
+  {
+    "slug": "team-public-signals",
+    "name": "Public conversation desk",
+    "category": "marketing",
+    "tagline": "Separate a change in public opinion from reposts, headlines and a competitor's own claims.",
+    "description": "Set a topic and date window. Compare a month of public discussion with recent reporting, direct mentions and documented product walkthroughs. The source reviewer challenges the strongest claim before the team delivers its evidence and open questions.",
+    "tags": [
+      "research",
+      "social",
+      "brand",
+      "competitors"
+    ],
+    "lead": "marketing-monthly-discussion-sample",
+    "members": [
+      "marketing-monthly-discussion-sample",
+      "operations-claim-source-trail",
+      "marketing-daily-source-brief",
+      "marketing-brand-mention-digest",
+      "product-onboarding-path-comparison"
+    ],
+    "channels": [
+      {
+        "name": "public-signals"
+      }
+    ]
+  },
+  {
+    "slug": "team-publication",
+    "name": "Independent publishing desk",
+    "category": "marketing",
+    "tagline": "Prepare a sourced article, an accessible website preview and a printable newsletter from one brief.",
+    "description": "The editor works from your voice sample and a source check. The team reviews image alternatives, prepares a local website change and lays out a companion issue without private calendar content. You decide what to publish and when.",
+    "tags": [
+      "newsletter",
+      "editing",
+      "website",
+      "accessibility"
+    ],
+    "lead": "marketing-site-publication-pass",
+    "members": [
+      "marketing-site-publication-pass",
+      "marketing-voice-preserving-edit",
+      "design-image-purpose-pass",
+      "personal-printable-morning-edition",
+      "operations-claim-source-trail"
+    ],
+    "channels": [
+      {
+        "name": "publication"
+      }
+    ]
+  },
+  {
+    "slug": "team-office-handover",
+    "name": "Office handover desk",
+    "category": "operations",
+    "tagline": "Prepare an executive's day with decisions, office exceptions and calls ready for a person to make.",
+    "description": "Share an approved agenda, selected threads and a facilities log. The team reconciles delivery exceptions and room conflicts, drafts replies and prepares call sheets. Private correspondence stays separate from the general office handover.",
+    "tags": [
+      "calendar",
+      "inbox",
+      "facilities",
+      "calls"
+    ],
+    "lead": "operations-executive-day-brief",
+    "members": [
+      "operations-executive-day-brief",
+      "operations-inbox-action-sort",
+      "operations-office-arrivals-log",
+      "operations-call-brief-rehearsal"
+    ],
+    "channels": [
+      {
+        "name": "office-handover"
+      }
+    ]
+  },
+  {
+    "slug": "team-household-week",
+    "name": "Household planning circle",
+    "category": "personal",
+    "tagline": "Reconcile the household week around school notices, reminders, training and special occasions.",
+    "description": "The calendar coordinator combines confirmed pickups with household routines, plant checks, street sweeping notices and personal plans. The team returns a private weekly grid and flags missing confirmations. It leaves devices, bookings and invitations with you.",
+    "tags": [
+      "family",
+      "calendar",
+      "chores",
+      "reminders"
+    ],
+    "lead": "personal-household-handoff-week",
+    "members": [
+      "personal-household-handoff-week",
+      "personal-room-schedule-grid",
+      "personal-plant-observation-log",
+      "personal-curb-calendar-review",
+      "personal-training-week-reflow",
+      "personal-occasion-backward-plan"
+    ],
+    "channels": [
+      {
+        "name": "household-week"
+      }
+    ]
+  },
+  {
+    "slug": "team-shopping-check",
+    "name": "Shopping comparison desk",
+    "category": "personal",
+    "tagline": "Check an advertised price against delivery costs, offer conditions and an illustrative rewards calculation.",
+    "description": "Give the team equivalent items, a delivery area and optional published rewards terms. The shopper calculates comparable totals, the researcher checks dated offers and the calculator shows hypothetical points separately. Unknown fees stay visible and no purchase is made.",
+    "tags": [
+      "shopping",
+      "costs",
+      "rewards",
+      "comparisons"
+    ],
+    "lead": "personal-checkout-total-table",
+    "members": [
+      "personal-checkout-total-table",
+      "finance-rewards-terms-table",
+      "operations-claim-source-trail"
+    ],
+    "channels": [
+      {
+        "name": "shopping-check"
+      }
+    ]
+  },
+  {
+    "slug": "team-account-signals",
+    "name": "Revenue signal review",
+    "category": "sales",
+    "tagline": "Turn changes in account activity into a reviewed queue with evidence for every recommended next step.",
+    "description": "Compare approved usage summaries with hiring changes. Check for duplicate records, ownership conflicts and evidence for each sales stage. Eligible accounts get an optional outreach draft with stop rules. Nothing is sent or enrolled.",
+    "tags": [
+      "sales",
+      "crm",
+      "intent",
+      "qualification"
+    ],
+    "lead": "sales-account-signal-baseline",
+    "members": [
+      "sales-account-signal-baseline",
+      "sales-job-posting-delta",
+      "sales-lead-ownership-pass",
+      "sales-sequence-stop-audit",
+      "sales-qualification-stage-check"
+    ],
+    "channels": [
+      {
+        "name": "account-signals"
+      }
+    ]
+  },
+  {
+    "slug": "team-customer-value",
+    "name": "Customer value review",
+    "category": "sales",
+    "tagline": "Prepare a customer review that reconciles promised work, documented capabilities and measured outcomes.",
+    "description": "The team matches meeting promises to recent delivery, checks product claims against current documentation and flags any unsupported deal milestones. The lead assembles a review deck with source notes, open obligations and decisions for the next quarter.",
+    "tags": [
+      "ebr",
+      "crm",
+      "commitments",
+      "support"
+    ],
+    "lead": "sales-account-outcome-deck",
+    "members": [
+      "sales-account-outcome-deck",
+      "sales-promise-evidence-register",
+      "sales-qualification-stage-check",
+      "support-versioned-answer-check"
+    ],
+    "channels": [
+      {
+        "name": "customer-value"
+      }
+    ]
+  },
+  {
+    "slug": "team-pitch-practice",
+    "name": "Pitch rehearsal room",
+    "category": "sales",
+    "tagline": "Rehearse a high-stakes pitch with separate passes for clarity, evidence and difficult questions.",
+    "description": "Supply the audience, decision and draft presentation. The team checks the evidence, tightens the language and plays back objections a partner might raise. The coach combines the results into a timed rehearsal and a revision list for the speaker.",
+    "tags": [
+      "pitch",
+      "partnerships",
+      "storytelling",
+      "coaching"
+    ],
+    "lead": "sales-pitch-objection-rehearsal",
+    "members": [
+      "sales-pitch-objection-rehearsal",
+      "sales-partnership-call-replay",
+      "marketing-voice-preserving-edit",
+      "operations-claim-source-trail"
+    ],
+    "channels": [
+      {
+        "name": "pitch-practice"
+      }
+    ]
   }
 ]

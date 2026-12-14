@@ -161,3 +161,29 @@ a particular line will keep its exact screen coordinates.
 The same production check now measured 0 px below the viewport at both
 390 × 820 and 390 × 550. After a scroll to the first message, resizing
 to 390 × 590 kept the top at 0. These measurements are from Chromium.
+
+## Explicit message targets win over opening at the end (14 December 2026)
+
+The Web checks job in [main run 49217716414](https://github.com/autohandai/squad/actions/runs/49217716414)
+reached Eva's chat but advertised turn 14 instead of showing turn 4.
+The first local repeat failed on cold start at turn 6. The route was
+correct in both cases. To distinguish missing transcript data from a
+scroll race, a local run of the continuity browser fixture recorded each
+scroll target with Chrome running at a CPU throttling rate of 3.
+
+The trace showed a centre scroll on the correct article at 4737 ms, then
+an end scroll at 4738 ms. The browser delivered the scroll event after
+both calls. Waiting 350 ms before a search highlight could still overlap
+the final 250 ms adjustment scheduled when the full transcript mounted.
+Increasing either delay would leave the ordering dependent on render time.
+
+The message reveal now tells its own scroll viewport synchronously to
+preserve the requested position. A queued follow-to-end frame checks the
+reader's position again. Opening a chat without a target retains the usual
+end position. A turn absent from the loaded history still falls back to
+the newest message. The event is local to the mounted transcript and
+depends on that viewport staying an ancestor of the target.
+
+The original browser check passed after the change, as did three runs
+at the same reduced CPU speed. The fixture covers warm and cold opens
+with a simulated phone and shell. It does not exercise a physical Handoff.
