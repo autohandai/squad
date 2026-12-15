@@ -609,3 +609,18 @@ Use the same synthetic message for both launches and bound the wait for
 the broker's first response to 30 seconds. An unusually slow Windows host
 can fail the test at that bound. The local fork checked just the IPC
 contract. Only a Windows runner exercises native job supervision.
+
+## Keep the desktop key interface available on Windows
+
+The Windows desktop job in [release 49204280041](https://github.com/autohandai/squad/actions/runs/49204280041/job/151373353996)
+stopped at the import of `owner_keys::fetch` in the shell. The runtime
+exported the function only on Unix. A build of the daemon alone missed it.
+
+Keep one call site for the desktop. On a platform without the Unix transport
+the runtime reports that keys are unavailable. No replacement key is minted.
+The existing Windows bridge stays in legacy mode. Giving Windows its own
+verified transport remains separate work.
+
+The non-Unix unit test now calls the interface in the runtime test job.
+On macOS the focused `cargo test --lib owner_keys` run passed eight tests
+with one ignored helper. Windows compilation still needs its CI runner.

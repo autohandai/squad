@@ -3,10 +3,29 @@
 // release-signed Computer Use host must carry the release team, the hardened
 // runtime and a timestamp. Pure checks; no keychain, no codesign.
 import assert from 'node:assert/strict';
-import { assertReleaseSignature, identityTeam, parseCodesignDisplay, releaseSigningIdentity } from './lib/macos-signing.mjs';
+import { assertReleaseSignature, identityTeam, parseCodesignDisplay, releaseSigningIdentity, signMacCode } from './lib/macos-signing.mjs';
 import { developerIdRequirement } from './verify-macos-signature.mjs';
 
 const RELEASE = 'Developer ID Application: Fixture Ltd (ABCDE12345)';
+
+const commands = [], waits = [];
+const timestampFailure = new Error('A timestamp was expected but was not found.');
+signMacCode('Squad Share.appex', {
+  identity: RELEASE, wait: ms => waits.push(ms),
+  runCommand(command, args) {
+    commands.push(args);
+    if (commands.length < 3) throw timestampFailure;
+  },
+});
+assert.deepEqual(waits, [2000, 4000]);
+assert.equal(commands.length, 4);
+assert.ok(commands.slice(0, 3).every(args => args.includes('--timestamp') && args.includes(RELEASE)));
+assert.deepEqual(commands.at(-1), ['--verify', '--strict', 'Squad Share.appex']);
+for (const [error, expected] of [[timestampFailure, 3], [new Error('identity not found'), 1]]) {
+  let calls = 0;
+  assert.throws(() => signMacCode('Host', { identity: RELEASE, wait() {}, runCommand() { calls++; throw error; } }), error);
+  assert.equal(calls, expected);
+}
 
 assert.equal(releaseSigningIdentity({}), '-', 'no identity is ad-hoc');
 assert.equal(releaseSigningIdentity({ APPLE_SIGNING_IDENTITY: RELEASE }), RELEASE, 'what prepare-apple-signing exports is honoured by every stager');

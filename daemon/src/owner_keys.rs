@@ -548,10 +548,24 @@ pub fn fetch(root: &Path, origin: &str) -> std::result::Result<OwnerKeys, String
     }
 }
 
+/// Desktop builds on every platform call this API. Without the daemon's
+/// Unix socket there is no key to hand out. Keep the existing legacy bridge
+/// mode (ADR-0305) and never synthesize a credential in the app.
+#[cfg(not(unix))]
+pub fn fetch(_root: &Path, _origin: &str) -> std::result::Result<OwnerKeys, String> {
+    Err("Squad owner keys are unavailable on this platform.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const CHECK_ORIGIN: &str = "http://127.0.0.1:29821";
+
+    #[cfg(not(unix))]
+    #[test]
+    fn desktop_can_ask_but_receives_no_unverified_keys() {
+        assert!(fetch(Path::new("."), CHECK_ORIGIN).is_err());
+    }
 
     #[test]
     fn keys_are_fresh_hex_and_never_debug_printed() {

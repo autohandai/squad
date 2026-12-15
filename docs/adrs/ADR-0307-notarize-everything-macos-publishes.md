@@ -207,3 +207,23 @@ in the nested verification. A package without sharing now fails verification.
 and rejects a missing extension and missing sandbox entitlement. These are
 local verification fixtures. The signed download still needs the release
 workflow's Apple submission, ticket and artifact checks.
+
+## Retry a missing timestamp or interrupted image conversion
+
+In [release 49204280041](https://github.com/autohandai/squad/actions/runs/49204280041),
+the Intel job stopped while signing Squad Share because a timestamp was
+expected but missing. Apple accepted the arm64 app archive before
+`hdiutil convert` reported an internal error. The output did not identify
+which conversion failed or prove that another attempt would succeed.
+
+Retry secure signing after that timestamp error and retry image conversion
+on an internal error or busy resource. Wait two then four seconds. Clear a
+partial scratch image before each retry and name the format in the final
+error. Preserve the original download until the replacement is complete.
+Leave all signature, notarization, staple and Gatekeeper checks in place.
+A persistent failure costs extra runner time and still stops publication.
+
+`bun run check:release` exercises missing timestamps, permanent failures and
+strict verification. `bun run check:apple-signing` injects failures at both
+conversion steps, verifies that the original survives failure and exercises
+a local disk image on macOS. Only release CI can prove the Apple submission.

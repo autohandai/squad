@@ -63,12 +63,26 @@ export function assertReleaseSignature(signature, identity, label) {
   if (!signature.timestamped) throw new Error(`${label} has no secure timestamp.`);
 }
 
+// Signing is synchronous in the staging scripts. Only a timestamp service
+// failure may retry, and each attempt still requires a secure timestamp.
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 // Sign each nested executable before its containing bundle. A local ad-hoc
 // preview cannot obtain a timestamp; Developer ID distribution must obtain one.
-export function signMacCode(filename, { identity = '-', identifier, entitlements, runCommand = execute } = {}) {
+export function signMacCode(filename, { identity = '-', identifier, entitlements, runCommand = execute, wait = pause } = {}) {
   const args = ['--force', '--options', 'runtime', '--sign', identity, identity === '-' ? '--timestamp=none' : '--timestamp'];
   if (identifier) args.push('--identifier', identifier);
   if (entitlements) args.push('--entitlements', entitlements);
-  runCommand('/usr/bin/codesign', [...args, filename]);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      runCommand('/usr/bin/codesign', [...args, filename]);
+      break;
+    } catch (error) {
+      if (attempt >= 3 || identity === '-' || !/timestamp was expected but was not found|timestamp service is not available/i.test(error.message)) throw error;
+      wait(2000 * attempt);
+    }
+  }
   runCommand('/usr/bin/codesign', ['--verify', '--strict', filename]);
 }

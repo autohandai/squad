@@ -33,9 +33,7 @@ list to the section for that version.
 ### Fixed
 
 - Continuing a chat from iPhone or opening a search result keeps the requested message in view, even when the conversation takes longer to load.
-
-### Fixed
-
+- The Windows desktop build can compile the owner-key check. Mac builds retry interrupted signing and disk image conversion before giving up.
 - Squad can reopen after a Mac or Linux restart when another app gets the previous Squad process ID. New worker records identify the boot they came from. Squad still waits for any remaining work to stop.
 - A temporary interruption while downloading the reading voice can recover without restarting the whole build.
 
