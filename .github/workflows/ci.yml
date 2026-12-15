@@ -97,6 +97,7 @@ jobs:
       - name: Check attention and verified desktop upgrades
         run: |
           bun run check:work-attention
+          bun run check:teammate-suggestions
           bun run check:desktop-updates
           bun run check:apple-signing
           bun run check:system-reset
@@ -236,6 +237,7 @@ jobs:
           bun run check:member-by-chat:browser
           bun run check:channel-replies
           bun run check:team-proposals:browser
+          bun run check:teammate-suggestions:browser
 
       - name: Upload update regression evidence
         if: always()

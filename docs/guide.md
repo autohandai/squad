@@ -33,6 +33,12 @@ looks at the folders you choose and suggests specialists; nothing else is
 created until you save a member yourself. Role templates give a starting
 point when you add a member, and every field stays editable afterwards.
 
+If you keep asking for similar work, look for **Suggested teammates** in
+**Inbox**. A member can also explain why another specialist would help.
+Choose **Review teammate** to edit who joins or dismiss that role for 30
+days. To run a check now or switch suggestions off, open **Settings →
+Self-improvement**. See [how suggestions work](integration/teammate-suggestions.md).
+
 Each member can work in up to five project folders
 (`AUTOHAND_SQUAD_MAX_PROJECTS_PER_MEMBER`, see
 [configuration](development.md#configuration)). Folders must be inside your

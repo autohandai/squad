@@ -57,6 +57,8 @@ import { MemberAvailability } from "./server/members/availability.mjs";
 import { GoalManager } from "./server/goal-manager.mjs";
 import { contextUsageFromUsage } from "./server/queues/context-gauge.mjs";
 import { privateLaunch } from "./server/queues/store.mjs";
+import { createTeammateSuggestions } from "./server/team/teammate-suggestions.mjs";
+import { teamToolPolicy } from "./src/lib/permission-policy.js";
 import { ProjectObserver } from "./server/project-observer.mjs";
 import { createProjectObserverReview } from "./server/project-observer-review.mjs";
 import { cleanWorkResult, withWorkProgress } from "./server/work-progress.mjs";
@@ -640,7 +642,31 @@ bridgeEvents.on("member.stopped", ({ memberId }) => vault.closeMember(memberId))
 const artifacts = createArtifactService({ stateDir: squadStateDir, members: teamMembers, emit: emitBridgeEvent });
 // Files each member made in its folders, recorded after every turn on any engine (ADR-0287).
 const memberFiles = createMemberFiles({ stateDir: squadStateDir });
+const teammateSuggestions = createTeammateSuggestions({
+  stateDir: squadStateDir, runs, members: teamMembers, assertCurrent: assertOwnerExecution, emit: emitBridgeEvent,
+  onError: () => logEvent(SEVERITY.WARN, "Could not check for repeated work.", { "event.name": "teammate.suggestions.error" }),
+});
 const team = createTeamService({
+  suggestTeammate: async (args, session, assertSession) => {
+    const policy = async () => {
+      const access = await agentChannelActions.memberAccess(session.memberId);
+      assertSession();
+      if (!access?.agent || access.removed) throw new Error("This member is no longer available.");
+      return teamToolPolicy(access.agent.permissions, "squad_suggest_teammate", session.workspace);
+    };
+    let permission = await policy();
+    if (permission === "ask") {
+      if (!(await teammateSuggestions.snapshot()).enabled) throw new Error("Teammate suggestions are off in Self-improvement.");
+      assertSession();
+      const answer = await personQuestions.ask({ runId: session.runId, agentId: session.memberId,
+        question: `Suggest a ${args.role} in Inbox for you to review? No member will be created.`,
+        options: ["Allow once", "Deny"], waitMs: 15_000 });
+      if (answer?.status !== "answered" || answer.answer !== "Allow once") throw new Error("The person did not approve this suggestion.");
+      permission = await policy();
+    }
+    if (permission === "block") throw new Error("Teammate suggestions are blocked for this member.");
+    return teammateSuggestions.propose(session.memberId, args, assertSession);
+  },
   reportFeedback: (input) => submitAgentFeedback(input),
   recipes: recipeStoreFor(squadStateDir),
   stateDir: squadStateDir,
@@ -4983,6 +5009,7 @@ async function stopRun(run, reason = "stopped") {
 
 async function stopManagedRuns(reason = "service stopped") {
   projectObserver.stop();
+  await teammateSuggestions.stop();
   let stoppedRuns = 0;
   for (const memberId of new Set((await goals.list()).filter((goal) => goal.status === "running").map((goal) => goal.agentId))) await goals.pauseForMember(memberId, reason);
   for (const memberId of activeChats.keys()) stopChats(memberId);
@@ -5001,6 +5028,7 @@ async function stopManagedRuns(reason = "service stopped") {
 function shutdownServer() {
   if (shuttingDown) return;
   shuttingDown = true;
+  void teammateSuggestions.stop();
   computerUse.close();
   projectObserver.stop();
   if (dreamTimer) clearInterval(dreamTimer);
@@ -8531,6 +8559,7 @@ function beginChatRun(payload, workId, startedAt) {
     personPrompt: String(payload.personPrompt || "").slice(0, 20000),
     // What the owner typed, kept only when the turn itself came from the app: what a dream may read.
     typed: typedByOwner(payload),
+    dryRun: payload.dryRun === true,
     // What the person pasted into that message: Dreaming never quotes it (ADR-0293).
     personPasted: boundedPasted(payload.personPasted),
     // What was attached, as references (never bytes or paths), so the
@@ -8701,6 +8730,7 @@ function finishChatRun(run, { result = null, error = null, aborted = false } = {
     run.launch = null; // a finished turn is never retried from the Runs tab
   }
   runHistory.persist();
+  if (run.status === "completed" && run.typed && !run.dryRun) teammateSuggestions.schedule();
 }
 
 // Recall (ADR-0115): the block a member receives about earlier conversations.
@@ -9121,6 +9151,7 @@ function routeContext() {
     persistRuns: () => runHistory.persist(),
     goals,
     projectObserver,
+    teammateSuggestions,
     availability: memberAvailability,
     executeTurn: executeBridgeTurn,
     prepareMemberTask: async memberId => {
@@ -10394,6 +10425,7 @@ server.listen(port, host, () => {
   loadRoutePlugins(routeContext(), { log: console.log }).catch((error) => console.error(`route plug-ins failed: ${error?.message || error}`));
   const checkNotice = checkSwitchNotice();
   if (checkNotice) console.log(checkNotice);
+  if (privateOwnerContext.canWrite && backgroundWorkAllowed("teammates")) teammateSuggestions.start();
   if (privateOwnerContext.canWrite && backgroundWorkAllowed("observer")) projectObserver.start().catch(error => console.error(`project observer could not start: ${error.message}`));
   if (privateOwnerContext.canWrite && backgroundWorkAllowed("dreaming")) { dreamTimer = setInterval(() => void dreamScheduler.tick().catch(() => {}), 60_000); dreamTimer.unref?.(); }
   logEvent(SEVERITY.INFO, `bridge listening on http://${host}:${port}`, {
