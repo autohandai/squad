@@ -11,6 +11,7 @@ list to the section for that version.
 ## [Unreleased]
 ### Added
 
+- Squad can suggest a teammate in **Inbox** after three similar requests in 14 days. Members can also recommend someone. Edit the role before creating a member, dismiss it for 30 days or turn suggestions off in **Settings → Self-improvement**.
 - Try **Sketch** for dotted paper and ink outlines, or **Blueprint** for a drafting grid. Appearance previews each skin in your current light or dark mode.
 - Six more Brazilian birds are available in Flat, 3D and Clay. Search for Tiê-sangue, Tangará, Saíra-sete-cores, Topetinho-vermelho, Papagaio-verdadeiro or Pica-pau-amarelo.
 - Find Competitor watch, Engineering team, Inbox follow-up, Lead research team, Marketing campaign team and SEO growth team in Marketplace. You can also add any of their 21 specialists individually.

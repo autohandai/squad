@@ -69,6 +69,7 @@ export function historyRecord(run) {
     prompt: String(run.prompt || "").slice(0, 20000),
     requestId: String(run.requestId || ""),
     person: run.person === true,
+    ...(run.dryRun ? { dryRun: true } : {}),
     personPrompt: String(run.personPrompt || "").slice(0, 20000),
     typed: typeof run.typed === "string" ? run.typed.slice(0, 20000) : "",
     personPasted: Array.isArray(run.personPasted) ? run.personPasted.filter(item => typeof item === "string").slice(0, 20).map(item => item.slice(0, 20000)) : [],

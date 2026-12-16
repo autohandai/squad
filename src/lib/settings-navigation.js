@@ -112,7 +112,7 @@ export const SETTINGS_KEYWORDS = Object.freeze({
   notifications: 'notifications alerts sound badge desktop notify',
   voice: 'voice read aloud speech elevenlabs tts microphone dictation',
   vault: 'vault password login card secrets credentials personal details',
-  improvement: 'self-improvement observer review projects learning',
+  improvement: 'self-improvement observer review projects learning suggest teammates suggestions recurring repeated work',
   handoff: 'handoff retry checkpoint teammate',
   'mission-control': 'needs you work inbox stopped',
   runtime: 'runtime bridge cli engine sessions outside hooks storage version',

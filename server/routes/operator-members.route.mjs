@@ -77,7 +77,7 @@ function chosenVoice(value) {
   return voice.id;
 }
 
-async function createMember(ctx, input) {
+export async function createMember(ctx, input, { suggested = false } = {}) {
   keys(input, ['request_id', 'name', 'role', 'description', 'responsibilities', 'instructions', 'personality', 'skills', 'memories', 'workspace', 'engine', 'voice', 'creatingMemberId']);
   if (typeof input.request_id !== 'string' || !input.request_id.trim() || input.request_id.length > 256) throw fail('Provide a stable request_id for member creation.');
   const { request_id, workspace = '', engine, skills = [], memories: initialMemory = [], voice: requestedVoice, creatingMemberId, ...fields } = input;
@@ -101,7 +101,13 @@ async function createMember(ctx, input) {
   // Member-managed creation uses the acting member's saved rules, including
   // narrower workspace overrides. The operator creates directly for the owner.
   const creator = creatingMemberId ? (await accessFor(ctx, creatingMemberId)).agent : null;
-  const permissions = creator ? structuredClone({
+  // Only the owner's review endpoint selects these conservative defaults.
+  // A suggestion never brings along the proposing member's access.
+  const permissions = suggested ? {
+    ladderLevel: 'suggest-commands', permissionMode: 'interactive',
+    modes: capabilityModesForRank(CAPABILITIES, 2), builtInPolicies: builtInPoliciesForRank(2),
+    sensitivePaths: [...DEFAULT_SENSITIVE_PATHS],
+  } : creator ? structuredClone({
     ...creator.permissions,
     ...creator.permissions?.workspaceOverrides?.[folder],
   }) : {

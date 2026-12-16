@@ -37,7 +37,7 @@ export function workRowsInProgress(rows) {
  * what a member proposes (a channel, a routine, a memory). Inside a kind,
  * newest first.
  */
-export const DECISION_KINDS = ["approval", "vault", "folder", "handoff", "channel", "routine", "memory"];
+export const DECISION_KINDS = ["approval", "vault", "folder", "handoff", "channel", "routine", "teammate", "memory"];
 
 const newestFirst = (a, b) => String(b.at || "").localeCompare(String(a.at || ""));
 
@@ -107,6 +107,7 @@ export function decisionAction(kind, row = {}, copy = {}) {
     case "folder": return copy.decideFolder || "Allow or decline";
     case "handoff": return copy.reviewHandoff || "Review handoff";
     case "channel": return copy.approveChannel || "Approve channel";
+    case "teammate": return copy.reviewTeammate || "Review teammate";
     case "routine": return copy.confirmRoutine || "Confirm routine";
     case "memory": return copy.reviewMemory || "Review memory";
     default: return copy.open || "Open";
@@ -118,8 +119,8 @@ export function decisionAction(kind, row = {}, copy = {}) {
  * newest first inside a kind. Each row keeps its source row under `item`
  * so the existing navigation targets still get what they expect.
  */
-export function decisionRows({ approvals = [], vaultRequests = [], folderRequests = [], handoffs = [], channelProposals = [], routineProposals = [], memoryProposals = [] } = {}, copy = {}) {
-  const byKind = { approval: approvals, vault: vaultRequests, folder: folderRequests, handoff: handoffs, channel: channelProposals, routine: routineProposals, memory: memoryProposals };
+export function decisionRows({ approvals = [], vaultRequests = [], folderRequests = [], handoffs = [], channelProposals = [], routineProposals = [], teammateProposals = [], memoryProposals = [] } = {}, copy = {}) {
+  const byKind = { approval: approvals, vault: vaultRequests, folder: folderRequests, handoff: handoffs, channel: channelProposals, routine: routineProposals, teammate: teammateProposals, memory: memoryProposals };
   const rows = [];
   for (const kind of DECISION_KINDS) {
     const list = [...(byKind[kind] || [])].sort(newestFirst);
@@ -217,8 +218,8 @@ export function stoppedWorkRows(rows = [], handoffs = [], copy = {}) {
  * already an unread reply, so counting it again put the same thing on the
  * badge twice. Reading an update must never acknowledge away a decision.
  */
-export function workAttentionCount({ replies = [], unreadChannels = [], approvals = [], handoffs = [], memoryProposals = [], vaultRequests = [], folderRequests = [], channelProposals = [], routineProposals = [] } = {}) {
-  return decisionRows({ approvals, vaultRequests, folderRequests, handoffs, channelProposals, routineProposals, memoryProposals }).length + replies.length + unreadChannels.length;
+export function workAttentionCount({ replies = [], unreadChannels = [], approvals = [], handoffs = [], memoryProposals = [], vaultRequests = [], folderRequests = [], channelProposals = [], routineProposals = [], teammateProposals = [] } = {}) {
+  return decisionRows({ approvals, vaultRequests, folderRequests, handoffs, channelProposals, routineProposals, teammateProposals, memoryProposals }).length + replies.length + unreadChannels.length;
 }
 
 /**

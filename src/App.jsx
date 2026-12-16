@@ -10,6 +10,8 @@ import { QuickChatPanel } from "@/components/chat/QuickChatPanel";
 import { QuickChatPreferences, saveQuickChatSettings } from "@/components/settings/QuickChatPreferences";
 import { BackupSettings } from "@/components/settings/BackupSettings";
 import React, { Fragment, Suspense, createContext, lazy, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { TeammateReview, TeammateSuggestionSetting } from "@/components/members/TeammateSuggestions";
+import { useTeammateSuggestions } from "@/lib/use-teammate-suggestions";
 import { useProjectObserver } from "@/lib/use-project-observer";
 import { onDesktopMenu } from "@/lib/desktop-menu";
 import { isSystemResetPending, pendingSystemReset, allowsPendingResetRequest } from "@/lib/system-reset";
@@ -6498,6 +6500,12 @@ function App({ initialData }) {
       }
     }
   };
+  const teammateSuggestions = useTeammateSuggestions(api,
+    bridgeAnswered && !runtime?.bridgeUnavailable && runtime?.account?.signedIn === true && route.split("?")[0] !== "/quick-chat");
+  const { rows: inboxTeammates, refresh: reloadSuggestions } = teammateSuggestions;
+  const [reviewTeammate, setReviewTeammate] = useState(null);
+  const selectedSuggestion = inboxTeammates.find(item => item.id === reviewTeammate);
+
   // One owned stream per window leaves HTTP/1 connection slots for saves and
   // prompts when another window is open. Notifications carry no secret data;
   // every reload still checks the captured ownership generation.
@@ -6512,6 +6520,12 @@ function App({ initialData }) {
       void reloadChannelsFromBridge();
     };
     source.addEventListener("channels.changed",onChanged);
+    source.addEventListener("teammate.suggestions.changed", reloadSuggestions);
+    let opened = false;
+    source.addEventListener("open", () => {
+      if (opened) void reloadSuggestions();
+      opened = true;
+    });
     source.addEventListener("notifications.settings.changed", () => void loadNotificationSettings().catch(() => {}));
     source.addEventListener("vault.changed",()=>void vaultRequests.reload());
     source.addEventListener("mobile.decisions", () => { void mobileTeamDecisionsRef.current?.(); void mobileMarketplaceRef.current?.(); });
@@ -6528,7 +6542,7 @@ function App({ initialData }) {
     source.addEventListener("error", () => setPulseLive(false));
     source.addEventListener("state.changed", () => wakePolls("changed"));
     return () => { setPulseLive(false); source.close(); };
-  }, [relayConfig.enabled, reloadChannelsFromBridge, refreshRelayStatus,vaultRequests.reload, loadNotificationSettings]);
+  }, [relayConfig.enabled, reloadChannelsFromBridge, refreshRelayStatus,vaultRequests.reload, loadNotificationSettings, reloadSuggestions]);
 
   const relayWorkspaces = useMemo(
     () => buildWorkspaceList({ relayConfig, relayStatus, hostName: runtime?.hostName, copy: localeCopy }),
@@ -7221,8 +7235,8 @@ function App({ initialData }) {
   // (ADR-0121). Work that stopped has its own count on the page; a failed
   // reply is already an unread reply, so counting it again doubled it.
   const inboxAttention = useMemo(
-    () => ({ replies: inboxReplies, unreadChannels: inboxUnreadChannels, handoffs: inboxHandoffs, approvals: inboxApprovals, memoryProposals: inboxMemory, vaultRequests: inboxVault, folderRequests: inboxFolders, channelProposals: inboxChannelProposals, routineProposals: inboxRoutines }),
-    [inboxReplies, inboxUnreadChannels, inboxHandoffs, inboxApprovals, inboxMemory, inboxVault, inboxFolders, inboxChannelProposals, inboxRoutines]
+    () => ({ replies: inboxReplies, unreadChannels: inboxUnreadChannels, handoffs: inboxHandoffs, approvals: inboxApprovals, memoryProposals: inboxMemory, vaultRequests: inboxVault, folderRequests: inboxFolders, channelProposals: inboxChannelProposals, routineProposals: inboxRoutines, teammateProposals: inboxTeammates }),
+    [inboxReplies, inboxUnreadChannels, inboxHandoffs, inboxApprovals, inboxMemory, inboxVault, inboxFolders, inboxChannelProposals, inboxRoutines, inboxTeammates]
   );
   const inboxCount = workAttentionCount(inboxAttention) + (sidebarCounts.permissionWarnings || 0);
   const markChannelsRead = useCallback((ids) => {
@@ -10633,6 +10647,18 @@ function App({ initialData }) {
     <PresenceContext.Provider value={presenceContextValue}>
     <RemoteMembersContext.Provider value={remoteMembersContextValue}>
     <TooltipProvider>
+      {selectedSuggestion && (
+        <TeammateReview
+          key={selectedSuggestion.id}
+          suggestion={selectedSuggestion}
+          suggestions={teammateSuggestions}
+          onClose={() => setReviewTeammate(null)}
+          onCreated={async id => {
+            await reloadChannelsFromBridge().catch(() => {});
+            navigate(memberChatPath(id));
+          }}
+        />
+      )}
       <MemberAvatarDialog
         agent={avatarTarget}
         open={Boolean(avatarTarget)}
@@ -10975,6 +11001,7 @@ function App({ initialData }) {
                 attention={inboxAttention}
                 attentionCount={inboxCount}
                 attentionNavigate={{
+                  teammate: item => setReviewTeammate(item.id),
                   channel: (channelId) => navigate(channelsPath(channelId)),
                   member: (agentId) => navigate(memberChatPath(agentId)),
                   task: (item) => navigate(missionControlPath({ task: item.task?.id })),
@@ -11070,6 +11097,8 @@ function App({ initialData }) {
                 onNotificationSettingsChange={updateNotificationSettings}
                 onTestNotification={sendTestNotification}
                 onRebuildSearchIndex={rebuildSearchIndex}
+                teammateSuggestions={teammateSuggestions}
+                onReviewTeammate={id => id ? setReviewTeammate(id) : navigate(missionControlPath({ view: "needs-you" }))}
                 projectObserver={projectObserver}
                 improvementSettings={improvementSettings}
                 onImprovementSettingsChange={setImprovementSettings}
@@ -26253,6 +26282,8 @@ function SettingsPage({
   onNotificationSettingsChange,
   onTestNotification,
   onRebuildSearchIndex,
+  teammateSuggestions,
+  onReviewTeammate,
   projectObserver = null,
   improvementSettings = DEFAULT_IMPROVEMENT_SETTINGS,
   onImprovementSettingsChange,
@@ -26753,6 +26784,7 @@ function SettingsPage({
               onCheckedChange={(checked) => onImprovementSettingsChange?.({ ...improvementSettings, applyAutomatically: checked === true })}
             />
           </Field>
+          <TeammateSuggestionSetting suggestions={teammateSuggestions} onReview={onReviewTeammate} />
           <Field orientation="horizontal" className="items-center justify-between gap-6 py-4">
             <FieldContent className="min-w-0 max-w-xl gap-1.5">
               <FieldTitle><label htmlFor="observe-projects">Observe assigned projects</label></FieldTitle>
