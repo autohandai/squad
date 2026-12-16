@@ -283,6 +283,18 @@ TOOLS.push({
 });
 
 TOOLS.push({
+  name: "squad_suggest_teammate",
+  description: "Suggest a single missing specialist for recurring work you have observed. Check squad_team first. Use a short general reason without quotes, secrets or private data. Creates an Inbox draft only. The person decides whether to add the member.",
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["role", "description", "reason"],
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: PROFILE_LIMITS.name, description: "Optional short first name." },
+      role: { type: "string", minLength: 1, maxLength: PROFILE_LIMITS.role, description: "The missing job title." },
+      description: { type: "string", minLength: 1, maxLength: PROFILE_LIMITS.description, description: "What the member would own and deliver." },
+      reason: { type: "string", minLength: 1, maxLength: 300, description: "Which work repeats and why a separate owner would help." },
+    },
+  },
+}, {
   name: "squad_propose_team",
   description: "Propose new Squad members as a team for the person to confirm. For direct creation use squad_create_member under your saved management permission. Autohand Code's create_team/add_teammate start processes inside your own session and never make a Squad member. Squad shows the roster under your reply with a Create team button; nothing is created until the person confirms. Describe each member's role and what they own; names and skills are optional.",
   inputSchema: {
@@ -454,6 +466,7 @@ export function teamInstructions({ memory = [], memberId = "", depth = 0 } = {})
     "- For a requested reminder or anything that should happen later or repeat (\"remind me every day at 9am to…\"), call squad_schedule in this turn. The request authorizes it: do not ask for confirmation again. Report the persisted receipt in plain words: what, when with the timezone, and the next run. Use mode propose for an unsolicited suggestion or an explicit draft. A scheduled automation is not a blocked task. An automation that should start when another service calls it is a webhook routine (squad_create_routine with trigger webhook); the person copies its URL from Automations.",
     "- squad_ask asks the person one question and waits for the answer, when you cannot continue without it, in a conversation they are watching; otherwise end your reply with the question. Do not ask what you can find out with your tools.",
     "- squad_read_chat reads one of your saved earlier chats in full by the id shown in 'Earlier conversations', when the person refers to something the short recall line does not cover.",
+    "- When the person repeatedly asks for work outside the current roster, check squad_team. If a distinct specialist would help, use squad_suggest_teammate once with a concrete reason and responsibility. The person decides in Inbox. Never create a member, start a routine or interrupt the task because of a suggestion.",
     "- To add teammates or build an organisation of agents, call squad_propose_team with each member's role and what they own; the person confirms the roster in Squad and the members are created there. For requested direct creation, squad_create_member saves a real member under your management permission; use squad_get_member_profile, squad_update_member_profile, squad_set_member_skills and squad_set_member_memories to configure it, squad_create_routine/squad_update_routine for its saved automations, and squad_set_member_permissions for how it acts (Ask me first, Play it safe or Act on its own; Manage the team; connectors), never more than you have yourself unless the person agrees. Creation never starts work. Autohand Code's create_team, add_teammate and delegate_* tools run inside your own session and never create a Squad member; do not offer them as a way to build the team.",
     "- When you need a decision or an answer from the person, finish your reply with the question and wait for their next message; ask_followup_question is not available in Squad. When a tool asks for permission, Squad shows the person an Allow/Deny card for it, so say what you are waiting for rather than treating a denial as final. Keep drafts safe: write the design or brief you promised to a file in the workspace, or save it with squad_remember, before you ask where it should go.",
     depth >= TEAM_MAX_DEPTH - 1 ? "- You are answering a teammate's message several hops deep: finish this yourself and do not message further teammates." : "",
@@ -469,7 +482,7 @@ export function teamInstructions({ memory = [], memberId = "", depth = 0 } = {})
   return sections.join("\n\n");
 }
 
-export function createTeamService({ replyEmail = null, emailPolicyFor = null, reportFeedback = null, recipes = null, stateDir, rootDir, bridgeUrl, nodePath = process.execPath, members, isBusy, deliver, runAction, assignTask, getProfile, getWorkPlan, getModels, setFallbacks, setAvatar, memoryLibrary, dreams = () => null, artifacts, ownedData, manageMembers, channels = {}, chats = null, askPerson = null, emit = () => {} }) {
+export function createTeamService({ replyEmail = null, emailPolicyFor = null, reportFeedback = null, recipes = null, stateDir, rootDir, bridgeUrl, nodePath = process.execPath, members, isBusy, deliver, runAction, assignTask, getProfile, getWorkPlan, getModels, setFallbacks, setAvatar, memoryLibrary, dreams = () => null, artifacts, ownedData, manageMembers, suggestTeammate, channels = {}, chats = null, askPerson = null, emit = () => {} }) {
   const store = createTeamStore({ stateDir });
   const sessions = new Map();
   const byToken = new Map();
@@ -617,12 +630,16 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
     if (errors.length) return failure(errors.join("; "));
     const operation = { ...session, operationId };
     try {
-      if (MANAGED_MANAGEMENT_TOOLS.some(tool => tool.name === name)) {
-        if (!manageMembers) throw new TeamError('Member management is unavailable in this runtime.');
+      if (name === "squad_suggest_teammate" || MANAGED_MANAGEMENT_TOOLS.some(tool => tool.name === name)) {
         const assertCurrent = () => {
           const current = byToken.get(session.token);
           if (!current?.active || current.runId !== session.runId) throw new TeamError('This member has no active Squad turn.', 401);
         };
+        if (name === "squad_suggest_teammate") {
+          if (!suggestTeammate) throw new TeamError("Teammate suggestions are unavailable in this runtime.");
+          return text(await suggestTeammate(args, operation, assertCurrent));
+        }
+        if (!manageMembers) throw new TeamError('Member management is unavailable in this runtime.');
         return text(await manageMembers(name, args, operation, assertCurrent));
       }
       switch (name) {

@@ -1,4 +1,4 @@
-import { ArrowRight, Bot, BrainCog, CalendarClock, FolderOpen, Hash, Inbox, KeyRound, MessageSquare, RefreshCw, Workflow } from "lucide-react";
+import { ArrowRight, Bot, BrainCog, CalendarClock, FolderOpen, Hash, Inbox, KeyRound, MessageSquare, RefreshCw, UserRoundPlus, Workflow } from "lucide-react";
 
 import { GroupLabel, StatusDot } from "@/components/execution/bits";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
  * surface that owns its action; nothing is decided here.
  */
 
-const DECISION_ICONS = { approval: Workflow, vault: KeyRound, folder: FolderOpen, handoff: Bot, channel: Hash, routine: CalendarClock, memory: BrainCog };
+const DECISION_ICONS = { approval: Workflow, vault: KeyRound, folder: FolderOpen, handoff: Bot, channel: Hash, routine: CalendarClock, teammate: UserRoundPlus, memory: BrainCog };
 
 function Section({ title, count, empty, children, testId }) {
   return (
@@ -122,6 +122,7 @@ export function NeedsYouList({
   folderRequests = [],
   channelProposals = [],
   routineProposals = [],
+  teammateProposals = [],
   rows = [],
   copy = {},
   navigate = {},
@@ -131,7 +132,7 @@ export function NeedsYouList({
   replayingRowId = "",
   selectedRowId = "",
 }) {
-  const decisions = decisionRows({ approvals, vaultRequests, folderRequests, handoffs, channelProposals, routineProposals, memoryProposals }, copy);
+  const decisions = decisionRows({ approvals, vaultRequests, folderRequests, handoffs, channelProposals, routineProposals, teammateProposals, memoryProposals }, copy);
   const unread = unreadRows({ replies, unreadChannels });
   const allStopped = stoppedWorkRows(rows, handoffs, copy);
   const [hiddenStopped, hideStopped, unhideStopped] = useHiddenStopped();
@@ -143,6 +144,7 @@ export function NeedsYouList({
     folder: copy.inboxFolders || "Folder access",
     handoff: copy.inboxHandoffs || "Handoffs",
     channel: copy.inboxChannelProposals || "Channel proposals",
+    teammate: copy.inboxTeammates || "Suggested teammates",
     routine: copy.inboxRoutineProposals || "Routine proposals",
     memory: copy.inboxMemory || "Memory proposals",
   };
@@ -154,6 +156,7 @@ export function NeedsYouList({
       case "folder": return navigate.folder?.(item);
       case "handoff": return navigate.task?.(item);
       case "channel": return navigate.channelProposal?.(item);
+      case "teammate": return navigate.teammate?.(item);
       case "routine": return navigate.routine?.(item);
       case "memory": return navigate.memory?.(item);
       default: return undefined;
