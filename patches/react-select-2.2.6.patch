@@ -1,0 +1,24 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -448,7 +448,7 @@
+       const currentItem = enabledItems.find((item) => item.ref.current === document.activeElement);
+       const nextItem = findNextItem(enabledItems, search, currentItem);
+       if (nextItem) {
+-        setTimeout(() => nextItem.ref.current.focus());
++        setTimeout(() => nextItem.ref.current?.focus());
+       }
+     });
+     const itemRefCallback = React.useCallback(
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -381,7 +381,7 @@
+       const currentItem = enabledItems.find((item) => item.ref.current === document.activeElement);
+       const nextItem = findNextItem(enabledItems, search, currentItem);
+       if (nextItem) {
+-        setTimeout(() => nextItem.ref.current.focus());
++        setTimeout(() => nextItem.ref.current?.focus());
+       }
+     });
+     const itemRefCallback = React.useCallback(

@@ -92,6 +92,21 @@ try{
   await until(()=>browser.evaluate(`Boolean(${combo('Model')})`),'the primary has a model picker');
 
   await until(() => browser.evaluate('window.voiceCommitted === true'), 'initial voice saved before the first engine selection');
+  // Closing before the deferred typeahead focus runs must leave a usable
+  // picker. Dispatch in one turn so this also catches the race on fast CI.
+  await browser.evaluate("document.querySelector('#chat-harness').focus()");
+  await key('Enter','Enter',13);
+  await until(()=>browser.evaluate("document.activeElement?.getAttribute('role')==='option'"),'first option focused');
+  await browser.evaluate(`(() => {
+    const option = document.activeElement;
+    for (const key of ['c', 'Escape']) {
+      option.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles:true, cancelable:true }));
+    }
+  })()`);
+  await until(()=>browser.evaluate("!document.querySelector('[role=listbox]') && document.activeElement?.id==='chat-harness'"),'Escape returns to the engine picker');
+  assert.deepEqual(browser.errors, [], 'no stale focus after closing a search');
+  assert.equal((await saved()).harness.id, 'autohand', 'dismissing the search preserves the engine');
+
   // 1. Engine by keyboard: Autohand Code -> Codex saves at once, on the
   //    engine's default model, and the old primary takes Codex's fallback place.
   await browser.evaluate("document.querySelector('#chat-harness').focus()");
