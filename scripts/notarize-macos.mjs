@@ -63,12 +63,29 @@ export async function signApp(app, { identity, run = tool }) {
   return order;
 }
 
+// A failed conversion can leave a partial destination. Remove only the
+// scratch output so the next try cannot reuse it or touch the input.
+async function convert(run, wait, source, format, output) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return must(run, '/usr/bin/hdiutil', ['convert', source, '-format', format,
+        ...(format === 'UDZO' ? ['-imagekey', 'zlib-level=9'] : []), '-o', output]);
+    } catch (error) {
+      if (attempt >= 3 || !/convert failed - (internal error|resource busy)/i.test(error.message)) {
+        throw new Error(`Disk image conversion to ${format} failed on attempt ${attempt}. ${error.message}`, { cause: error });
+      }
+      await rm(output, { force: true });
+      await wait(2000 * attempt);
+    }
+  }
+}
+
 /** Replace the app inside a disk image, keeping the window layout and icon Tauri gave it. */
-export async function replaceAppInDmg(dmg, app, { run = tool } = {}) {
+export async function replaceAppInDmg(dmg, app, { run = tool, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   const scratch = await mkdtemp(join(dirname(dirname(dmg)), '.squad-dmg-'));
   const writable = join(scratch, 'rw.dmg'), mount = join(scratch, 'mount'), packed = join(scratch, 'packed.dmg');
   try {
-    must(run, '/usr/bin/hdiutil', ['convert', dmg, '-format', 'UDRW', '-o', writable]);
+    await convert(run, wait, dmg, 'UDRW', writable);
     // Stapling adds a file and signatures change size; leave room for both.
     const kilobytes = Number(must(run, '/usr/bin/du', ['-sk', app]).stdout.trim().split(/\s+/)[0]);
     must(run, '/usr/bin/hdiutil', ['resize', '-size', `${Math.ceil(kilobytes / 1024) * 2 + 64}m`, writable]);
@@ -86,7 +103,7 @@ export async function replaceAppInDmg(dmg, app, { run = tool } = {}) {
       }
       if (detached.status !== 0) throw new Error(`The disk image did not detach: ${detached.stderr.trim()}`);
     }
-    must(run, '/usr/bin/hdiutil', ['convert', writable, '-format', 'UDZO', '-imagekey', 'zlib-level=9', '-o', packed]);
+    await convert(run, wait, writable, 'UDZO', packed);
     await rename(packed, dmg);
   } finally { await rm(scratch, { recursive: true, force: true }); }
 }
@@ -103,7 +120,7 @@ export async function notarizeDesktop({ app, dmg, env = process.env, run = tool,
     await notarize(zip, { env, run });
   } finally { await rm(scratch, { recursive: true, force: true }); }
   await staple(app, { run, wait });
-  await replaceAppInDmg(dmg, app, { run });
+  await replaceAppInDmg(dmg, app, { run, wait });
   must(run, '/usr/bin/codesign', ['--force', '--sign', identity, '--timestamp', '--identifier', `${APP_IDENTIFIER}.dmg`, dmg]);
   await notarize(dmg, { env, run });
   await staple(dmg, { run, wait });

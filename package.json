@@ -305,6 +305,9 @@
     "check:chat-preload:browser": "node scripts/check-chat-preload-browser.mjs",
     "check:mac-share": "node scripts/check-mac-share.mjs"
   },
+  "patchedDependencies": {
+    "@radix-ui/react-select@2.2.6": "patches/react-select-2.2.6.patch"
+  },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.296",
     "@autohand/squad-portable": "./packages/squad-portable",

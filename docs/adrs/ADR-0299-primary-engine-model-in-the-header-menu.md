@@ -145,3 +145,25 @@ blurring the half-typed field, is fixed, and the four product runs after it
 passed. Also exit 0: `check-model-routing`, `check-model-routing-bridge`,
 `check-model-fallbacks-browser`, `check-mobile-runtime`,
 `check-control-plane`, `check-jsx-imports`.
+
+## Closing the list during typeahead, 2026-12-16
+
+The [December 15 release](https://github.com/autohandai/squad/actions/runs/49453526116/job/152233024877)
+stopped on a null `focus` in the engine menu browser check. A pending voice
+save and the engine change both looked like possible sources of a re-render.
+Typing just `c` and pressing Escape in the same browser turn reproduced
+the exception even with both saves out of the picture. Waiting 40 ms before
+Escape hid it. Radix Select 2.2.6 schedules focus on the matched option
+with a timer. Closing the list clears the option's ref before the timer runs.
+
+Trying Select 2.4.4 alone removed the null access but failed to return focus
+to the picker inside the existing popover. Keep the current Radix versions
+together and use a Bun patch to skip the delayed focus when its target has
+unmounted. This covers both module formats, including other Select lists.
+The patch is tied to 2.2.6 and must be retired when a coordinated upgrade
+passes the same keyboard check.
+
+`node scripts/check-engine-popover-browser.mjs` now dispatches both keys
+in one turn. It failed on the original null access and passed with the patch,
+including the focus, unchanged assignment and subsequent keyboard selection
+checks. The test still fails on any uncaught browser error.

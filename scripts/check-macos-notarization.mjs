@@ -5,6 +5,7 @@
 // gate's refusals also run against real, ad-hoc signed fixtures. No keychain
 // identity, no notary submission, no secret.
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { appendFile, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,6 +27,39 @@ const never = () => { throw new Error('a tool ran'); };
 const onMac = process.platform === 'darwin';
 
 try {
+  // The failing nightly did not distinguish unpacking from repacking.
+  // Exercise both, including a partial file and the permanent failure path.
+  const imageDir = join(root, 'images');
+  await mkdir(imageDir);
+  const original = join(imageDir, 'original.dmg');
+  for (const [reason, failures, expected] of [['internal error', 1, 2], ['internal error', 3, 3], ['no space left', 1, 1]]) {
+    await writeFile(original, 'original');
+    const calls = { UDRW: 0, UDZO: 0 };
+    function convertFixture(command, args) {
+      if (command.endsWith('/du')) return { ...ok, stdout: '1024' };
+      if (args[0] === 'attach') mkdirSync(join(args.at(-1), APP_NAME));
+      if (args[0] !== 'convert') return ok;
+      const format = args[3], output = args.at(-1);
+      assert.equal(existsSync(output), false, 'remove partial images before a retry');
+      if (++calls[format] <= failures) {
+        writeFileSync(output, 'partial');
+        return { ...ok, status: 1, stderr: 'hdiutil: convert failed - ' + reason };
+      }
+      writeFileSync(output, format);
+      return ok;
+    }
+    const replace = replaceAppInDmg(original, 'Fixture.app', { run: convertFixture, wait: async () => {} });
+    if (expected === 2) {
+      await replace;
+      assert.equal(calls.UDZO, 2);
+      assert.equal(await readFile(original, 'utf8'), 'UDZO');
+    } else {
+      await assert.rejects(replace, new RegExp('UDRW failed on attempt ' + expected));
+      assert.equal(await readFile(original, 'utf8'), 'original');
+    }
+    assert.equal(calls.UDRW, expected);
+  }
+
   // Missing credentials stop the release before anything is signed or sent.
   for (const name of Object.keys(env)) {
     const partial = { ...env, [name]: '' };
