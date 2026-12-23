@@ -3,7 +3,7 @@
 // release-signed Computer Use host must carry the release team, the hardened
 // runtime and a timestamp. Pure checks; no keychain, no codesign.
 import assert from 'node:assert/strict';
-import { assertReleaseSignature, identityTeam, parseCodesignDisplay, releaseSigningIdentity, signMacCode } from './lib/macos-signing.mjs';
+import { assertReleaseSignature, identityTeam, parseCodesignDisplay, releaseSigningIdentity, signMacCode, TIMESTAMP_WAITS } from './lib/macos-signing.mjs';
 import { developerIdRequirement } from './verify-macos-signature.mjs';
 
 const RELEASE = 'Developer ID Application: Fixture Ltd (ABCDE12345)';
@@ -17,15 +17,19 @@ signMacCode('Squad Share.appex', {
     if (commands.length < 3) throw timestampFailure;
   },
 });
-assert.deepEqual(waits, [2000, 4000]);
+assert.deepEqual(waits, [5000, 10_000]);
+assert.ok(TIMESTAMP_WAITS.reduce((total, ms) => total + ms, 0) >= 180_000, 'signing waits out a stall of several minutes');
 assert.equal(commands.length, 4);
 assert.ok(commands.slice(0, 3).every(args => args.includes('--timestamp') && args.includes(RELEASE)));
 assert.deepEqual(commands.at(-1), ['--verify', '--strict', 'Squad Share.appex']);
-for (const [error, expected] of [[timestampFailure, 3], [new Error('identity not found'), 1]]) {
+for (const [error, expected] of [[timestampFailure, TIMESTAMP_WAITS.length + 1], [new Error('identity not found'), 1]]) {
   let calls = 0;
   assert.throws(() => signMacCode('Host', { identity: RELEASE, wait() {}, runCommand() { calls++; throw error; } }), error);
   assert.equal(calls, expected);
 }
+let adhocCalls = 0;
+assert.throws(() => signMacCode('Host', { identity: '-', wait() { throw new Error('waited'); }, runCommand() { adhocCalls++; throw timestampFailure; } }), timestampFailure);
+assert.equal(adhocCalls, 1, 'an ad-hoc build asks for no timestamp and never waits');
 
 assert.equal(releaseSigningIdentity({}), '-', 'no identity is ad-hoc');
 assert.equal(releaseSigningIdentity({ APPLE_SIGNING_IDENTITY: RELEASE }), RELEASE, 'what prepare-apple-signing exports is honoured by every stager');

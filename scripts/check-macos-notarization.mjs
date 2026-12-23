@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { APP_EXECUTABLES, APP_NAME, APP_POLICY, SHARE_EXECUTABLE, LOOSE_BINARIES, PORTABLE_POLICY, machOFiles, tool } from './lib/macos-release-policy.mjs';
 import { signLooseBinary } from './lib/macos-loose-binaries.mjs';
 import { notarize, staple } from './lib/notarytool.mjs';
-import { notarizeDesktop, notarizePortable, replaceAppInDmg, signApp } from './notarize-macos.mjs';
+import { notarizeDesktop, notarizePortable, replaceAppInDmg, signApp, signDmg } from './notarize-macos.mjs';
 import { checkExecutable, sha256, verifyApp, verifyDmg, verifyPublishSet } from './verify-macos-release.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -32,12 +32,25 @@ try {
   const imageDir = join(root, 'images');
   await mkdir(imageDir);
   const original = join(imageDir, 'original.dmg');
-  for (const [reason, failures, expected] of [['internal error', 1, 2], ['internal error', 3, 3], ['no space left', 1, 1]]) {
+  for (const [reason, failures, expected, damaged] of [['internal error', 1, 2], ['Resource temporarily unavailable', 1, 2], ['internal error', 3, 3], ['no space left', 1, 1], ['', 0, 1, true]]) {
     await writeFile(original, 'original');
     const calls = { UDRW: 0, UDZO: 0 };
+    let released = 0, attached = 0;
     function convertFixture(command, args) {
-      if (command.endsWith('/du')) return { ...ok, stdout: '1024' };
-      if (args[0] === 'attach') mkdirSync(join(args.at(-1), APP_NAME));
+      // `hdiutil resize` damaged the volume on macOS 26.7.3 (ADR-0307).
+      assert.notEqual(args[0], 'resize', 'the image is never resized');
+      if (command.endsWith('/fsck_hfs')) {
+        assert.deepEqual(args, ['-fn', '/dev/rdisk9s1']);
+        return damaged ? { ...ok, status: 8, stdout: '** Checking HFS Plus Volume.\n   Invalid number of allocation blocks\n' } : ok;
+      }
+      if (args.includes('-nomount')) return ++attached === 1 ? { ...ok, status: 1, stderr: 'hdiutil: attach failed - Resource temporarily unavailable' } : { ...ok, stdout: '/dev/disk9 \tGUID_partition_scheme\n/dev/disk9s1 \tApple_HFS\n' };
+      if (args[0] === 'detach') {
+        // Intel runners: the volume unmounts, the drive times out. Only its device can be retried.
+        assert.match(args[1], /^\/dev\/disk[89]$/, 'detach names the device, never the mount point');
+        assert.equal(args.includes('-force'), released % 2 === 1, 'only a retry forces');
+        return ++released % 2 ? { ...ok, status: 1, stderr: 'hdiutil: detach: timeout for DiskArbitration expired' } : ok;
+      }
+      if (args[0] === 'attach') { mkdirSync(join(args.at(-1), APP_NAME)); return { ...ok, stdout: '/dev/disk8 \tGUID_partition_scheme\n/dev/disk8s1 \tApple_HFS\t/mount\n' }; }
       if (args[0] !== 'convert') return ok;
       const format = args[3], output = args.at(-1);
       assert.equal(existsSync(output), false, 'remove partial images before a retry');
@@ -49,8 +62,14 @@ try {
       return ok;
     }
     const replace = replaceAppInDmg(original, 'Fixture.app', { run: convertFixture, wait: async () => {} });
-    if (expected === 2) {
+    if (damaged) {
+      await assert.rejects(replace, /volume is damaged: .*Invalid number of allocation blocks/);
+      assert.equal(calls.UDZO, 0, 'a damaged volume is never packed');
+      assert.equal(released, 4, 'both devices are released, on a second try');
+      assert.equal(await readFile(original, 'utf8'), 'original');
+    } else if (expected === 2) {
       await replace;
+      assert.equal(released, 4);
       assert.equal(calls.UDZO, 2);
       assert.equal(await readFile(original, 'utf8'), 'UDZO');
     } else {
@@ -59,6 +78,16 @@ try {
     }
     assert.equal(calls.UDRW, expected);
   }
+
+  // The disk image's signature waits for Apple's timestamp too, and only for that.
+  let tries = 0;
+  const signing = (failure, failures) => (_command, args) => { assert.ok(args.includes('--timestamp')); return ++tries <= failures ? { ...ok, status: 1, stderr: failure } : ok; };
+  const patience = { identity: env.APPLE_SIGNING_IDENTITY, wait() {} };
+  signDmg('/x/a.dmg', { ...patience, run: signing('/x/a.dmg: A timestamp was expected but was not found.', 2) });
+  assert.equal(tries, 3);
+  tries = 0;
+  assert.throws(() => signDmg('/x/a.dmg', { ...patience, run: signing('/x/a.dmg: no identity found', 9) }), /no identity found/);
+  assert.equal(tries, 1);
 
   // Missing credentials stop the release before anything is signed or sent.
   for (const name of Object.keys(env)) {
@@ -296,7 +325,8 @@ try {
     const source = join(root, 'layout'), dmg = join(root, 'bundle', 'dmg', 'Squad.dmg');
     await mkdir(join(source, APP_NAME), { recursive: true });
     await mkdir(dirname(dmg), { recursive: true });
-    await writeFile(join(source, APP_NAME, 'old'), 'old app');
+    // The old app is as large as the new one, as in a release: its space is reused.
+    await writeFile(join(source, APP_NAME, 'old'), Buffer.alloc(4 * 1024 * 1024, 7));
     await writeFile(join(source, '.VolumeIcon.icns'), 'layout');
     spawnSync('ln', ['-s', '/Applications', join(source, 'Applications')]);
     assert.equal(tool('/usr/bin/hdiutil', ['create', '-quiet', '-volname', 'Squad', '-srcfolder', source, '-fs', 'HFS+', '-format', 'UDZO', dmg]).status, 0);

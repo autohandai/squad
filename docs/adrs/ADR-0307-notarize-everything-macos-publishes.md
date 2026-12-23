@@ -227,3 +227,45 @@ A persistent failure costs extra runner time and still stops publication.
 strict verification. `bun run check:apple-signing` injects failures at both
 conversion steps, verifies that the original survives failure and exercises
 a local disk image on macOS. Only release CI can prove the Apple submission.
+
+## Correction, 23 December 2026: the image was damaged, not busy
+
+The section above treated the conversion failure as an interruption. It was
+not. [Release 49707861637](https://github.com/autohandai/squad/actions/runs/49707861637)
+failed all three attempts, so the step was reproduced on GitHub's runners
+(macOS 26.7.3) with the published 0.1.27 canary image:
+
+- Converting failed every time after the swap, also 45 seconds later, on a
+  plain copy of the file and with other formats. Retrying could not work.
+- `hdiutil resize` to 1,200 MB, about twice the size, was the cause. `fsck_hfs`
+  reported "Invalid number of allocation blocks" straight after it, before any
+  app was replaced. hdiutil calls that "internal error" when it packs it.
+- The same swap without a resize left a healthy volume that converted (16 s on
+  arm64). The image has 49 MB free, and the old app's space is reused.
+- An image that was resized but not swapped still converted, so a successful
+  conversion does not prove the volume is sound.
+
+So the image is no longer resized, and `fsck_hfs` must pass before it is
+packed. A damaged volume stops the release and is named in the log.
+Rebuilding from a folder also worked but took 51 s on arm64 and 108 s on Intel.
+**Given up:** an app that outgrows the free space stops the release at `ditto`,
+with "No space left". Tauri would then need to be told to leave more room.
+
+Removing the resize was not enough on Intel, which only a run of the real
+function there showed: 2 of 3 rebuilds stopped at "did not detach". The first
+detach unmounts the volume, then waits 120 seconds for DiskArbitration and
+fails. The mount point is gone by then, and every retry named the mount point,
+so all of them failed with "No such file or directory" while the image stayed
+attached. Detaching now names the device and forces the second try. With that,
+6 of 6 Intel rebuilds of the published image passed; 5 of them hit the timeout
+and a forced detach released the drive in 6 to 30 seconds. All 6 on arm64
+passed before this change, without a timeout. Why DiskArbitration stalls there
+is not known. A stalled rebuild costs about two extra minutes.
+
+The missing timestamp has no proven cause. Both failures were on Intel, on
+Squad Share, about 20 seconds per attempt. On 23 December Apple's server
+answered 150 of 150 direct requests in under a second from both runner types,
+and `codesign --timestamp` with a throwaway certificate succeeded 100 of 100
+times. Signing now makes seven attempts with 195 seconds of waiting between
+them instead of three with six, and the disk image's own signature, which had
+no retry, does the same. A longer outage still stops publication.

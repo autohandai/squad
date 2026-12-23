@@ -63,10 +63,25 @@ export function assertReleaseSignature(signature, identity, label) {
   if (!signature.timestamped) throw new Error(`${label} has no secure timestamp.`);
 }
 
-// Signing is synchronous in the staging scripts. Only a timestamp service
-// failure may retry, and each attempt still requires a secure timestamp.
+// Signing is synchronous in the staging scripts.
 function pause(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// Two Intel release runs lost Apple's timestamp three times within 80 seconds
+// (ADR-0307), while the same request normally takes under a second. Wait out a
+// stall of several minutes; every attempt still requires a secure timestamp.
+export const TIMESTAMP_WAITS = Object.freeze([5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
+
+/** Run a signing command again only when Apple's timestamp did not arrive. */
+export function withTimestampRetry(sign, { wait = pause } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    try { return sign(); } catch (error) {
+      if (attempt >= TIMESTAMP_WAITS.length || !/timestamp was expected but was not found|timestamp service is not available/i.test(error.message)) throw error;
+      console.warn(`Apple's timestamp did not arrive (attempt ${attempt + 1}); trying again in ${TIMESTAMP_WAITS[attempt] / 1000} s.`);
+      wait(TIMESTAMP_WAITS[attempt]);
+    }
+  }
 }
 
 // Sign each nested executable before its containing bundle. A local ad-hoc
@@ -75,14 +90,8 @@ export function signMacCode(filename, { identity = '-', identifier, entitlements
   const args = ['--force', '--options', 'runtime', '--sign', identity, identity === '-' ? '--timestamp=none' : '--timestamp'];
   if (identifier) args.push('--identifier', identifier);
   if (entitlements) args.push('--entitlements', entitlements);
-  for (let attempt = 1; ; attempt++) {
-    try {
-      runCommand('/usr/bin/codesign', [...args, filename]);
-      break;
-    } catch (error) {
-      if (attempt >= 3 || identity === '-' || !/timestamp was expected but was not found|timestamp service is not available/i.test(error.message)) throw error;
-      wait(2000 * attempt);
-    }
-  }
+  const sign = () => runCommand('/usr/bin/codesign', [...args, filename]);
+  if (identity === '-') sign();
+  else withTimestampRetry(sign, { wait });
   runCommand('/usr/bin/codesign', ['--verify', '--strict', filename]);
 }
