@@ -122,3 +122,9 @@ No real engine or subscription was used.
 - A window closed in the instant between a rewind and that save can still show the
   dropped turns again when it opens. The engine has forgotten them all the same.
 - Each member keeps up to 40 turns of file copies on disk.
+
+Correction, 2026-12-23: `check-turn-files` failed in Linux CI. It gave git 1 ms
+to make saving fail, and git was sometimes done in time. A blocked lock file now
+makes it fail every time. The other cases no longer use the real time limits,
+because on a busy Mac the 1.5-second limit was passed and Squad gave up, as it
+should. Rewind itself did not change.

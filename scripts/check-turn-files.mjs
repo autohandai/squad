@@ -10,7 +10,8 @@ import { createTurnFiles, filesToPutBack } from '../server/chats/turn-files.mjs'
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'squad-turn-files-')));
 const logs = [];
-const make = (limits = {}) => createTurnFiles({ stateDir: join(root, 'state'), home: join(root, 'home'), limits, log: line => logs.push(line) });
+// A busy machine can pass the real time limits, and Squad is then right to give up; these cases are not about speed.
+const make = (limits = {}) => createTurnFiles({ stateDir: join(root, 'state'), home: join(root, 'home'), limits: { walkMs: 30_000, gitMs: 30_000, ...limits }, log: line => logs.push(line) });
 const folder = async name => { const path = join(root, 'home', name); await mkdir(path, { recursive: true }); return path; };
 const text = path => readFile(path, 'utf8').catch(() => null);
 const turn = async (files, memberId, path, requestId, work) => { const end = await files.begin({ memberId, folder: path, requestId }); await work(); return end(); };
@@ -83,8 +84,11 @@ try {
   assert.equal(await text(sw('data')), 'old'); assert.equal(await text(sw('Plan.md')), 'old'); assert.ok((await lstat(sw('link'))).isSymbolicLink());
   await files.putBack('swap', { id: swapped.id }); assert.equal(await text(sw('data/deep/x')), 'new'); assert.equal(await text(sw('PLAN.md')), 'new'); assert.equal(await text(sw('link')), 'new');
   // A folder that couldn't be saved first is unknown, not partly right.
-  const slow = make({ gitMs: 1 }), late = await folder('late'); await turn(files, 'fay', late, 'k1', () => writeFile(join(late, 'a'), '1'));
-  await slow.begin({ memberId: 'fay', folder: late, requestId: 'k2' }); await new Promise(done => setTimeout(done, 300));
+  // A folder where git's lock goes makes the saving fail; a tiny time limit did not always.
+  const late = await folder('late'), blocked = join(root, 'state/turn-files/fay/git/index.lock');
+  await turn(files, 'fay', late, 'k1', () => writeFile(join(late, 'a'), '1')); assert.equal((await files.preview('fay', 'k1')).total, 1);
+  await mkdir(blocked); const failures = logs.length; await files.begin({ memberId: 'fay', folder: late, requestId: 'k2' });
+  assert.equal(logs.length, failures + 1, 'the folder was not saved'); await rm(blocked, { recursive: true });
   assert.equal(await files.preview('fay', 'k1'), null);
 
   // Never recorded: a git project, the home folder, a large folder.
