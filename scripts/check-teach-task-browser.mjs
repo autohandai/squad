@@ -135,7 +135,7 @@ const out = fs.createWriteStream(null, { fd: 4 }); socket.on('data', data => out
     }
   } catch (error) {
     await browser?.screenshot(join(shots, `failed-${theme}.png`)).catch(() => {});
-    console.error(bridge?.logs.slice(-1500)); throw error;
+    console.error(bridge?.logs.slice(-1500)); console.error(`${theme} dialog:`, await browser?.evaluate(`document.querySelector('[data-testid="teach-dialog"]')?.innerText`).catch(() => '')); throw error;
   } finally { await browser?.close(); await bridge?.close(); hand.close(); }
 }
 try { await Promise.all(['light', 'dark'].map(run)); } finally { site.closeAllConnections(); site.close(); }

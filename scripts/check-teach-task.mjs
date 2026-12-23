@@ -167,6 +167,25 @@ try {
   const again = await teaching.start({ address: `${origin}/home` }); await until(() => teaching.status(again.id).steps.length === 1, 'opened again');
   const { steps: kept } = await teaching.finish(again.id);
   assert.match((await teaching.save(again.id, { name: '請求', keep: kept })).skill, /^task-[a-f0-9]{6}$/, 'a name in any alphabet');
+  // Chrome can take its time to say what a new page was. The steps keep the
+  // order they happened in, and the page the work starts on is never lost.
+  const waits = { 'a slow answer': [1200, 5000], 'no answer': [Infinity, 700], 'finished before the answer': [Infinity, 60_000, true] };
+  await Promise.all(Object.entries(waits).map(async ([name, [slow, historyMs, early]]) => {
+    let page, window;
+    const late = createTeaching({ skillsDir, headless: true, historyMs, open: async options => {
+      window = await openBrowser({ ...options, onEvent: (method, params, from) => { if (method === 'Target.attachedToTarget' && params.targetInfo.type === 'page') page = params.sessionId; options.onEvent(method, params, from); } });
+      return { ...window, send: async (method, ...rest) => { if (method === 'Page.getNavigationHistory') await (slow === Infinity ? new Promise(() => {}) : new Promise(done => setTimeout(done, slow))); return window.send(method, ...rest); } };
+    } });
+    try {
+      const run = await late.start({ address: `${origin}/help` });
+      await until(async () => (await window.send('Runtime.evaluate', { expression: `location.pathname==='/help'&&document.readyState==='complete'&&(document.getElementById('search').focus(),true)`, returnByValue: true }, page)).result.value, name);
+      await window.send('Input.insertText', { text: 'Acme' }, page);
+      const words = [`Open “${origin}/help”`, 'Fill in “Search” with the value for this run'];
+      if (early) { await new Promise(done => setTimeout(done, 300)); assert.deepEqual((await late.finish(run.id)).steps.map(stepText), words, name); }
+      else { await until(() => late.status(run.id).steps.length === 2, name); assert.deepEqual(late.status(run.id).steps.map(stepText), words, name); }
+      await late.cancel(run.id);
+    } finally { late.stop(); }
+  }));
   const missing = createTeaching({ skillsDir, find: () => null });
   await assert.rejects(missing.start({}), /needs Google Chrome/);
   console.log('PASS teach a task: a person’s steps in words, sign-ins and secrets never recorded, the page can’t add steps, the skill is found by name, and nothing is left behind.');

@@ -99,3 +99,19 @@ real member repeating a taught task on a real site.
 - If Squad quits during a recording, the profile stays until Squad next starts.
 - One recording at a time, up to 200 steps and an hour. A reload picks it up
   again; another window can discard it and start over.
+
+Correction, 2026-12-23: steps could be saved out of order, or without the page
+the work starts on. Squad asks Chrome whether a new page was opened, gone back
+to or reached by a link, and wrote that step when the answer came. What the
+person did on the page meanwhile was written first: in 8 of 24 runs with four
+browsers at once, "Open" came last. After about 2 seconds without an answer it
+was dropped. CI showed it as a step count that never reached four. The first
+guess, that Chrome ignores clicks on a page it has not painted, was wrong: the
+page had received every one.
+
+What happens on a page now waits behind that answer, for up to 5 seconds, so the
+steps shown while recording can lag by that much. A tab's first page is kept
+even with no answer. A later page typed into the address bar, or gone back to,
+is still lost if Chrome does not answer in that time. After the change 24 of 24
+runs were in order, and `check:teach-task` covers a slow answer, none, and
+finishing before it.

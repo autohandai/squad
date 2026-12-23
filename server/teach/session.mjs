@@ -8,24 +8,39 @@ import { clearLeftProfiles, findBrowser, openBrowser } from './browser.mjs';
 import { BINDING, RECORDER_SOURCE, WORLD } from './recorder-page.mjs';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-/** While Chrome swaps one page for the next it has no history to give for a moment. */
-async function historyOf(browser, tab, wanted) {
-  for (let left = 40; ; left -= 1) {
-    try { return await browser.send('Page.getNavigationHistory', {}, tab); }
-    catch (error) { if (!left || !wanted()) throw error; await new Promise(done => setTimeout(done, 50)); }
+/** While Chrome swaps one page for the next it has no history to give, and may not answer at all. */
+async function historyOf(browser, tab, wanted, waitMs) {
+  const end = Date.now() + waitMs;
+  for (;;) {
+    let timer;
+    const late = new Promise((_, failed) => { timer = setTimeout(() => failed(new Error('no answer')), Math.min(1500, Math.max(1, end - Date.now()))); });
+    const asked = browser.send('Page.getNavigationHistory', {}, tab); asked.catch(() => {});
+    try { return await Promise.race([asked, late]); }
+    catch (error) { if (Date.now() >= end || !wanted()) throw error; await new Promise(done => setTimeout(done, 50)); }
+    finally { clearTimeout(timer); }
   }
 }
 const TYPED = new Set(['typed', 'auto_bookmark', 'generated', 'keyword', 'keyword_generated', 'start_page']);
 
-export function createTeaching({ skillsDir, headless = false, find = findBrowser, open = openBrowser, maxMs = 60 * 60_000, keepMs = 60 * 60_000, env = process.env, platform = process.platform }) {
+export function createTeaching({ skillsDir, headless = false, find = findBrowser, open = openBrowser, maxMs = 60 * 60_000, keepMs = 60 * 60_000, historyMs = 5000, env = process.env, platform = process.platform }) {
   let current = null, starting = false;
   void clearLeftProfiles();
 
   const view = session => ({ id: session.id, state: session.state, browser: session.browserName, steps: session.steps.list(), full: session.steps.full });
   const need = id => { if (!current || current.id !== id) throw fail('That recording is gone. Squad keeps one only until it is saved or Squad restarts.', 404); return current; };
 
+  // Steps are written in the order they happened. What a new page was (opened,
+  // gone back to, or a link's) is known only once Chrome says, so what the
+  // person does on it meanwhile waits behind it.
+  function settle(session, all = false) {
+    while (session.waiting.length && (all || session.waiting[0].ready)) {
+      const { ready, step, guess } = session.waiting.shift();
+      if (step || (!ready && guess)) session.steps.add(step || guess);
+    }
+  }
+
   function onEvent(session, method, params, from) {
-    const { browser, tabs, steps } = session;
+    const { browser, tabs } = session;
     const quiet = (name, args, to) => browser().send(name, args, to).catch(() => {});
     if (method === 'Target.attachedToTarget') {
       const { sessionId, targetInfo } = params;
@@ -49,24 +64,28 @@ export function createTeaching({ skillsDir, headless = false, find = findBrowser
       let action; try { action = JSON.parse(params.payload); } catch { return; }
       if (!tab || !action || typeof action !== 'object') return;
       // In a frame, the address is the one the person sees.
-      steps.add({ ...action, url: action.framed ? session.addresses.get(tab.tab) || action.url : action.url, tab: tab.tab });
+      session.waiting.push({ ready: true, step: { ...action, url: action.framed ? session.addresses.get(tab.tab) || action.url : action.url, tab: tab.tab } });
+      settle(session);
     } else if (method === 'Page.frameNavigated' && !params.frame.parentId) {
       const tab = tabs.get(from);
       if (!tab?.page) return;
       session.addresses.set(tab.tab, params.frame.url);
-      // In order, so a quick second page can't be written before the first.
+      // Without an answer, a tab's first page is still where the work starts.
+      const first = !tab.visited && /^https?:/.test(params.frame.url);
+      if (first) tab.visited = true;
+      const place = { ready: false, step: null, guess: first ? { kind: 'open', url: params.frame.url, tab: tab.tab } : null };
+      session.waiting.push(place);
+      // One at a time: each is judged by where the tab stood before it.
       session.history = session.history.then(async () => {
-        const { currentIndex, entries } = await historyOf(browser(), from, () => tabs.has(from) && session.state === 'recording');
+        const { currentIndex, entries } = await historyOf(browser(), from, () => tabs.has(from) && session.state === 'recording', historyMs);
         // A new page is always the last entry. Standing before the last one,
         // further back than before or with a last one never seen, is going back.
         const entry = entries[currentIndex], final = entries.length - 1, known = tab.entries?.has(entry.id);
         const wentBack = currentIndex < final && (currentIndex < tab.index || !tab.entries?.has(entries[final].id));
-        if (session.state === 'recording') {
-          if (wentBack) steps.add({ kind: 'back', url: entry.url, tab: tab.tab });
-          else if (!known && TYPED.has(entry.transitionType)) steps.add({ kind: 'open', url: entry.url, tab: tab.tab });
-        }
+        if (wentBack) place.step = { kind: 'back', url: entry.url, tab: tab.tab };
+        else if (!known && TYPED.has(entry.transitionType)) place.step = { kind: 'open', url: entry.url, tab: tab.tab };
         tab.entries = new Set(entries.map(item => item.id)); tab.index = currentIndex;
-      }).catch(() => {});
+      }).catch(() => { place.step = place.guess; }).then(() => { place.ready = true; if (session.state === 'recording') settle(session); });
     }
   }
 
@@ -81,7 +100,7 @@ export function createTeaching({ skillsDir, headless = false, find = findBrowser
     try {
       await drop();
       let browser;
-      const session = { id: randomBytes(16).toString('hex'), state: 'recording', browserName: found.name, steps: createStepList(), tabs: new Map(), addresses: new Map(), history: Promise.resolve(), browser: () => browser, timer: null };
+      const session = { id: randomBytes(16).toString('hex'), state: 'recording', browserName: found.name, steps: createStepList(), tabs: new Map(), addresses: new Map(), history: Promise.resolve(), waiting: [], browser: () => browser, timer: null };
       browser = await open({ path: found.path, headless, env, onEvent: (...event) => onEvent(session, ...event), onExit: () => { if (session.state === 'recording') void finish(session); } });
       try {
         await browser.send('Target.setAutoAttach', ATTACH);
@@ -106,6 +125,7 @@ export function createTeaching({ skillsDir, headless = false, find = findBrowser
     if (session.state !== 'recording') return;
     await Promise.race([session.history, new Promise(done => setTimeout(done, 500))]);
     if (session.state !== 'recording') return;
+    settle(session, true);
     session.state = 'review';
     clearTimeout(session.timer);
     session.timer = setTimeout(() => { if (current === session) current = null; }, keepMs); session.timer.unref?.();
