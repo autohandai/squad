@@ -128,3 +128,13 @@ to 20 ms between actions and answers within 10 ms, wrong sessions went from 419
 still lose or misplace a step. At 200 to 400 ms between actions, faster than a
 person, 0 of 1,500 sessions were wrong with answers up to 200 ms late.
 `check:teach-task` runs a smaller set of these sessions at that pace.
+
+Third correction, the same day, and the cause of the missing first page: on
+Linux, Chrome 159 sometimes sends no `Page.frameNavigated` for a page that
+opened. A trace on GitHub's Linux machine showed it in 11 of 70 recordings; the
+typing on that page was recorded, "Open" was not. It never happened on the Mac,
+so the two corrections above, tested only there, treated late answers and could
+not help. Each page now also announces itself from the recorder inside it, and
+hearing of a page twice changes nothing. On the same kind of machine 96 of 96
+recordings were then complete, and `check:teach-task` passed 10 of 10. It leaves
+out Chrome's message in one case, and now and then in the made-up sessions.

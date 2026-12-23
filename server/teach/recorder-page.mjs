@@ -53,6 +53,7 @@ function recorder(report) {
   const TEXT = 'textarea,[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"],input:not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden])';
   const watch = (type, listener) => addEventListener(type, event => { if (event.isTrusted) { try { listener(event); } catch { /* never disturb the page */ } } }, { capture: true, passive: true });
 
+  send({ kind: 'page' });
   watch('focusin', event => { isPassword(start(event)); });
   watch('input', event => {
     const node = within(event, TEXT);

@@ -40,6 +40,37 @@ export function createTeaching({ skillsDir, headless = false, find = findBrowser
     }
   }
 
+  /** A tab shows a new page. Hearing of the same one twice changes nothing. */
+  function arrived(session, from, url) {
+    const { browser, tabs } = session, tab = tabs.get(from);
+    if (!tab?.page) return;
+    session.addresses.set(tab.tab, url);
+    // Without an answer, a tab's first page is still where the work starts.
+    const first = !tab.visited && /^https?:/.test(url);
+    if (first) tab.visited = true;
+    const place = { ready: false, step: null, guess: first ? { kind: 'open', url, tab: tab.tab } : null };
+    session.waiting.push(place);
+    // One at a time: each is judged by where the tab stood before it.
+    session.history = session.history.then(async () => {
+      const { currentIndex, entries } = await historyOf(browser(), from, () => tabs.has(from) && session.state === 'recording', historyMs);
+      const seen = item => Boolean(tab.entries?.has(item.id)), here = item => bare(item.url) === bare(url);
+      // A late answer can tell of a later page than the one it was asked
+      // about; this one is then found by its address, a new one first.
+      let index = currentIndex, moved = false;
+      if (!here(entries[index])) {
+        const found = [entries.findLastIndex(item => here(item) && !seen(item)), entries.findLastIndex(here)].find(item => item >= 0);
+        if (found !== undefined) { index = found; moved = true; }
+      }
+      // Going back is to a page seen before: from further on, or from a last one never seen.
+      const entry = entries[index], last = entries.length - 1, known = seen(entry);
+      const wentBack = known && index < last && (index < tab.index || (!moved && !seen(entries[last])));
+      if (wentBack) place.step = { kind: 'back', url: entry.url, tab: tab.tab };
+      else if (!known && TYPED.has(entry.transitionType)) place.step = { kind: 'open', url: entry.url, tab: tab.tab };
+      // Pages after this one that were not told of yet have their own turn.
+      tab.entries = new Set(entries.filter((item, at) => at <= index || seen(item)).map(item => item.id)); tab.index = index;
+    }).catch(() => { place.step = place.guess; }).then(() => { place.ready = true; if (session.state === 'recording') settle(session); });
+  }
+
   function onEvent(session, method, params, from) {
     const { browser, tabs } = session;
     const quiet = (name, args, to) => browser().send(name, args, to).catch(() => {});
@@ -64,38 +95,12 @@ export function createTeaching({ skillsDir, headless = false, find = findBrowser
       const tab = tabs.get(from);
       let action; try { action = JSON.parse(params.payload); } catch { return; }
       if (!tab || !action || typeof action !== 'object') return;
+      // Chrome does not always tell of a page that opened, so each one says so itself.
+      if (action.kind === 'page') { if (!action.framed && /^https?:/.test(action.url) && bare(action.url) !== bare(session.addresses.get(tab.tab))) arrived(session, from, action.url); return; }
       // In a frame, the address is the one the person sees.
       session.waiting.push({ ready: true, step: { ...action, url: action.framed ? session.addresses.get(tab.tab) || action.url : action.url, tab: tab.tab } });
       settle(session);
-    } else if (method === 'Page.frameNavigated' && !params.frame.parentId) {
-      const tab = tabs.get(from);
-      if (!tab?.page) return;
-      session.addresses.set(tab.tab, params.frame.url);
-      // Without an answer, a tab's first page is still where the work starts.
-      const first = !tab.visited && /^https?:/.test(params.frame.url);
-      if (first) tab.visited = true;
-      const place = { ready: false, step: null, guess: first ? { kind: 'open', url: params.frame.url, tab: tab.tab } : null };
-      session.waiting.push(place);
-      // One at a time: each is judged by where the tab stood before it.
-      session.history = session.history.then(async () => {
-        const { currentIndex, entries } = await historyOf(browser(), from, () => tabs.has(from) && session.state === 'recording', historyMs);
-        const seen = item => Boolean(tab.entries?.has(item.id)), here = item => bare(item.url) === bare(params.frame.url);
-        // A late answer can tell of a later page than the one it was asked
-        // about; this one is then found by its address, a new one first.
-        let index = currentIndex, moved = false;
-        if (!here(entries[index])) {
-          const found = [entries.findLastIndex(item => here(item) && !seen(item)), entries.findLastIndex(here)].find(item => item >= 0);
-          if (found !== undefined) { index = found; moved = true; }
-        }
-        // Going back is to a page seen before: from further on, or from a last one never seen.
-        const entry = entries[index], last = entries.length - 1, known = seen(entry);
-        const wentBack = known && index < last && (index < tab.index || (!moved && !seen(entries[last])));
-        if (wentBack) place.step = { kind: 'back', url: entry.url, tab: tab.tab };
-        else if (!known && TYPED.has(entry.transitionType)) place.step = { kind: 'open', url: entry.url, tab: tab.tab };
-        // Pages after this one that were not told of yet have their own turn.
-        tab.entries = new Set(entries.filter((item, at) => at <= index || seen(item)).map(item => item.id)); tab.index = index;
-      }).catch(() => { place.step = place.guess; }).then(() => { place.ready = true; if (session.state === 'recording') settle(session); });
-    }
+    } else if (method === 'Page.frameNavigated' && !params.frame.parentId) arrived(session, from, params.frame.url);
   }
 
   async function start({ address = '', replace = false } = {}) {

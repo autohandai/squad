@@ -169,11 +169,11 @@ try {
   assert.match((await teaching.save(again.id, { name: '請求', keep: kept })).skill, /^task-[a-f0-9]{6}$/, 'a name in any alphabet');
   // Chrome can take its time to say what a new page was. The steps keep the
   // order they happened in, and the page the work starts on is never lost.
-  const waits = { 'a slow answer': [1200, 5000], 'no answer': [Infinity, 700], 'finished before the answer': [Infinity, 60_000, true] };
+  const waits = { 'a slow answer': [1200, 5000], 'no answer': [Infinity, 700], 'finished before the answer': [Infinity, 60_000, true], 'never told of the page': [0, 5000] };
   await Promise.all(Object.entries(waits).map(async ([name, [slow, historyMs, early]]) => {
     let page, window;
     const late = createTeaching({ skillsDir, headless: true, historyMs, open: async options => {
-      window = await openBrowser({ ...options, onEvent: (method, params, from) => { if (method === 'Target.attachedToTarget' && params.targetInfo.type === 'page') page = params.sessionId; options.onEvent(method, params, from); } });
+      window = await openBrowser({ ...options, onEvent: (method, params, from) => { if (method === 'Target.attachedToTarget' && params.targetInfo.type === 'page') page = params.sessionId; if (name !== 'never told of the page' || method !== 'Page.frameNavigated') options.onEvent(method, params, from); } });
       return { ...window, send: async (method, ...rest) => { if (method === 'Page.getNavigationHistory') await (slow === Infinity ? new Promise(() => {}) : new Promise(done => setTimeout(done, slow))); return window.send(method, ...rest); } };
     } });
     try {
@@ -194,14 +194,15 @@ try {
     } finally { late.stop(); }
   }));
   // Made-up browsing at a pace no person reaches, with answers up to 100 ms
-  // late: what is written is what was done, in that order. No real browser.
+  // late: what is written is what was done, in that order. Every page is told of
+  // twice, by Chrome and by itself, and now and then only by itself. No real browser.
   let seed = 7; const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647, pause = ms => new Promise(done => setTimeout(done, ms));
   await Promise.all(Array.from({ length: 100 }, async (_, session) => {
     const numbers = Array.from({ length: 60 }, random), truth = [], next = () => numbers.pop();
     let tell, entries = [{ id: 0, url: 'about:blank', transitionType: 'auto_toplevel' }], index = 0, count = 0, told = false;
-    const arrive = () => tell('Page.frameNavigated', { frame: { url: entries[index].url } }, 'tab');
+    const arrive = () => { const url = entries[index].url; if (next() > .2) tell('Page.frameNavigated', { frame: { url } }, 'tab'); tell('Runtime.bindingCalled', { name: 'squadTeachStep', payload: JSON.stringify({ kind: 'page', url }) }, 'tab'); };
     const visit = how => { count += 1; entries = [...entries.slice(0, index + 1), { id: count, url: `https://a.test/p${count}`, transitionType: how }]; index = entries.length - 1; if (how === 'typed') truth.push(`open p${count}`); arrive(); };
-    const made = createTeaching({ skillsDir, find: () => ({ path: 'none', name: 'Chrome' }), open: async options => { tell = options.onEvent; return { close: async () => {}, kill() {}, send: async method => {
+    const made = createTeaching({ skillsDir, headless: true, find: () => ({ path: 'none', name: 'Chrome' }), open: async options => { tell = options.onEvent; return { close: async () => {}, kill() {}, send: async method => {
       if (method === 'Target.setAutoAttach' && !told) { told = true; tell('Target.attachedToTarget', { sessionId: 'tab', targetInfo: { type: 'page', targetId: 'tab' } }, ''); }
       if (method === 'Page.navigate') visit('typed');
       if (method !== 'Page.getNavigationHistory') return {};
