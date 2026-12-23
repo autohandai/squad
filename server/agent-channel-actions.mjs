@@ -116,6 +116,9 @@ export function createAgentChannelActions({ store, availability, sanitizeId, run
           : { ...previousAgent, ...(changedFields || input.agent), profileRevision: memberProfileRevision(input.agent) };
         // A level saved here also sets the policy runs launch with (ADR-0317).
         let agent = { ...mergeMemberProfile(copyMember(incoming, id), previousAgent), ...(input.profilePatch || {}) };
+        // A window that has not heard of a newer conversation must not move
+        // the member back to an older one (ADR-0350).
+        if (previousAgent?.conversationStartedAt > (agent.conversationStartedAt || '')) agent.conversationStartedAt = previousAgent.conversationStartedAt;
         // Older imports sometimes supplied only projects. Bind the first
         // project they supplied, without inferring any new folder or authority.
         if (!agent.workspace && agent.projects?.[0]?.path && (!previousAgent || !Object.hasOwn(input.profilePatch || {}, 'workspace'))) {

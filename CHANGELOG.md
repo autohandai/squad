@@ -15,10 +15,13 @@ list to the section for that version.
 - Sign in to **Claude Code** or **Codex** more than once, for example with a work and a personal account. Add accounts in **Settings → Agent accounts**, then choose one under **Runs with** on a member. The same engine on another account can also be a fallback for when the first reaches its limit.
 - Start an automation from **GitHub** or **Slack**. Choose the events, such as a new issue, a failed workflow or a mention of your Slack app, and optionally a phrase they must contain. Squad checks that each call really came from GitHub or Slack.
 - Turn on **Reachable from the internet** to give a webhook a public URL without running a tunnel. Calls that arrive while your computer sleeps wait up to 7 days.
+- **Rewind** a chat to before any of your messages. Your words go back in the box to change and the member forgets the rest. The whole chat stays in **History**, and **Undo** brings it back. For small folders outside Git, you can also put back the files those replies changed.
 
 ### Fixed
 
 - **Sign in** under Runs with works again for Claude Code and Codex.
+- **New chat** stays new. Earlier messages no longer come back when you reopen the window.
+- Claude Code, Codex and other agents keep their place in a conversation when they have to start a new session, for example after you merge chats or switch accounts.
 
 ## [0.1.28] - 2026-12-23
 

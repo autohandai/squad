@@ -344,6 +344,8 @@ import { saveTextExports } from "@/lib/text-exports";
 import { teamProposalReceipts } from "@/lib/team-proposals";
 import { EffortSlider } from "@/components/chat/EffortSlider";
 import { continuationPrompt, folderNeedsYouRows, foldersNeedingAccess, mentionedPaths, pendingFolderRequests, projectsWithFolder } from "@/lib/folder-access";
+import { RewindDialog, RewindNotice } from "@/components/chat/Rewind";
+import { canRewindTo, rewindPlan, rewindRefusal, rewoundDraft, undoneMessages } from "@/lib/rewind";
 import { archivePayload, conversationHasWork, conversationContextMessages, restoreConversationEvent } from "@/lib/chat-sessions";
 import { RunsOnSettings } from "@/components/members/RunsOnSettings";
 import { MemberMenu } from "@/components/members/MemberMenu";
@@ -432,7 +434,7 @@ import { useComputerUseEvidence } from "@/components/computer-use/useComputerUse
 import { evidenceForMessage } from "@/components/computer-use/model";
 import { goalMessagePatch, goalProgress, isGoalRunning, latestMemberGoal, reconcileGoalMessages } from "@/lib/member-goals";
 import { reconcileRemoteTurns } from "@/lib/remote-access";
-import { isQueueRunning, movedQueueIds, reconcileQueueMessages } from "@/lib/member-queue";
+import { isQueueRunning, movedQueueIds, reconcileQueueMessages, queuedItems } from "@/lib/member-queue";
 import { FollowUpQueue } from "@/components/chat/FollowUpQueue";
 import { ContextGaugeMeta, ContextWarningLine } from "@/components/chat/ContextGauge";
 import { taskProgressFromMessage } from "@/lib/task-progress";
@@ -5100,6 +5102,7 @@ function App({ initialData }) {
 
   const browserBackupSync = useRef({ pending: Promise.resolve(), revision: Number(ownedLocalStorage.getItem('autohandSquad.v1.browserRevision') || 0), failed: false,error:null });
   const browserBackupDraft=useRef(null);
+  const conversationReset=useRef(false);
   browserBackupDraft.current=Object.fromEntries(agents.filter(member=>!member.removed).map(member=>[member.id,messagesByAgent[member.id]||[]]));
   // One window of this profile saves; the others (Quick Chat is one) hand it
   // what changed in them (ADR-0310).
@@ -5167,7 +5170,10 @@ function App({ initialData }) {
       return;
     }
     if (!channelsBridgeReady) return;
-    const timer = setTimeout(() => {void flushBrowserBackup().catch(()=>{});}, 750);
+    // A chat that was cleared or rewound is saved at once: a reload that beats
+    // the save adds this window's messages to the bridge's and removes none, so
+    // the dropped ones would return (ADR-0350).
+    const timer = setTimeout(() => {conversationReset.current=false;void flushBrowserBackup().catch(()=>{});}, conversationReset.current ? 0 : 750);
     return () => clearTimeout(timer);
   }, [messagesByAgent, agents, channelsBridgeReady,flushBrowserBackup]);
 
@@ -7980,9 +7986,11 @@ function App({ initialData }) {
         keepFailure = error?.message || "the bridge did not answer";
       }
     }
+    forgetRewind(agent.id);
     // Drop the warm CLI session and the Claude/Codex resume ids so the next
     // message starts a clean context.
-    api("/api/chat/reset", { method: "POST", body: JSON.stringify({ agentId: agent.id }) }).catch(() => {});
+    api("/api/chat/reset", { method: "POST", body: JSON.stringify({ agentId: agent.id, at: timestamp }) }).catch(() => {});
+    conversationReset.current = true;
     const event = { type: "messages.reset", memberId: agent.id, at: timestamp, cutoff: timestamp, messages: initialMessages(agent.name) };
     sharedConversationChannelRef.current?.postMessage(event);
     setMessagesByAgent((current) => applySharedConversationEvent(current, event));
@@ -8056,6 +8064,8 @@ function App({ initialData }) {
         method: "POST",
         body: JSON.stringify({ current: conversationHasWork(current) ? archivePayload(agent, current, { workspace: agent.workspace, endedAt: timestamp }) : null }),
       });
+      forgetRewind(agent.id);
+      conversationReset.current = true;
       const event = restoreConversationEvent(agent.id, data?.chat, timestamp);
       sharedConversationChannelRef.current?.postMessage(event);
       setMessagesByAgent((state) => applySharedConversationEvent(state, event));
@@ -8064,6 +8074,48 @@ function App({ initialData }) {
       appendMessage(agent.id, { id: `open-chat-error-${Date.now()}`, role: "agent", authorName: "Squad", body: `Could not open that chat: ${error.message || "the bridge did not answer"}`, status: "error" });
       throw error;
     }
+  }
+
+  // Rewind (ADR-0350): the whole chat is kept in History, the messages before
+  // the chosen one stay, and the engine starts afresh with only those.
+  const [rewoundByMember, setRewoundByMember] = useState({});
+  const forgetRewind = (agentId) => setRewoundByMember((current) => {
+    if (!current[agentId]) return current;
+    const { [agentId]: _done, ...rest } = current;
+    return rest;
+  });
+
+  function showConversation(agentId, messages) {
+    const timestamp = new Date().toISOString();
+    conversationReset.current = true;
+    const event = restoreConversationEvent(agentId, { messages }, timestamp);
+    sharedConversationChannelRef.current?.postMessage(event);
+    setMessagesByAgent((state) => applySharedConversationEvent(state, event));
+    updateAgent(agentId, { lastConversationAt: timestamp, conversationStartedAt: timestamp, updatedAt: timestamp });
+  }
+
+  async function rewindChat(agentId, messageId, { files = false } = {}) {
+    const agent = agents.find((item) => item.id === agentId);
+    const current = messagesByAgent[agentId] || [];
+    const plan = rewindPlan(current, messageId);
+    if (!agent || !plan) throw new Error("That message is no longer in this chat.");
+    const refusal = rewindRefusal(current, { name: agent.name, busy: Boolean(chatMembersRef.current.get(agentId)), queued: queuedItems(memberQueueView(agentId)).length });
+    if (refusal) throw new Error(refusal);
+    for (const goal of memberGoals.filter((item) => item.agentId === agentId && isGoalRunning(item))) await controlMemberGoal("pause", goal);
+    const data = await api(`/api/members/${encodeURIComponent(agentId)}/rewind`, {
+      method: "POST",
+      body: JSON.stringify({ current: archivePayload(agent, current, { workspace: agent.workspace }), requestId: plan.requestId, forget: plan.forget, files }),
+    });
+    showConversation(agentId, plan.kept);
+    setRewoundByMember((state) => ({ ...state, [agentId]: { chatId: data.chat.id, previous: current, files: data.files } }));
+  }
+
+  async function undoRewind(agentId) {
+    const rewound = rewoundByMember[agentId];
+    if (!rewound) return;
+    await api(`/api/members/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(rewound.chatId)}/open`, { method: "POST", body: JSON.stringify({ current: null, files: rewound.files?.id || "" }) });
+    showConversation(agentId, undoneMessages(rewound.previous, messagesByAgent[agentId]));
+    forgetRewind(agentId);
   }
 
   // A member's reply can delegate to teammates by @mentioning them; each
@@ -8173,6 +8225,7 @@ function App({ initialData }) {
       return { declined: "busy", reply: `${agent.name} is already working on another request. Retry this checkpoint after that request finishes.` };
     }
 
+    forgetRewind(agentId);
     const id = `chat-${crypto.randomUUID()}`;
     const requestId = launch.requestId || (launch.collaboration?.role === "receiver" ? launch.collaboration.handoff?.requestId || launch.collaboration.handoff?.id : "") || id;
     const checkpoint = launch.collaboration?.role === "receiver" ? { handoffId: launch.collaboration.handoff?.id, taskId: launch.collaboration.task?.id } : {};
@@ -11226,6 +11279,9 @@ function App({ initialData }) {
                 onFolderRequests={recordFolderRequests}
                 onFolderSettled={settleFolderRequest}
                 onOpenPreviousChat={openPreviousChat}
+                onRewind={rewindChat}
+                onUndoRewind={undoRewind}
+                rewound={rewoundByMember[activeAgent?.id] || null}
                 harnesses={harnesses}
                 harnessesLoading={harnessesLoading}
                 onRefreshHarnesses={() => refreshHarnesses(true)}
@@ -14829,6 +14885,9 @@ function Conversation({
   onFolderRequests,
   onFolderSettled,
   onOpenPreviousChat,
+  onRewind,
+  onUndoRewind,
+  rewound = null,
   openTerminal,
   navigate,
   taskPanelOpen,
@@ -15708,6 +15767,18 @@ function Conversation({
     attachmentDraft.restore(previousUser?.attachments || []);
   };
 
+  // Rewind (ADR-0350): the chosen message, while its dialog is open.
+  const [rewindTo, setRewindTo] = useState("");
+  const chooseRewind = useCallback((message) => setRewindTo(message.id), []);
+  useEffect(() => setRewindTo(""), [agent.id]);
+  const rewindChoice = useMemo(() => (rewindTo ? rewindPlan(messages, rewindTo) : null), [messages, rewindTo]);
+  async function confirmRewind(plan, options) {
+    await onRewind(agent.id, plan.message.id, options);
+    // The box itself: `prompt` follows it in a transition and can be behind.
+    editPrompt(rewoundDraft(plan.message.body, promptRef.current?.value ?? prompt));
+    if (plan.message.attachments?.length) attachmentDraft.restore(plan.message.attachments);
+  }
+
   // Opening a member's chat puts the cursor in their composer.
   useEffect(() => {
     if (compact) return undefined;
@@ -16320,6 +16391,7 @@ function Conversation({
                           chatSettings={chatSettings}
                           onRetry={retryMessage}
                           onEditResend={editResend}
+                          onRewind={onRewind ? chooseRewind : undefined}
                           onFolderAccess={decideFolderAccess}
                           onScheduleOffer={decideScheduleOffer}
                           onPermissionDecision={decidePermission}
@@ -16354,6 +16426,8 @@ function Conversation({
           ) : null}
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
+          <RewindNotice key={agent.id} rewound={rewound} onUndo={() => onUndoRewind(agent.id)} className="mx-auto mb-2 w-full max-w-3xl px-1" />
+          {rewindChoice ? <RewindDialog api={api} memberId={agent.id} memberName={agent.name} plan={rewindChoice} onRewind={confirmRewind} onClose={() => setRewindTo("")} /> : null}
           <div className="chat-writing-surface mx-auto flex w-full max-w-3xl flex-col rounded-2xl border border-border bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:shadow-sm">
             <FollowUpQueue
               queue={queue}
@@ -16843,7 +16917,7 @@ function LaunchPermissionWarnings({ warnings = [] }) {
 }
 
 
-const SquadMessage = memo(function SquadMessage({ agent, message, onDraft, thread, onReply, computerEvidence = [], compact = false, copy = getLocaleCopy(DEFAULT_LOCALE), chatSettings = DEFAULT_CHAT_SETTINGS, onRetry, onEditResend, onFolderAccess, onScheduleOffer, onPermissionDecision, onQuestionAnswer, onTeamProposal, memberBusy = false }) {
+const SquadMessage = memo(function SquadMessage({ agent, message, onDraft, thread, onReply, computerEvidence = [], compact = false, copy = getLocaleCopy(DEFAULT_LOCALE), chatSettings = DEFAULT_CHAT_SETTINGS, onRetry, onEditResend, onRewind, onFolderAccess, onScheduleOffer, onPermissionDecision, onQuestionAnswer, onTeamProposal, memberBusy = false }) {
   const isUser = message.role === "user";
   const replyAction = onReply && message.status !== "loading" && message.body ? <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5 text-xs text-muted-foreground" aria-label="Reply in thread" onClick={() => onReply(thread ? {threadId:thread.id} : message)}>{thread?.replyCount ? `${thread.replyCount} ${thread.replyCount === 1 ? "reply" : "replies"}` : "Reply"}{thread?.working ? " · working" : thread?.folder?.changes ? " · changes to review" : ""}</Button> : null;
   if (!isUser) return <AgentResponseMessage onDraft={onDraft} replyAction={replyAction} compact={compact} agent={agent} message={message} computerEvidence={computerEvidence} chatSettings={chatSettings} copy={copy} onRetry={onRetry} onEditResend={onEditResend} onFolderAccess={onFolderAccess} onScheduleOffer={onScheduleOffer} onPermissionDecision={onPermissionDecision} onQuestionAnswer={onQuestionAnswer} onTeamProposal={onTeamProposal} memberBusy={memberBusy} />;
@@ -16854,8 +16928,13 @@ const SquadMessage = memo(function SquadMessage({ agent, message, onDraft, threa
       <div className={cn("chat-user-bubble max-w-[min(40rem,88%)] bg-muted text-foreground", compact ? "rounded-md px-2.5 py-1.5 text-sm leading-5" : "rounded-2xl rounded-br-md px-4 py-2.5 text-[15px] leading-6")}>
         <MarkdownBlocks text={message.body} />
       </div>
-      <time className="pr-1 text-[11px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" title={messageFullTime(message)} dateTime={messageIsoTime(message)}>{message.time}</time>
-      {replyAction}
+      <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 pr-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+        {onRewind && !memberBusy && canRewindTo(message) ? <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5 text-xs text-muted-foreground" aria-label="Rewind to before this message" onClick={() => onRewind(message)}>Rewind</Button> : null}
+        <time className="text-[11px] text-muted-foreground" title={messageFullTime(message)} dateTime={messageIsoTime(message)}>{message.time}</time>
+        </div>
+        {replyAction}
+      </div>
     </article>
   );
 });

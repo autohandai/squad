@@ -42,6 +42,7 @@ import { projectsForOwnerMessage } from "./server/member-workspaces.mjs";
 import { OWNER_TURN, markOwnerTurn, typedByOwner, typedInRun } from "./server/memory/owner-turn.mjs";
 import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
+import { createTurnFiles } from "./server/chats/turn-files.mjs";
 import { createSquadCloud } from "./server/squad-cloud/service.mjs";
 import { createProfileCloud } from "./server/squad-cloud/profiles.mjs";
 import { IMPORTS_FILE as MARKETPLACE_IMPORTS_FILE } from "./server/marketplace/service.mjs";
@@ -649,6 +650,8 @@ bridgeEvents.on("member.stopped", ({ memberId }) => vault.closeMember(memberId))
 const artifacts = createArtifactService({ stateDir: squadStateDir, members: teamMembers, emit: emitBridgeEvent });
 // Files each member made in its folders, recorded after every turn on any engine (ADR-0287).
 const memberFiles = createMemberFiles({ stateDir: squadStateDir });
+// What each chat turn changed, for Rewind (ADR-0350).
+const turnFiles = createTurnFiles({ stateDir: squadStateDir, home: homeDir, log: (line) => logEvent(SEVERITY.WARN, line, { "event.name": "chat.turn_files.warn" }) });
 const teammateSuggestions = createTeammateSuggestions({
   stateDir: squadStateDir, runs, members: teamMembers, assertCurrent: assertOwnerExecution, emit: emitBridgeEvent,
   onError: () => logEvent(SEVERITY.WARN, "Could not check for repeated work.", { "event.name": "teammate.suggestions.error" }),
@@ -6029,6 +6032,18 @@ function responderRecentLines(channel, state, limit = 6) {
     .map((message) => `${message.role === "user" ? message.authorName || "User" : state.agentChannelAccess?.[message.agentId]?.agent?.name || message.authorName || message.agentId || "Member"}: ${String(message.body).slice(0, 240)}`);
 }
 const mutateChannelsState = operation => channelsStore.mutate(operation);
+// When the member's current conversation began. Windows rebuild their members
+// from this copy when they load, and so does the phone: without the time here,
+// turns from before a New chat or a rewind came back from the bridge's runs
+// (ADR-0350).
+async function markConversationStarted(memberId, at = "") {
+  const stated = Date.parse(String(at || ""));
+  const time = new Date(Number.isFinite(stated) ? Math.min(stated, Date.now()) : Date.now()).toISOString();
+  await mutateChannelsState((state) => {
+    const agent = state.agentChannelAccess?.[memberId]?.agent;
+    if (agent && !(agent.conversationStartedAt > time)) agent.conversationStartedAt = time;
+  });
+}
 const agentChannelActions = createAgentChannelActions({
   owner: privateOwnerContext.owner,
   store: channelsStore, availability: memberAvailability, sanitizeId: sanitizeAgentId,
@@ -7816,9 +7831,15 @@ async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
     await writeSecretFile(connectorConfigPath, JSON.stringify(claudeMcpConfig(connectorSpecs)));
   }
   const codexInstructions = adapter.id === "codex" ? await codexInstructionsState(agentRuntime.agentHome, assignment.account ? `${workspace}@${assignment.account}` : workspace, stableProfile) : null;
+  // A session that starts afresh in a conversation already under way (a
+  // rewind, a merged chat, another engine or account, a session the engine
+  // lost) is told what was said, as Autohand Code's is (ADR-0161, ADR-0350).
+  // A fallback brings its own account, and an engine command must come first.
+  const replay = payload.resumeSession === false || ephemeral || prompt.startsWith("/") || prompt.includes("<squad_continuation>") ? "" : conversationReplay(payload.conversationContext);
   const build = (resume) => {
+    const words = !resume && replay ? `${replay}\n\n${prompt}` : prompt;
     const built = adapter.buildArgs({
-      prompt: mode === "auto" ? `${prompt}\n\nWork autonomously until the task is complete, then summarise what changed.` : prompt,
+      prompt: mode === "auto" ? `${words}\n\nWork autonomously until the task is complete, then summarise what changed.` : words,
       workspace,
       model,
       permissions,
@@ -8519,6 +8540,7 @@ async function executeChatTurn(payload, { stream, signal, startedAt = Date.now()
   // only, after the run recorded the person's own words; it is used once.
   const nudge = takeAutomationNudge(payload);
   if (nudge) run.automationNudge = { kind: nudge.kind, phrase: nudge.phrase };
+  let turnFilesDone = null;
   try {
     // What the member's automations posted in this chat from sessions of their
     // own (ADR-0268): told once, before the person's next message, whatever
@@ -8530,6 +8552,10 @@ async function executeChatTurn(payload, { stream, signal, startedAt = Date.now()
     for (const row of unseen) seenOutside.add(row.id);
     const outside = outsideMessagesBlock(unseen);
     const basePrompt = outside ? `${outside}\n\n${String(payload.prompt || "").trim()}` : payload.prompt;
+    // Rewind can put back the files a person's message led to (ADR-0350).
+    if (isPersonTurn(payload) && !payload.ephemeralSession && payload.dryRun !== true && !payload._threadFolder) {
+      turnFilesDone = await turnFiles.begin({ memberId: memberKey, folder: String(payload.workspace || ""), requestId: String(payload.requestId || "") });
+    }
     const turn = { ...payload, prompt: basePrompt, _computerUseWorkId: workId, ...(nudge ? { prompt: `${String(basePrompt || "").trim()}\n\n${automationNudgeLine(nudge)}` } : {}) };
     const result = await fallbackRouter.execute(turn, {
       stream: delayedDone, signal: runSignal,
@@ -8561,6 +8587,8 @@ async function executeChatTurn(payload, { stream, signal, startedAt = Date.now()
     signal?.removeEventListener("abort", forwardAbort);
     personQuestions.settleRun(workId, { reason: runSignal.aborted ? "the reply was stopped" : "the reply ended" });
     detachQuestions();
+    // After the reply; the member's next message waits for it, nothing else does.
+    void turnFilesDone?.();
     await finishComputerWork(workId).catch(() => {});
     await finishVaultWork(workId).catch(() => {});
     await finishTeamWork(workId).catch(() => {});
@@ -9216,6 +9244,7 @@ function routeContext() {
     registerChat,
     isMemberBusy,
     holdMemberConversation: memberId => conversationChanges.hold(memberId),
+    markConversationStarted,
     modelContextWindow: ({ provider = "", model = "" } = {}) => {
       const id = String(model || "").trim();
       if (!id) return 0;
@@ -9234,6 +9263,7 @@ function routeContext() {
     ownerTurnPayload,
     artifacts,
     memberFiles,
+    turnFiles,
     cloud,
     profileCloud,
     authorizeComputerUseGrant,
@@ -9425,6 +9455,7 @@ async function handleApi(req, res, url) {
       // Claude Code and Codex resume by id; a new chat must forget those
       // ids too, or the "new" conversation continues the old one (ADR-0113).
       const forgotten = agentId ? await clearHarnessSessions(join(isolatedAgentsDir, agentId)).catch(() => 0) : 0;
+      if (agentId) await markConversationStarted(agentId, payload.at);
       json(res, 200, { success: true, data: { agentId, closed, forgotten } });
     } catch (error) {
       json(res, 400, { success: false, error: error.message });

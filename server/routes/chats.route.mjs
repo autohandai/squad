@@ -11,7 +11,13 @@
 //                                                 conversation away first (same body as POST above), then
 //                                                 restores the chosen chat's harness session ids and
 //                                                 removes it from the list → { chat, archived }
+//                                                 { files: <id> } also undoes a rewind's file changes
 //   DELETE /api/members/:id/chats/:chatId         { removed }
+//   GET    /api/members/:id/rewind?requestId=     { files } — what rewinding to before that message would do
+//                                                 to files the member changed since; null when not known (ADR-0350)
+//   POST   /api/members/:id/rewind                { current, requestId, forget: [requestId], files: boolean }
+//                                                 keeps the whole chat in the list, forgets the engine session
+//                                                 and, when asked, puts the files back → { chat, files }
 //   GET    /api/members/:id/recall                { text, counts } — the "Earlier conversations" block
 //                                                 the member receives on its next direct-message turn
 //   GET    /api/members/:id/transcript            { messages, turns, live } — the member's direct
@@ -35,6 +41,7 @@ export const name = "chats";
 // A conversation with Work details is a few MB of JSON; the bridge's default
 // body limit is 1 MB and refused every real chat with a 413 that the app
 // swallowed (ADR-0113, "what was learnt"). The store trims to 4 MB.
+const REWIND = /^\/api\/members\/([^/]+)\/rewind$/;
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const LIST = /^\/api\/members\/([^/]+)\/chats$/;
 const RECALL = /^\/api\/members\/([^/]+)\/recall$/;
@@ -71,12 +78,12 @@ function chatIdFrom(match) {
 }
 
 /** Put a conversation away and start the member's next turn from nothing. */
-async function archive(ctx, memberId, input) {
+async function archive(ctx, memberId, input, { rewound = false } = {}) {
   const agentHome = agentHomeFor(ctx, memberId);
   const sessions = await captureHarnessSessions(agentHome);
   let closed = 0;
   if (ctx.sdkSessions) closed = await ctx.sdkSessions.reset(memberId, "new conversation").catch(() => 0);
-  const record = buildChatRecord(memberId, input, { id: `chat-${randomUUID()}`, sessions });
+  const record = buildChatRecord(memberId, input, { id: `chat-${randomUUID()}`, sessions, rewound });
   const summary = await store.save(record);
   ctx.logEvent?.(ctx.SEVERITY?.INFO ?? 9, `chat put away for ${memberId}: ${record.turns} turns, ${summary.resumable ? "resumable" : "no session"}`, {
     "event.name": "chat.archived",
@@ -86,6 +93,39 @@ async function archive(ctx, memberId, input) {
     "autohand.chat.sessions_closed": closed,
   });
   return summary;
+}
+
+/**
+ * A rewound turn is not quoted back to the member by Dreaming or recipe
+ * suggestions; opening the kept chat again makes it an ordinary turn.
+ */
+function markRewound(ctx, memberId, requestIds, rewound) {
+  const ids = new Set((Array.isArray(requestIds) ? requestIds : []).filter((id) => typeof id === "string" && id).slice(0, 400));
+  let changed = false;
+  for (const run of ids.size ? ctx.runs?.values?.() || [] : []) {
+    if (run.agentId !== memberId || !ids.has(run.requestId) || Boolean(run.rewound) === rewound) continue;
+    if (rewound) run.rewound = true; else delete run.rewound;
+    changed = true;
+  }
+  if (changed) ctx.persistRuns?.();
+}
+
+async function rewind(ctx, memberId, body) {
+  const messages = body?.current?.messages;
+  if (!Array.isArray(messages) || !messages.some((message) => message?.role === "user")) throw Object.assign(new Error("There is nothing to rewind in this chat."), { status: 400 });
+  // Building the record first means a chat that cannot be kept is refused
+  // before anything is forgotten or any file is touched.
+  buildChatRecord(memberId, body.current, { id: "chat-check" });
+  const files = body.files === true ? await ctx.turnFiles.putBack(memberId, { requestId: String(body.requestId || "") }) : null;
+  try {
+    await ctx.markConversationStarted?.(memberId);
+    const chat = await archive(ctx, memberId, body.current, { rewound: true });
+    markRewound(ctx, memberId, body.forget, true);
+    return { chat, files };
+  } catch (error) {
+    if (files?.id) await ctx.turnFiles.putBack(memberId, { id: files.id });
+    throw error;
+  }
 }
 
 export async function handle(req, res, url, ctx) {
@@ -123,6 +163,24 @@ export async function handle(req, res, url, ctx) {
     return true;
   }
 
+  match = url.pathname.match(REWIND);
+  if (match && ["GET", "POST"].includes(req.method)) {
+    let release;
+    try {
+      const memberId = memberIdFrom(match);
+      if (req.method === "GET") {
+        context.json(res, 200, { success: true, data: { files: await context.turnFiles.preview(memberId, String(url.searchParams.get("requestId") || "")) } });
+        return true;
+      }
+      const body = await context.readBody(req, MAX_BODY_BYTES);
+      release = await context.holdMemberConversation(memberId);
+      context.json(res, 200, { success: true, data: await rewind(context, memberId, body) });
+    } catch (error) {
+      fail(res, context, error);
+    } finally { release?.(); }
+    return true;
+  }
+
   match = url.pathname.match(OPEN);
   if (match && req.method === "POST") {
     let release;
@@ -134,6 +192,8 @@ export async function handle(req, res, url, ctx) {
       if (!chat) throw Object.assign(new Error("that chat is no longer here"), { status: 404 });
       if (!conversationRestoreMessages(chat.messages)) throw Object.assign(new Error("This saved chat contains work details that cannot be reopened safely. It is still saved; no messages or evidence were changed."), { status: 413 });
       release = await context.holdMemberConversation(memberId);
+      // Undoing a rewind: the files first, so a failure leaves the chat as it is.
+      const files = typeof body?.files === "string" && body.files ? await context.turnFiles.putBack(memberId, { id: body.files }) : null;
       let archived = null;
       if (body?.current && Array.isArray(body.current.messages) && body.current.messages.some((message) => message?.role === "user")) {
         archived = await archive(context, memberId, body.current);
@@ -144,14 +204,17 @@ export async function handle(req, res, url, ctx) {
         if (context.sdkSessions) await context.sdkSessions.reset(memberId, "previous chat opened").catch(() => 0);
       }
       const restored = await restoreHarnessSessions(agentHomeFor(context, memberId), chat.sessions);
+      // Before the saved copy goes: whatever fails, the chat is still somewhere.
+      await context.markConversationStarted?.(memberId);
       await store.remove(memberId, chatId);
+      if (chat.rewound) markRewound(context, memberId, chat.messages.map((message) => message?.requestId), false);
       context.logEvent?.(context.SEVERITY?.INFO ?? 9, `chat reopened for ${memberId}: ${chat.title}`, {
         "event.name": "chat.reopened",
         "autohand.member.id": memberId,
         "autohand.chat.id": chatId,
         "autohand.chat.sessions_restored": restored,
       });
-      context.json(res, 200, { success: true, data: { chat, archived, sessionsRestored: restored } });
+      context.json(res, 200, { success: true, data: { chat, archived, sessionsRestored: restored, ...(files ? { files } : {}) } });
     } catch (error) {
       fail(res, context, error);
     } finally { release?.(); }

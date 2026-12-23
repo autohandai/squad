@@ -64,5 +64,5 @@ export function queuedWords(item) {
 
 /** What a dream may read of a run: the owner's typed words, or ''. A run saved without them has none. */
 export function typedInRun(run) {
-  return run && typeof run.typed === 'string' && run.person === true && !run.channel ? run.typed : '';
+  return run && run.rewound !== true && typeof run.typed === 'string' && run.person === true && !run.channel ? run.typed : '';
 }

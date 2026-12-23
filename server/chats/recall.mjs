@@ -112,7 +112,7 @@ export async function collectRecallSources({ memberId, store, runs, readChannels
     memberId: id,
     memberName: members.find((member) => member.id === id)?.name || id,
     members,
-    ownChats: index.filter((chat) => chat.memberId === id),
+    ownChats: index.filter((chat) => chat.memberId === id && !chat.rewound),
     otherTurns,
     channels,
     messages: Array.isArray(state?.messages) ? state.messages : [],

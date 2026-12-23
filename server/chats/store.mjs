@@ -73,7 +73,7 @@ export function boundMessages(input) {
 }
 
 /** Build the record stored on disk from what the browser sent. */
-export function buildChatRecord(memberId, input, { id, now = new Date().toISOString(), sessions = {} } = {}) {
+export function buildChatRecord(memberId, input, { id, now = new Date().toISOString(), sessions = {}, rewound = false } = {}) {
   const bounded = boundMessages(input?.messages);
   if (!bounded.messages.length) throw Object.assign(new Error("a chat needs at least one message"), { status: 400 });
   const startedAt = isoOrEmpty(input?.startedAt) || isoOrEmpty(bounded.messages[0]?.startedAt) || now;
@@ -92,6 +92,9 @@ export function buildChatRecord(memberId, input, { id, now = new Date().toISOStr
     turns: countTurns(bounded.messages),
     limited: bounded.limited,
     sessions: isPlainObject(sessions) ? sessions : {},
+    // Kept because the person rewound past it (ADR-0350): in History for them,
+    // but the member is not reminded of what it was asked to forget.
+    ...(rewound ? { rewound: true } : {}),
     digest: chatDigest(bounded.messages),
     messages: bounded.messages,
   };
@@ -121,6 +124,7 @@ export function chatSummary(record) {
     messageCount: record.messageCount,
     turns: record.turns,
     limited: Boolean(record.limited),
+    ...(record.rewound === true ? { rewound: true } : {}),
     resumable: sessionCount > 0,
   };
 }
