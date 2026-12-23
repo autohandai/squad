@@ -21,7 +21,7 @@ export async function handle(req, res, url, ctx) {
     if (req.method !== 'POST' || !['start', 'status', 'finish', 'cancel', 'save'].includes(action)) { ctx.json(res, 405, { success: false, error: 'Unsupported teaching request.' }); return true; }
     if (isRemoteTransport(req) || (action !== 'status' && await calledByMember(req))) throw Object.assign(new Error('Only you can teach a task, in Squad on this computer.'), { status: 403 });
     const body = await ctx.readBody(req) || {};
-    if (action === 'start') return answer(await teach.start({ address: body.address }));
+    if (action === 'start') return answer(await teach.start({ address: body.address, replace: body.replace === true }));
     if (action === 'save') {
       const saved = await teach.save(body.id, body);
       ctx.logEvent?.(ctx.SEVERITY?.INFO, `Saved the taught task ${saved.skill}`, { 'event.name': 'teach.saved' });
@@ -29,6 +29,6 @@ export async function handle(req, res, url, ctx) {
     }
     return answer(await teach[action](body.id));
   } catch (error) {
-    ctx.json(res, error.status || 500, { success: false, error: error.message }); return true;
+    ctx.json(res, error.status || 500, { success: false, error: error.message, ...(error.code === 'teach_running' ? { code: error.code } : {}) }); return true;
   }
 }

@@ -1,5 +1,5 @@
 // Teach a task (ADR-0351): do it once in a browser, check the steps, save a skill.
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -8,9 +8,13 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { inputName, stepText } from "@/lib/teach-task";
+import { inputName, pageLines, stepText } from "@/lib/teach-task";
 
 const RECENT = 5;
+// A reload can't end a recording, so the window remembers it and picks it up.
+const KEPT = "autohandSquad.teaching";
+const keptId = () => { try { return sessionStorage.getItem(KEPT) || ""; } catch { return ""; } };
+const keep = (id) => { try { if (id) sessionStorage.setItem(KEPT, id); else sessionStorage.removeItem(KEPT); } catch { /* only a convenience */ } };
 
 export function TeachTaskDialog({ api, memberName, onSaved, onTry, onClose }) {
   const [stage, setStage] = useState("start");
@@ -30,8 +34,14 @@ export function TeachTaskDialog({ api, memberName, onSaved, onTry, onClose }) {
 
   useEffect(() => {
     api("/api/teach").then((data) => setBrowser(data?.browser || "")).catch(() => setBrowser(""));
+    const left = keptId();
+    if (left) api("/api/teach/status", { method: "POST", body: JSON.stringify({ id: left }) }).then((data) => {
+      if (idRef.current) return;
+      idRef.current = left;
+      if (data.state === "review") review(data); else { setRecording(data); setStage("recording"); }
+    }).catch(() => keep(""));
     // Leaving the page ends a recording; a saved one has no id here any more.
-    return () => { if (idRef.current) void post("cancel").catch(() => {}); };
+    return () => { if (idRef.current) { keep(""); void post("cancel").catch(() => {}); } };
   }, []);
 
   // Finishing is heard twice, from the button and from the poll. The second
@@ -56,7 +66,7 @@ export function TeachTaskDialog({ api, memberName, onSaved, onTry, onClose }) {
         setRecording(data);
       } catch (failure) {
         if (closed) return;
-        if (failure?.status === 404) { idRef.current = ""; setError(failure.message); setStage("start"); return; }
+        if (failure?.status === 404) { idRef.current = ""; keep(""); setError(failure.message); setStage("start"); return; }
       }
       timer = setTimeout(look, 700);
     };
@@ -68,15 +78,16 @@ export function TeachTaskDialog({ api, memberName, onSaved, onTry, onClose }) {
     setBusy(true); setError("");
     try { await work(); } catch (failure) { setError(failure?.message || "That did not work. Try again."); } finally { setBusy(false); }
   }
-  const start = (event) => { event.preventDefault(); void run(async () => {
-    const data = await post("start", { address });
-    idRef.current = data.id; setRecording(data); setStage("recording");
+  const [running, setRunning] = useState(false);
+  const start = (event, replace = false) => { event.preventDefault(); void run(async () => {
+    const data = await post("start", { address, replace }).catch((failure) => { setRunning(failure?.code === "teach_running" || failure?.status === 409 && /already running/.test(failure.message)); throw failure; });
+    setRunning(false); idRef.current = data.id; keep(data.id); setRecording(data); setStage("recording");
   }); };
   const finish = () => run(async () => review(await post("finish")));
   const save = (event) => { event.preventDefault(); void run(async () => {
     // Kept, so a second try after the member could not be updated only does that.
     const skill = saved || await post("save", { name, when, notes, keep: steps.map(({ id, ask }) => ({ id, ask })) });
-    idRef.current = ""; setSaved(skill);
+    idRef.current = ""; keep(""); setSaved(skill);
     try { await onSaved(skill); } catch (failure) { throw new Error(`The skill is saved, but ${memberName} could not be given it: ${failure?.message || "try again"}`); }
     setStage("done");
   }); };
@@ -87,6 +98,7 @@ export function TeachTaskDialog({ api, memberName, onSaved, onTry, onClose }) {
     onClose();
   }
   const shown = recording?.steps || [];
+  const pages = pageLines(steps);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) leave(); }}>
@@ -128,7 +140,9 @@ export function TeachTaskDialog({ api, memberName, onSaved, onTry, onClose }) {
             {steps.length ? (
               <ol className="divide-y divide-border/60" data-testid="teach-steps">
                 {steps.map((step, index) => (
-                  <li key={step.id} className="flex items-start gap-2.5 py-2 text-sm">
+                  <Fragment key={step.id}>
+                  {pages[index] ? <li className="break-all pt-3 pb-1.5 text-xs text-muted-foreground">{pages[index]}</li> : null}
+                  <li className="flex items-start gap-2.5 py-2 text-sm">
                     <span className="w-5 shrink-0 pt-0.5 text-right tabular-nums text-muted-foreground">{index + 1}</span>
                     <div className="min-w-0 flex-1 pt-0.5">
                       <p className="break-words">{stepText(step)}</p>
@@ -141,6 +155,7 @@ export function TeachTaskDialog({ api, memberName, onSaved, onTry, onClose }) {
                     </div>
                     <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0 text-muted-foreground" disabled={busy || Boolean(saved)} aria-label={`Remove step ${index + 1}`} onClick={() => setSteps((items) => items.filter((item) => item.id !== step.id))}><X /></Button>
                   </li>
+                  </Fragment>
                 ))}
               </ol>
             ) : <p className="text-sm text-muted-foreground">{shown.length ? "Every step was removed." : "Nothing was recorded."} Cancel and teach it again.</p>}
@@ -170,9 +185,10 @@ export function TeachTaskDialog({ api, memberName, onSaved, onTry, onClose }) {
         ) : (
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={leave} disabled={busy}>{saved ? "Close" : "Cancel"}</Button>
-            {stage === "start" ? <Button type="submit" form="teach-form" disabled={busy || !browser}>{busy ? "Opening…" : "Start recording"}</Button> : null}
+            {stage === "start" && running ? <Button type="button" variant="outline" disabled={busy} onClick={(event) => start(event, true)}>Discard it and start again</Button> : null}
+            {stage === "start" && !running ? <Button type="submit" form="teach-form" disabled={busy || !browser}>{busy ? "Opening…" : "Start recording"}</Button> : null}
             {stage === "recording" ? <Button type="button" onClick={finish} disabled={busy}>{busy ? "Finishing…" : "Finish"}</Button> : null}
-            {stage === "review" ? <Button type="submit" form="teach-form" disabled={busy || !steps.length || name.trim().length < 3}>{busy ? "Saving…" : saved ? "Try again" : "Save skill"}</Button> : null}
+            {stage === "review" ? <Button type="submit" form="teach-form" disabled={busy || !steps.length || name.trim().length < 2}>{busy ? "Saving…" : saved ? "Try again" : "Save skill"}</Button> : null}
             {stage === "done" ? <Button type="button" onClick={() => { onTry(saved); onClose(); }}>Try it now</Button> : null}
           </DialogFooter>
         )}

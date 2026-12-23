@@ -67,6 +67,14 @@ since, or by someone else between two of the turns, stays and is named.
   window's messages to the bridge's without removing any, on purpose, so nothing
   is lost (ADR-0310). Removed turns therefore returned. That rule stays; a chat
   that is cleared, rewound or reopened is now saved at once.
+- **Letting git write into the folder destroyed files.** An independent review
+  before release reproduced it: a reply deletes `report.txt` and ignores it, the
+  person makes a new one, and `read-tree -u` overwrote it for good. It was the
+  same for a folder standing where a file had been (its `.env` went with it) and
+  for `README.md` over `Readme.md` on a Mac. git's picture leaves those out. Now
+  git only stores and compares. Squad asks the disk whether a place is free,
+  creates files only where nothing is, and replaces or removes only bytes it
+  recognises. Whatever stands in the way stays and is named in the dialog.
 - **The composer's text runs ahead of the app's copy of it**, by a React
   transition. Taking the draft from the app's copy dropped words typed a moment
   before; Rewind reads the box itself.
@@ -76,7 +84,8 @@ since, or by someone else between two of the turns, stays and is named.
 - `check-turn-files`: real git and folders. Exact bytes despite a
   `.gitattributes`, executable bits, odd names, edits by others, undo, links,
   git and large folders, a turn that could not be read, tidying after the limit.
-  With 950 files the first message waited about 530 ms, later ones about 25 ms.
+  Six ways something of the person's can stand in a deleted file's place, before
+  and after Undo. With 950 files the first message waited about 530 ms, later ones about 25 ms.
 - `check-rewind`: a real bridge and a stand-in Claude Code with sessions. After
   the rewind nothing sent to the engine contained the rewound words; Undo
   resumed the original session id.
@@ -91,6 +100,12 @@ No real engine or subscription was used.
   commits, saved memories, new members. The dialog says so.
 - A file someone else changed *while* a rewound reply was running counts as that
   reply's. The dialog lists every file before anything happens.
+- Files a `.gitignore` in the folder leaves out are not recorded, so a change to
+  one is neither put back nor listed.
+- When the old chat and what was posted since no longer fit in one chat, Undo
+  brings the old one back and puts the newer one in History.
+- Something an automation posted just before a rewind can reach the fresh session
+  twice, once as news and once in the replay.
 - Changes made by automations and goals are not recorded, so they stay.
 - Only the turn's working folder is covered, not a member's extra folders.
 - A turn whose files could not be read afterwards makes file rewind unavailable

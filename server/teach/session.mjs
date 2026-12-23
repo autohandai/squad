@@ -70,8 +70,8 @@ export function createTeaching({ skillsDir, headless = false, find = findBrowser
     }
   }
 
-  async function start({ address = '' } = {}) {
-    if (starting || current?.state === 'recording') throw fail('A recording is already running. Finish or cancel it first.', 409);
+  async function start({ address = '', replace = false } = {}) {
+    if (starting || (current?.state === 'recording' && !replace)) throw Object.assign(fail('A recording is already running, perhaps from another Squad window.', 409), { code: 'teach_running' });
     const url = startAddress(address);
     if (url === null) throw fail('Enter a web address, for example github.com.');
     const found = find({ env });
@@ -123,8 +123,9 @@ export function createTeaching({ skillsDir, headless = false, find = findBrowser
     const session = need(id);
     if (session.state !== 'review') throw fail('Finish recording first.', 409);
     if (session.saving) throw fail('This task is already being saved.', 409);
-    const slug = skillSlug(name);
-    if (cleanLabel(name).length < 3 || !slug) throw fail('Give the task a short name.');
+    // A name in another alphabet is a good name; only its folder needs letters like these.
+    const slug = skillSlug(name) || `task-${session.id.slice(0, 6)}`;
+    if (cleanLabel(name).length < 2 || !/[\p{L}\p{N}]/u.test(name)) throw fail('Give the task a short name.');
     const choices = new Map((Array.isArray(keep) ? keep : []).map(item => [item?.id, item]));
     const steps = session.steps.list().filter(step => choices.has(step.id)).map(step => typed(step) ? { ...step, ask: step.hidden || step.kind === 'file' || choices.get(step.id).ask !== false } : step);
     if (!steps.length) throw fail('Keep at least one step.');

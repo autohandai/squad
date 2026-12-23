@@ -15,10 +15,10 @@
 //
 //   <stateDir>/turn-files/<memberId>/{git,turns.json}
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, opendir, realpath, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmod, lstat, mkdir, opendir, readFile, readdir, readlink, realpath, rename, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { devNull, homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs';
 
 export const TURN_FILE_LIMITS = Object.freeze({ turns: 40, files: 1000, bytes: 10 * 1024 * 1024, walkMs: 300, gitMs: 1500, recheckMs: 10 * 60_000, listed: 200 });
@@ -78,6 +78,90 @@ export function filesToPutBack(turns, now) {
   return { back, stay: [...stay] };
 }
 
+// --- the person's folder, as it really is -------------------------------------
+// git's picture leaves out ignored files, secrets and, on most Macs and on
+// Windows, that Readme.md and README.md are one file. So whether a place is
+// free is asked of the disk, and git never writes there.
+const missing = error => { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null; throw error; };
+const look = path => lstat(path).catch(missing);
+const sameName = name => name.normalize('NFC').toLowerCase();
+
+/** Everything in a folder, by path from `folder`; a link counts as one thing. */
+async function* contents(folder, path) {
+  for (const entry of await readdir(join(folder, path), { withFileTypes: true })) {
+    const inner = `${path}/${entry.name}`;
+    if (entry.isDirectory()) yield* contents(folder, inner); else yield inner;
+  }
+}
+
+/** May a file be made at `path`, once everything `leaving` accepts has gone? */
+async function placeIsFree(folder, path, leaving) {
+  const parts = path.split('/');
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    const parent = parts.slice(0, depth).join('/'), found = await look(join(folder, parent));
+    if (!found) return true;
+    if (!found.isDirectory()) return leaving(parent);
+  }
+  const found = await look(join(folder, path));
+  if (!found) return true;
+  if (found.isDirectory()) {
+    for await (const inner of contents(folder, path)) if (!leaving(inner)) return false;
+    return true;
+  }
+  // The same file under another spelling is fine only if it is one that goes.
+  const parent = dirname(path), names = await readdir(join(folder, parent));
+  const actual = names.includes(basename(path)) ? basename(path) : names.find(name => sameName(name) === sameName(basename(path)));
+  return Boolean(actual) && leaving(parent === '.' ? actual : `${parent}/${actual}`);
+}
+
+/** git's "mode id" of what is on disk now, or ABSENT. */
+async function onDisk(path) {
+  const found = await look(path);
+  if (!found) return ABSENT;
+  if (!found.isFile() && !found.isSymbolicLink()) return 'other';
+  const bytes = found.isFile() ? await readFile(path) : Buffer.from(await readlink(path));
+  return { mode: found.isFile() ? found.mode : 0, link: !found.isFile(), id: createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') };
+}
+const isStill = (found, entry) => typeof found === 'object' && found.id === entry.slice(7) && found.link === entry.startsWith('120000');
+
+/** Change one file, only if it is still what `from` says. True when it was done. */
+async function applyOne(folder, path, { from, to }, blobs) {
+  const place = join(folder, path);
+  if (from === ABSENT) { if (!await placeIsFree(folder, path, () => false)) return false; }
+  // Never through a link: what is behind it was not saved here.
+  else for (let parent = dirname(path); parent !== '.'; parent = dirname(parent)) if (!(await look(join(folder, parent)))?.isDirectory()) return false;
+  const found = await onDisk(place);
+  if (from === ABSENT ? found !== ABSENT && found !== 'other' : !isStill(found, from)) return false;
+  if (to === ABSENT) {
+    await unlink(place);
+    // Folders left empty go too; rmdir refuses one that isn't.
+    for (let parent = dirname(path); parent !== '.'; parent = dirname(parent)) if (!await rmdir(join(folder, parent)).then(() => true, () => false)) break;
+    return true;
+  }
+  const bytes = blobs.get(to.slice(7));
+  if (!bytes) throw new Error(`the saved copy of ${path} is missing`);
+  if (found === 'other') await clearEmpty(place);
+  await mkdir(dirname(place), { recursive: true });
+  const link = to.startsWith('120000'), run = to.startsWith('100755');
+  if (from === ABSENT) {
+    // 'wx' and symlink both refuse a place that was taken a moment ago.
+    if (link) await symlink(bytes.toString(), place); else await writeFile(place, bytes, { flag: 'wx', mode: run ? 0o777 : 0o666 });
+    return true;
+  }
+  const beside = join(dirname(place), `.squad-${randomUUID()}`);
+  try {
+    if (link) await symlink(bytes.toString(), beside);
+    else { await writeFile(beside, bytes, { flag: 'wx' }); const mode = found.mode ? found.mode & 0o777 : 0o644; await chmod(beside, run ? mode | 0o100 | ((mode & 0o044) >> 2) : mode & ~0o111); }
+    await rename(beside, place);
+  } finally { await rm(beside, { force: true }); }
+  return true;
+}
+/** Remove a folder that holds nothing but empty folders. */
+async function clearEmpty(folder) {
+  for (const entry of await readdir(folder, { withFileTypes: true })) if (entry.isDirectory()) await clearEmpty(join(folder, entry.name));
+  await rmdir(folder);
+}
+
 export function createTurnFiles({ stateDir, home = homedir(), limits: overrides = {}, log = () => {} }) {
   const limits = { ...TURN_FILE_LIMITS, ...overrides };
   const chains = new Map();
@@ -99,14 +183,14 @@ export function createTurnFiles({ stateDir, home = homedir(), limits: overrides 
     return saved?.version === 1 && Array.isArray(saved.turns) ? saved : { version: 1, count: 0, turns: [] };
   }
 
-  function git(memberId, folder, args, { timeout = 60_000, index = '', input } = {}) {
+  function git(memberId, folder, args, { timeout = 60_000, index = '', input, binary = false } = {}) {
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
     Object.assign(env, { LC_ALL: 'C', GIT_DIR: join(place(memberId), 'git'), GIT_WORK_TREE: folder, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...(index ? { GIT_INDEX_FILE: index } : {}) });
     return new Promise((done, failed) => {
-      const child = execFile('git', ['--no-optional-locks', ...CONFIG, ...args], { cwd: folder, env, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => error
+      const child = execFile('git', ['--no-optional-locks', ...CONFIG, ...args], { cwd: folder, env, timeout, maxBuffer: 256 * 1024 * 1024, windowsHide: true, encoding: binary ? 'buffer' : 'utf8' }, (error, stdout, stderr) => error
         ? failed(new Error(String(stderr || error.message).trim().split('\n').slice(-2).join(' ').slice(0, 300)))
-        : done(String(stdout)));
+        : done(binary ? stdout : String(stdout)));
       child.stdin?.on('error', () => {});
       if (input !== undefined) child.stdin?.end(input);
     });
@@ -145,7 +229,7 @@ export function createTurnFiles({ stateDir, home = homedir(), limits: overrides 
     const ledger = await read(memberId);
     const saved = { id: randomUUID(), at: new Date().toISOString(), ...turn };
     // Refs keep the two trees from being tidied away while the turn is listed.
-    for (const side of ['before', 'after']) await git(memberId, turn.folder, ['update-ref', `refs/squad/${saved.id}-${side}`, saved[side]]);
+    if (!turn.unknown) for (const side of ['before', 'after']) await git(memberId, turn.folder, ['update-ref', `refs/squad/${saved.id}-${side}`, saved[side]]);
     const turns = [...ledger.turns, saved];
     const dropped = turns.splice(0, Math.max(0, turns.length - limits.turns));
     const count = (Number(ledger.count) || 0) + 1;
@@ -165,6 +249,26 @@ export function createTurnFiles({ stateDir, home = homedir(), limits: overrides 
     return '';
   }
 
+  /** A turn nobody could look at: no rewind may quietly skip over it. */
+  async function unknownTurn(memberId, folder, requestId, always) {
+    const root = await realpath(folder).catch(() => '');
+    if (!root || !always && !(await read(memberId)).turns.some(turn => turn.folder === root)) return;
+    await record(memberId, { requestId, folder: root, before: '', after: '', unknown: true });
+  }
+
+  async function blobsOf(memberId, folder, ids) {
+    const found = new Map(), wanted = [...new Set(ids)];
+    if (!wanted.length) return found;
+    const out = await git(memberId, folder, ['cat-file', '--batch'], { input: `${wanted.join('\n')}\n`, binary: true });
+    for (let at = 0; at < out.length;) {
+      const end = out.indexOf(10, at), [id, type, size] = out.toString('utf8', at, end).split(' ');
+      if (type !== 'blob') { at = end + 1; continue; }
+      found.set(id, out.subarray(end + 1, end + 1 + Number(size)));
+      at = end + 2 + Number(size);
+    }
+    return found;
+  }
+
   /**
    * Save the folder before a person's message. Returns what to call once the
    * reply has ended; never throws, and gives up rather than hold the message.
@@ -174,16 +278,19 @@ export function createTurnFiles({ stateDir, home = homedir(), limits: overrides 
     const failed = error => { log(`files not recorded for a message to ${memberId}: ${error.message}`); return false; };
     if (!requestId) return nothing;
     try {
+      place(memberId);
       const root = await usable(folder);
-      if (!root) return nothing;
-      const before = await serial(memberId, () => snapshot(memberId, root, limits.gitMs));
+      if (!root) { if (typeof folder === 'string' && folder) void serial(memberId, () => unknownTurn(memberId, folder, requestId, false)).catch(failed); return nothing; }
+      let before;
+      try { before = await serial(memberId, () => snapshot(memberId, root, limits.gitMs)); }
+      catch (error) { failed(error); void serial(memberId, () => unknownTurn(memberId, root, requestId, true)).catch(failed); return nothing; }
       return () => serial(memberId, async () => {
         const after = await snapshot(memberId, root);
         await record(memberId, { requestId, folder: root, before, after });
         return true;
       }).catch(error => {
         // The changes of this turn are unknown, so no rewind may skip over it.
-        return serial(memberId, () => record(memberId, { requestId, folder: root, before, after: before, unknown: true })).then(() => failed(error), failed);
+        return serial(memberId, () => unknownTurn(memberId, root, requestId, true)).then(() => failed(error), failed);
       });
     } catch (error) { failed(error); return nothing; }
   }
@@ -204,7 +311,18 @@ export function createTurnFiles({ stateDir, home = homedir(), limits: overrides 
       const tab = row.indexOf('\t');
       if (tab > 0) { const [mode, , id] = row.slice(0, tab).split(' '); entries.set(row.slice(tab + 1), `${mode} ${id}`); }
     }
-    return { folder, current, ...filesToPutBack(diffs, path => entries.get(path) || ABSENT) };
+    const { back, stay } = filesToPutBack(diffs, path => entries.get(path) || ABSENT);
+    // What git calls absent may still be taken. A file that can't return keeps
+    // what stands in its place too, and that can block another: until it settles.
+    for (let settled = false; !settled;) {
+      settled = true;
+      for (const [path, { from }] of [...back]) {
+        if (from !== ABSENT || !back.has(path) || await placeIsFree(folder, path, inner => back.get(inner)?.to === ABSENT)) continue;
+        for (const other of [...back.keys()]) if (other === path || other.startsWith(`${path}/`)) { back.delete(other); stay.push(other); }
+        settled = false;
+      }
+    }
+    return { folder, current, back, stay };
   }
 
   const summary = found => ({
@@ -220,22 +338,30 @@ export function createTurnFiles({ stateDir, home = homedir(), limits: overrides 
   /**
    * Put the files back, from a message (`requestId`) or an earlier put-back
    * (`id`, to undo it). It is recorded like a turn, which is what makes it
-   * undoable. git refuses, and changes nothing, if a file moved on meanwhile.
+   * undoable. A file that moved on meanwhile stays, and is named.
    */
   const putBack = (memberId, { requestId = '', id = '' }) => serial(memberId, async () => {
     const found = requestId || id ? await plan(memberId, turn => id ? turn.id === id && turn.rewind : turn.requestId === requestId) : null;
     if (!found) throw problem('What changed since that message is no longer known. No files were changed.', 404);
     if (!found.back.size) return { ...summary(found), id: '' };
     const { folder, current, back } = found;
+    const blobs = await blobsOf(memberId, folder, [...back.values()].filter(({ to }) => to !== ABSENT).map(({ to }) => to.slice(7)));
+    const done = new Map();
+    // What goes first, so what returns finds its place free.
+    for (const [path, change] of [...back].sort(([, a], [, b]) => (b.to === ABSENT) - (a.to === ABSENT))) {
+      const changed = await applyOne(folder, path, change, blobs).catch(error => { log(`${path} was not put back for ${memberId}: ${error.message}`); return false; });
+      if (changed) done.set(path, change); else found.stay.push(path);
+    }
+    found.back = done;
+    if (!done.size) return { ...summary(found), id: '' };
+    // Exactly what was done, so Undo reverses that and nothing else.
     const index = join(place(memberId), 'git', `rewind-${process.pid}`);
     let target;
     try {
       await git(memberId, folder, ['read-tree', current], { index });
-      await git(memberId, folder, ['update-index', '-z', '--index-info'], { index, input: [...back].map(([path, { to }]) => `${to === ABSENT ? ABSENT.replace('000000', '0') : to}\t${path}\0`).join('') });
+      await git(memberId, folder, ['update-index', '-z', '--index-info'], { index, input: [...done].map(([path, { to }]) => `${to === ABSENT ? ABSENT.replace('000000', '0') : to}\t${path}\0`).join('') });
       target = (await git(memberId, folder, ['write-tree'], { index })).trim();
     } finally { await rm(index, { force: true }); }
-    try { await git(memberId, folder, ['read-tree', '-m', '-u', current, target]); }
-    catch (error) { throw problem(`The files could not be put back: ${error.message}`); }
     return { ...summary(found), id: await record(memberId, { requestId: '', folder, before: current, after: target, rewind: true }) };
   });
 

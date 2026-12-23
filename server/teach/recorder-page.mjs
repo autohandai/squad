@@ -8,7 +8,10 @@ export const WORLD = 'squad-teach';
 function recorder(report) {
   if (globalThis.squadTeaching) return;
   globalThis.squadTeaching = true;
-  const PRIVATE = /passw|passcode|passphrase|\bpin\b|\botp\b|one.?time|verification.?code|security.?code|2fa|mfa|cvv|cvc|card.?number|iban|routing.?number|account.?number|\bssn\b|social.?security|tax.?file|\bird\b|secret|api.?key|token/i;
+  const PRIVATE = /passw|passcode|passphrase|secret|api key|token|\b(pin|otp|totp|2fa|mfa|cvv2?|cvc2?|cvn|csc|ssn|iban)\b|one time|\bdigit \d\b|\b(credit|debit) card\b|\bcard (number|num|no)\b|\bcc (number|num|no|csc|exp)|\bccn(umber)?\b|\bccnum|(routing|account) number|social security|tax file|\bird\b/i;
+  // "Code" is private unless it is plainly another kind of code.
+  const CODE = /\bcode\b/i, PLAIN_CODE = /\b(post|postal|zip|country|area|promo|promotion|discount|coupon|voucher|product|currency|item|source|colou?r|project|cost|account|department|booking|airport|language|bar|qr) ?code\b/i;
+  const CARD = /\b(credit|debit) card\b|\bcard (number|num|no)\b|\bcc (number|num|no)\b|\bcc ?num/i;
   const wasPassword = new WeakSet(), fields = new WeakMap();
   let count = 0;
   const text = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -25,8 +28,21 @@ function recorder(report) {
   // closest() stops at a shadow root; the path an event took doesn't.
   const within = (event, selector) => event.composedPath().find(node => node?.nodeType === 1 && node.matches(selector)) || null;
   const isPassword = node => { if (node?.type === 'password') wasPassword.add(node); return wasPassword.has(node); };
-  const hints = node => [node.name, node.id, node.autocomplete, node.getAttribute?.('autocomplete'), node.placeholder, nameOf(node)].join(' ');
-  const secret = node => isPassword(node) || /password|one-time-code|\bcc-/.test(node.autocomplete || '') || PRIVATE.test(hints(node));
+  // "otp_code", "cardNo" and "digit-1" in words.
+  const words = value => String(value || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([a-z])(\d)/gi, '$1 $2').replace(/[_\-.:[\]]+/g, ' ');
+  const hints = node => [node.name, node.id, node.getAttribute?.('autocomplete'), node.placeholder, nameOf(node)].map(words).join(' | ');
+  const said = new WeakSet();
+  function secret(node) {
+    if (said.has(node)) return true;
+    const names = hints(node);
+    const card = () => [...(node.form || node.closest?.('form') || document.createElement('form')).querySelectorAll('input')].some(input => CARD.test(hints(input)) || /\bcc-number/.test(input.autocomplete || ''));
+    const found = isPassword(node) || /password|one-time-code|\bcc-/.test(node.autocomplete || '') || PRIVATE.test(names)
+      || (node.tagName === 'INPUT' && (node.maxLength === 1 || (CODE.test(names) && !PLAIN_CODE.test(names))))
+      || (/\b(exp|expiry|expiration|expires|month|year|security)\b/i.test(names) && card())
+      || /^\d{12,19}$/.test(String(node.tagName === 'INPUT' ? node.value : '').replace(/[\s-]/g, ''));
+    if (found) said.add(node);
+    return found;
+  }
   // Everything on a sign-in form is part of signing in, the name and the button too.
   function signingIn(node) {
     if (!node) return false;
@@ -50,7 +66,8 @@ function recorder(report) {
   });
   watch('change', event => {
     const node = start(event);
-    if (node?.tagName === 'SELECT') send({ kind: 'choose', signin: signingIn(node), label: nameOf(node), value: [...node.selectedOptions].map(option => text(option.label)).join(', ') });
+    if (node?.tagName === 'SELECT' && !signingIn(node) && secret(node)) send({ kind: 'choose', private: true, label: nameOf(node) });
+    else if (node?.tagName === 'SELECT') send({ kind: 'choose', signin: signingIn(node), label: nameOf(node), value: [...node.selectedOptions].map(option => text(option.label)).join(', ') });
     else if (node?.type === 'checkbox') send({ kind: 'check', signin: signingIn(node), label: nameOf(node), on: node.checked });
     else if (node?.type === 'radio') { const group = node.closest('fieldset,[role=radiogroup]'); send({ kind: 'choose', signin: signingIn(node), label: group ? text(group.querySelector('legend')?.textContent) || text(group.getAttribute('aria-label')) : '', value: nameOf(node) }); }
     else if (node?.type === 'file') send({ kind: 'file', label: nameOf(node) });

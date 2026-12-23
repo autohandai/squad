@@ -75,13 +75,13 @@ const out = fs.createWriteStream(null, { fd: 4 }); socket.on('data', data => out
     const shows = (words, timeout) => until(async () => (await text(dialog)).includes(words), `${theme}: “${words}”`, timeout);
     const shoot = async name => { await new Promise(done => setTimeout(done, 400)); await browser.screenshot(join(shots, `${name}-${theme}.png`)); };
     const click = words => browser.evaluate(`(() => { const item = [...document.querySelectorAll('${dialog} button')].find(item => item.innerText.trim() === ${JSON.stringify(words)}); if (!item || item.disabled) throw new Error('No button: ' + ${JSON.stringify(words)}); item.click(); })()`);
-    const openTeach = async () => {
+    const openTeach = async (words = 'Teach Eva a task') => {
       // A Radix popover opens on a real press.
       const [x, y] = await until(() => browser.evaluate(`(()=>{const b=document.querySelector('.voice-toolbar .lucide-sliders-horizontal')?.closest('button')?.getBoundingClientRect();return b&&[b.x+b.width/2,b.y+b.height/2]})()`), 'launch options');
       for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
       await until(() => browser.evaluate(`!!(window.teachButton=[...document.querySelectorAll('button')].find(item => item.innerText.trim() === 'Teach a task'))`), 'Teach a task');
       await browser.evaluate('window.teachButton.click()');
-      await shows('Teach Eva a task');
+      await shows(words);
     };
     await browser.navigate(`${bridge.origin}/conversations/new?member=${member.id}`);
     await until(() => browser.evaluate(`!!document.querySelector(${JSON.stringify(composer)})`), `${theme}: chat`, 30000);
@@ -96,6 +96,11 @@ const out = fs.createWriteStream(null, { fd: 4 }); socket.on('data', data => out
     await at('save');
     await shows('Click “Save bill” (button)'); await shows('4 steps so far'); await shoot('recording');
 
+    if (theme === 'dark') { // A reload in the middle: the recording is picked up again.
+      await browser.navigate(`${bridge.origin}/conversations/new?member=${member.id}`);
+      await until(() => browser.evaluate(`!!document.querySelector(${JSON.stringify(composer)})`), 'chat after a reload', 30000);
+      await openTeach('Do the task once'); await shows('4 steps so far');
+    }
     // A slip of Escape asks first.
     await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await shows('Discard this recording?'); await click('Keep it');

@@ -3,7 +3,7 @@
 // to it over a private pipe, so no port is open for anything else to use, and
 // the browser closes itself if Squad goes away.
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -12,6 +12,9 @@ const PREFIX = 'squad-teach-';
 const MAC = [['Google Chrome', 'Google Chrome'], ['Microsoft Edge', 'Microsoft Edge'], ['Brave Browser', 'Brave'], ['Chromium', 'Chromium']];
 const WINDOWS = [['Google/Chrome/Application/chrome.exe', 'Google Chrome'], ['Microsoft/Edge/Application/msedge.exe', 'Microsoft Edge'], ['BraveSoftware/Brave-Browser/Application/brave.exe', 'Brave']];
 const LINUX = [['google-chrome', 'Google Chrome'], ['google-chrome-stable', 'Google Chrome'], ['microsoft-edge', 'Microsoft Edge'], ['brave-browser', 'Brave'], ['chromium', 'Chromium'], ['chromium-browser', 'Chromium']];
+
+/** A Snap browser keeps its files in a /tmp of its own, which Squad can't clear. */
+const fromSnap = path => { try { return path.includes('/snap/') || (statSync(path).size < 65536 && readFileSync(path, 'utf8').includes('/snap/')); } catch { return false; } };
 
 /** `{ path, name }` of a browser that can be taught in, or null. */
 export function findBrowser({ env = process.env, platform = process.platform, home = os.homedir(), exists = existsSync } = {}) {
@@ -22,7 +25,7 @@ export function findBrowser({ env = process.env, platform = process.platform, ho
     : platform === 'win32'
       ? WINDOWS.flatMap(([path, name]) => [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean).map(folder => [join(folder, path), name]))
       : LINUX.flatMap(([file, name]) => String(env.PATH || '').split(delimiter).filter(Boolean).map(folder => [join(folder, file), name]));
-  const found = places.find(([path]) => exists(path));
+  const found = places.find(([path]) => exists(path) && !(platform === 'linux' && fromSnap(path)));
   return found ? { path: found[0], name: found[1] } : null;
 }
 

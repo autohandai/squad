@@ -346,7 +346,7 @@ import { EffortSlider } from "@/components/chat/EffortSlider";
 import { continuationPrompt, folderNeedsYouRows, foldersNeedingAccess, mentionedPaths, pendingFolderRequests, projectsWithFolder } from "@/lib/folder-access";
 import { TeachTaskDialog } from "@/components/skills/TeachTask";
 import { RewindDialog, RewindNotice } from "@/components/chat/Rewind";
-import { canRewindTo, rewindPlan, rewindRefusal, rewoundDraft, undoneMessages } from "@/lib/rewind";
+import { canRewindTo, rewindPlan, rewindRefusal, rewoundDraft, arrivedSince, undoneChat } from "@/lib/rewind";
 import { archivePayload, conversationHasWork, conversationContextMessages, restoreConversationEvent } from "@/lib/chat-sessions";
 import { RunsOnSettings } from "@/components/members/RunsOnSettings";
 import { MemberMenu } from "@/components/members/MemberMenu";
@@ -8079,6 +8079,8 @@ function App({ initialData }) {
 
   // Rewind (ADR-0350): the whole chat is kept in History, the messages before
   // the chosen one stay, and the engine starts afresh with only those.
+  const latestMessages = useRef(messagesByAgent);
+  latestMessages.current = messagesByAgent;
   const [rewoundByMember, setRewoundByMember] = useState({});
   const forgetRewind = (agentId) => setRewoundByMember((current) => {
     if (!current[agentId]) return current;
@@ -8086,8 +8088,7 @@ function App({ initialData }) {
     return rest;
   });
 
-  function showConversation(agentId, messages) {
-    const timestamp = new Date().toISOString();
+  function showConversation(agentId, messages, timestamp = new Date().toISOString()) {
     conversationReset.current = true;
     const event = restoreConversationEvent(agentId, { messages }, timestamp);
     sharedConversationChannelRef.current?.postMessage(event);
@@ -8103,19 +8104,23 @@ function App({ initialData }) {
     const refusal = rewindRefusal(current, { name: agent.name, busy: Boolean(chatMembersRef.current.get(agentId)), queued: queuedItems(memberQueueView(agentId)).length });
     if (refusal) throw new Error(refusal);
     for (const goal of memberGoals.filter((item) => item.agentId === agentId && isGoalRunning(item))) await controlMemberGoal("pause", goal);
+    // Taken first: what is posted while the bridge works belongs to the new chat.
+    const at = new Date().toISOString();
     const data = await api(`/api/members/${encodeURIComponent(agentId)}/rewind`, {
       method: "POST",
-      body: JSON.stringify({ current: archivePayload(agent, current, { workspace: agent.workspace }), requestId: plan.requestId, forget: plan.forget, files }),
+      body: JSON.stringify({ current: archivePayload(agent, current, { workspace: agent.workspace }), requestId: plan.requestId, forget: plan.forget, files, at }),
     });
-    showConversation(agentId, plan.kept);
+    showConversation(agentId, [...plan.kept, ...arrivedSince(current, latestMessages.current[agentId])], at);
     setRewoundByMember((state) => ({ ...state, [agentId]: { chatId: data.chat.id, previous: current, files: data.files } }));
   }
 
   async function undoRewind(agentId) {
     const rewound = rewoundByMember[agentId];
     if (!rewound) return;
-    await api(`/api/members/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(rewound.chatId)}/open`, { method: "POST", body: JSON.stringify({ current: null, files: rewound.files?.id || "" }) });
-    showConversation(agentId, undoneMessages(rewound.previous, messagesByAgent[agentId]));
+    const agent = agents.find((item) => item.id === agentId), current = latestMessages.current[agentId] || [];
+    const undone = undoneChat(rewound.previous, current);
+    await api(`/api/members/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(rewound.chatId)}/open`, { method: "POST", body: JSON.stringify({ current: undone.putAway ? archivePayload(agent, current, { workspace: agent?.workspace }) : null, files: rewound.files?.id || "" }) });
+    showConversation(agentId, undone.putAway ? undone.messages : undoneChat(undone.messages, latestMessages.current[agentId]).messages);
     forgetRewind(agentId);
   }
 

@@ -8,7 +8,7 @@ import { chmod, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startBridge, until } from './lib/reliability-browser.mjs';
 import { conversationContextMessages } from '../src/lib/chat-sessions.js';
-import { canRewindTo, messageRequestId, rewindPlan, rewindRefusal, rewoundDraft, undoneMessages } from '../src/lib/rewind.js';
+import { canRewindTo, messageRequestId, rewindPlan, rewindRefusal, rewoundDraft, undoneChat } from '../src/lib/rewind.js';
 import { typedInRun } from '../server/memory/owner-turn.mjs';
 import { historyRecord } from '../server/runs/history.mjs';
 
@@ -21,7 +21,12 @@ assert.equal(rewindPlan(sample, 'chat-1-a'), null); assert.equal(rewindPlan(samp
 assert.equal(canRewindTo(row('u', 'user', 'x', { handoffId: 'h' })), false); assert.equal(canRewindTo(row('shell-u-1', 'user', '!ls')), false);
 assert.match(rewindRefusal(sample, { busy: true, name: 'Ana' }), /Ana’s reply/); assert.match(rewindRefusal(sample, { queued: 1 }), /waiting/); assert.equal(rewindRefusal(sample), '');
 assert.match(rewindRefusal(Array.from({ length: 401 }, (_, index) => row(`m${index}`, 'user', 'x'))), /too long/);
-assert.deepEqual(undoneMessages(sample, [sample[0], row('late', 'agent', 'posted')]).map(item => item.id), [...sample.map(item => item.id), 'late']);
+assert.deepEqual(undoneChat(sample, [sample[0], row('late', 'agent', 'posted')]).messages.map(item => item.id), [...sample.map(item => item.id), 'late']);
+{ // A chat at the limit comes back whole; what came since is put away, not both lost.
+  const full = Array.from({ length: 400 }, (_, index) => row(`m${index}`, index % 2 ? 'agent' : 'user', 'x'));
+  assert.deepEqual([undoneChat(full, [full[0], row('late', 'agent', 'posted')])].map(({ messages, putAway }) => [messages.length, putAway]), [[400, true]]);
+  assert.equal(undoneChat(full, [full[0]]).putAway, false);
+}
 assert.equal(rewoundDraft('two', ' half '), 'two\n\nhalf');
 const typed = { typed: 'secret plan', person: true, status: 'completed', id: 'r' };
 assert.equal(typedInRun(typed), 'secret plan'); assert.equal(typedInRun({ ...typed, rewound: true }), ''); assert.equal(historyRecord({ ...typed, rewound: true }).rewound, true, 'survives a restart');

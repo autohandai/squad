@@ -41,10 +41,20 @@ export function rewindRefusal(messages, { busy = false, queued = 0, name = "The 
   return "";
 }
 
-/** The chat as it was, plus anything posted since the rewind. */
-export function undoneMessages(previous, current) {
-  const known = new Set(previous.map((message) => message.id));
-  return [...previous, ...(current || []).filter((message) => !known.has(message.id))];
+/** What reached the chat after `known` was read. */
+export function arrivedSince(known, latest) {
+  const ids = new Set(known.map((message) => message.id));
+  return (latest || []).filter((message) => !ids.has(message.id));
+}
+
+/**
+ * The chat as it was, plus anything posted since the rewind. When both no
+ * longer fit in one chat, the old one comes back alone and `putAway` says the
+ * newer one must be kept in History first.
+ */
+export function undoneChat(previous, current) {
+  const messages = [...previous, ...arrivedSince(previous, current)];
+  return conversationRestoreMessages(messages) ? { messages, putAway: false } : { messages: previous, putAway: true };
 }
 
 /** The rewound words back in the box, above anything already typed there. */

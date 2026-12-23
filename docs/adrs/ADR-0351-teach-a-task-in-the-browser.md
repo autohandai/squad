@@ -53,6 +53,14 @@ recording lives in memory for up to an hour and is gone if Squad restarts.
   under the same load then passed.
 - **Finishing was heard twice**, by the button and by the status poll. The second
   answer reset the review and dropped the person's edits.
+- **The first list of private fields missed the usual ones.** The same review
+  showed `otp_code`, `cardNo`, "Enter the 6-digit code", card-expiry lists and
+  on-screen keypads getting through. Names are now read word by word, any "code"
+  field is private unless it is plainly another kind (postal, promo), and 12 to
+  19 digits are private in any field.
+- **Page words had escaped their quotes** in the "Ask for first" list and the page
+  addresses, where the skill's caution did not cover them. Both are quoted now,
+  long addresses are cut, and the review shows the pages too.
 - **A wrong diagnosis**: a switch that ignored a click was first blamed on its
   label. It was only disabled while the browser closed. Putting the label back
   and running the check showed the label was innocent.
@@ -75,8 +83,8 @@ real member repeating a taught task on a real site.
   says so but does not check, and does not replay the steps itself.
 - The empty window means signing in each time. Some sites, Google among them,
   may refuse to sign in to a browser that is being controlled.
-- The page's own words are used. A private field with an unusual name can be
-  recorded as ordinary typing. The person sees every step before saving, and
+- Private fields are recognised by English names, their type and their digits. One in
+  another language or with an unusual name can be recorded as ordinary typing. The person sees every step before saving, and
   typed words are left out by default.
 - Dragging, hovering, scrolling, keyboard shortcuts, drawing and downloads are
   not steps. The person can describe them in the notes.
@@ -86,4 +94,8 @@ real member repeating a taught task on a real site.
 - Safari and Firefox cannot be used. Desktop apps are not covered.
 - Not offered for members on another computer, on the phone, or on a Linux
   machine without a screen.
-- One recording at a time, up to 200 steps and an hour.
+- Browsers installed as a Snap are not used: their files are out of Squad's reach,
+  so a signed-in profile could be left behind.
+- If Squad quits during a recording, the profile stays until Squad next starts.
+- One recording at a time, up to 200 steps and an hour. A reload picks it up
+  again; another window can discard it and start over.

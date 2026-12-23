@@ -19,11 +19,13 @@ export function cleanAddress(value, { query = true } = {}) {
   let url;
   try { url = new URL(String(value || '')); } catch { return ''; }
   if (!['http:', 'https:'].includes(url.protocol)) return '';
-  const path = url.pathname.split('/').map(part => opaque(part) ? '…' : part).join('/');
+  // A page chooses its own path, so a long one can't smuggle a paragraph in.
+  const part = text => opaque(text) || text.length > 60 ? '…' : text;
+  const path = url.pathname.split('/').slice(0, 9).map(part).join('/');
   const kept = !query ? [] : [...url.searchParams].filter(([name, text]) => !SECRET_NAME.test(name) && !TRACKER.test(name) && text.length <= 80 && !opaque(text));
   const search = kept.length ? `?${new URLSearchParams(kept)}` : '';
   const route = /^#!?\/[^?]*/.exec(url.hash)?.[0] || '';
-  return redactSecrets(`${url.origin}${path === '/' && !search && !route ? '' : path}${search}${route.split('/').map(part => opaque(part) ? '…' : part).join('/')}`).text;
+  return redactSecrets(`${url.origin}${path === '/' && !search && !route ? '' : path}${search}${route.split('/').slice(0, 9).map(part).join('/')}`).text;
 }
 /** What a person types in the start box: "github.com" is an address too. */
 export function startAddress(value) {
@@ -43,15 +45,16 @@ export const typed = step => step.kind === 'type' || step.kind === 'file';
 export function stepText(step) {
   const where = step.label ? ` in “${step.label}”` : '';
   switch (step.kind) {
-    case 'open': return `Open ${step.address}`;
+    case 'open': return `Open “${step.address}”`;
     case 'back': return 'Go back to the previous page';
-    case 'tab': return `Switch to the browser tab showing ${step.address || 'the other page'}`;
+    case 'tab': return `Switch to the browser tab showing ${step.address ? `“${step.address}”` : 'the other page'}`;
     case 'signin': return `Sign in to ${host(step.address) || 'the site'} if it asks`;
     case 'click': return `${step.double ? 'Double-click' : 'Click'} ${step.label ? `“${step.label}”` : 'the unnamed control'}${NOUN[step.role] ? ` (${NOUN[step.role]})` : ''}`;
     case 'type': return step.hidden ? `Ask the person to fill in “${inputName(step)}” in the browser themselves` : step.ask ? `Fill in ${step.label ? `“${step.label}”` : 'the text field'} with the value for this run` : step.value ? `Type “${step.value}”${where}` : `Clear “${step.label || 'the field'}”`;
     case 'choose': return `Choose “${step.value}”${where}`;
     case 'check': return `${step.on ? 'Tick' : 'Untick'} “${step.label || 'the box'}”`;
     case 'enter': return 'Press Enter';
+    case 'digits': return 'Ask the person to press the digits in the browser themselves';
     case 'file': return `Choose the file for this run${where}`;
     default: return '';
   }
@@ -68,18 +71,25 @@ export function inputsOf(steps) {
 
 export const skillSlug = name => String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
 
+/** The page each step is on, where that isn't plain from the step before. */
+export function pageLines(steps) {
+  let page = '';
+  return steps.map(step => {
+    const at = ['open', 'signin', 'tab'].includes(step.kind) ? '' : step.address || '';
+    const line = at && at !== page ? `On “${at}”:` : '';
+    page = step.kind === 'open' ? step.address : at || page;
+    return line;
+  });
+}
+const digits = value => String(value || '').replace(/[\s-]/g, '');
+/** Long enough to be a payment card, whatever its field is called. */
+const cardLike = value => /^\d{12,19}$/.test(digits(value));
+
 /** The SKILL.md a recording becomes. */
 export function skillFile({ name, when = '', notes = '', steps = [] }) {
-  const title = cleanLabel(name), use = redactSecrets(line(when, 300).replace(/["“”\\`]/g, "'")).text;
-  const inputs = inputsOf(steps), rows = [];
-  let page = '', number = 0;
-  for (const step of steps) {
-    // Say where the person was when it isn't obvious from the step before.
-    const at = ['open', 'signin', 'tab'].includes(step.kind) ? '' : step.address;
-    if (at && at !== page) rows.push('', `On ${at}:`, '');
-    rows.push(`${number += 1}. ${stepText(step)}.`);
-    page = step.kind === 'open' ? step.address : at || page;
-  }
+  const title = cleanLabel(name).replace(/\\/g, '/'), use = redactSecrets(line(when, 300).replace(/["“”\\`]/g, "'")).text;
+  const inputs = inputsOf(steps), pages = pageLines(steps);
+  const rows = steps.flatMap((step, index) => [...(pages[index] ? ['', pages[index], ''] : []), `${index + 1}. ${stepText(step)}.`]);
   const extra = redactSecrets(String(notes || '').replace(/\r\n/g, '\n').trim().slice(0, 2000)).text;
   return `---
 name: ${skillSlug(name)}
@@ -94,7 +104,7 @@ ${inputs.length ? `
 
 These change each time. Use what the request says, and ask for any that are missing.
 
-${inputs.map(input => `- ${input}`).join('\n')}
+${inputs.map(input => `- “${input}”`).join('\n')}
 ` : ''}
 ## Steps
 ${rows[0] === '' ? '' : '\n'}${rows.join('\n')}
@@ -139,19 +149,24 @@ export function createStepList({ limit = MAX_STEPS } = {}) {
       case 'open': return !address || (before?.kind === 'open' && before.address === address) ? false : push({ kind: 'open', address });
       case 'back': return push({ kind: 'back', address });
       case 'click': {
+        // A keypad on the page: the digits pressed are a code, in order.
+        if (/^\d$/.test(label) && action.role !== 'link') {
+          if (before?.kind === 'digits') return false;
+          if (before?.kind === 'click' && /^\d$/.test(before.label) && before.role !== 'link') { steps.pop(); return push({ kind: 'digits', address }); }
+        }
         if (action.synthetic && before?.kind === 'enter' && action.at - before.at < 1000) return false;
         if (action.count > 1 && before?.kind === 'click' && before.label === label) { if (before.double) return false; before.double = true; return true; }
         return push({ kind: 'click', label, role: NOUN[action.role] ? action.role : '', address });
       }
       case 'type': {
         // Private by its field's name, or by the look of what was typed.
-        const hidden = action.private === true || redactSecrets(cleanValue(action.value)).count > 0;
+        const hidden = action.private === true || cardLike(action.value) || redactSecrets(cleanValue(action.value)).count > 0;
         const text = hidden ? '' : cleanValue(action.value);
         if (before?.kind === 'type' && before.field === action.field && before.address === address) { if (before.value === text) return false; before.value = text; if (hidden) before.hidden = true; else delete before.hidden; return true; }
         // Most typed words belong to that one time: the person says which don't.
         return push({ kind: 'type', label, value: text, ask: true, field: action.field, address, ...(hidden ? { hidden: true } : {}) });
       }
-      case 'choose': return push({ kind: 'choose', label, value: cleanLabel(action.value), address });
+      case 'choose': return action.private ? push({ kind: 'type', label, value: '', ask: true, hidden: true, address }) : push({ kind: 'choose', label, value: cleanLabel(action.value), address });
       case 'check': return push({ kind: 'check', label, on: action.on === true, address });
       case 'enter': return push({ kind: 'enter', address, at: action.at });
       case 'file': return push({ kind: 'file', label, ask: true, address });

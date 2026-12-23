@@ -35,6 +35,7 @@ import { captureHarnessSessions, restoreHarnessSessions } from "../chats/session
 import { buildRecall, collectRecallSources } from "../chats/recall.mjs";
 import { transcriptFromRuns } from "../chats/transcript.mjs";
 import { conversationRestoreMessages } from "../../src/lib/shared-conversations.js";
+import { messageRequestId } from "../../src/lib/rewind.js";
 
 export const name = "chats";
 
@@ -118,7 +119,7 @@ async function rewind(ctx, memberId, body) {
   buildChatRecord(memberId, body.current, { id: "chat-check" });
   const files = body.files === true ? await ctx.turnFiles.putBack(memberId, { requestId: String(body.requestId || "") }) : null;
   try {
-    await ctx.markConversationStarted?.(memberId);
+    await ctx.markConversationStarted?.(memberId, body.at);
     const chat = await archive(ctx, memberId, body.current, { rewound: true });
     markRewound(ctx, memberId, body.forget, true);
     return { chat, files };
@@ -207,7 +208,7 @@ export async function handle(req, res, url, ctx) {
       // Before the saved copy goes: whatever fails, the chat is still somewhere.
       await context.markConversationStarted?.(memberId);
       await store.remove(memberId, chatId);
-      if (chat.rewound) markRewound(context, memberId, chat.messages.map((message) => message?.requestId), false);
+      if (chat.rewound) markRewound(context, memberId, chat.messages.map(messageRequestId), false);
       context.logEvent?.(context.SEVERITY?.INFO ?? 9, `chat reopened for ${memberId}: ${chat.title}`, {
         "event.name": "chat.reopened",
         "autohand.member.id": memberId,

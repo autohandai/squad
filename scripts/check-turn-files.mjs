@@ -54,6 +54,39 @@ try {
   assert.equal((await files.putBack('ana', { requestId: 'q2' })).files.find(item => item.path === 'notes.md').change, 'restored'); assert.equal(await text(at('notes.md')), 'two');
   await assert.rejects(files.putBack('ana', { requestId: 'nope' }), /no longer known/);
 
+  // What stands in a deleted file's place is the person's, and is never touched:
+  // git can't see ignored files, other spellings or what is in a new folder.
+  const nameless = await folder('case'); await writeFile(join(nameless, 'a'), ''); const oneCase = Boolean(await lstat(join(nameless, 'A')).catch(() => null));
+  const inTheWay = {
+    ignored: [d => rm(d('report.txt')).then(() => writeFile(d('.gitignore'), 'report.txt\n')), d => writeFile(d('report.txt'), 'mine'), ['report.txt'], { 'report.txt': 'mine', '.gitignore': null }],
+    spelling: [d => rm(d('Readme.md')), d => writeFile(d('README.md'), 'mine'), oneCase ? ['Readme.md'] : [], { 'README.md': 'mine' }],
+    'folder now a file': [d => rm(d('docs'), { recursive: true }), d => writeFile(d('docs'), 'mine'), ['docs/a.txt'], { docs: 'mine' }],
+    'file now a folder': [d => rm(d('notes')), d => mkdir(d('notes')).then(() => writeFile(d('notes/p1.txt'), 'mine')).then(() => writeFile(d('notes/.env'), 'mine')), ['notes'], { 'notes/p1.txt': 'mine', 'notes/.env': 'mine' }],
+    'folder now a link': [d => rm(d('docs'), { recursive: true }), d => symlink(nameless, d('docs')), ['docs/a.txt'], { 'docs/a': '' }],
+    'secrets in a new folder': [d => rm(d('config')).then(() => mkdir(d('config'))).then(() => writeFile(d('config/a.json'), '{}')).then(() => writeFile(d('config/.env'), 'KEY=1')), () => {}, ['config', 'config/a.json'], { 'config/.env': 'KEY=1', 'config/a.json': '{}' }],
+  };
+  for (const [name, [byTurn, byPerson, stay, after]] of Object.entries(inTheWay)) {
+    const place = await folder(`way ${name}`), d = item => join(place, item), member = `way-${Object.keys(inTheWay).indexOf(name)}`;
+    await mkdir(d('docs')); for (const item of ['report.txt', 'Readme.md', 'docs/a.txt', 'notes', 'config']) await writeFile(d(item), 'old');
+    assert.equal(await turn(files, member, place, 'w', () => byTurn(d)), true, name); await byPerson(d);
+    assert.deepEqual((await files.preview(member, 'w')).stay.sort(), stay, `${name}: named before anything happens`);
+    const result = await files.putBack(member, { requestId: 'w' });
+    for (const [item, body] of Object.entries(after)) assert.equal(await text(d(item)), body, `${name}: ${item}`);
+    if (result.id) await files.putBack(member, { id: result.id });
+    for (const [item, body] of Object.entries(after)) if (body !== null) assert.equal(await text(d(item)), body, `${name}: ${item} after Undo`);
+  }
+  // The turn's own swaps do go back: a folder for a file, a new spelling, a link.
+  const swap = await folder('swap'), sw = item => join(swap, item);
+  await writeFile(sw('Plan.md'), 'old'); await writeFile(sw('data'), 'old'); await symlink('Plan.md', sw('link'));
+  await turn(files, 'swap', swap, 's', async () => { await rm(sw('Plan.md')); await writeFile(sw('PLAN.md'), 'new'); await rm(sw('data')); await mkdir(sw('data/deep'), { recursive: true }); await writeFile(sw('data/deep/x'), 'new'); await rm(sw('link')); await writeFile(sw('link'), 'new'); });
+  const swapped = await files.putBack('swap', { requestId: 's' }); assert.deepEqual(swapped.stay, []);
+  assert.equal(await text(sw('data')), 'old'); assert.equal(await text(sw('Plan.md')), 'old'); assert.ok((await lstat(sw('link'))).isSymbolicLink());
+  await files.putBack('swap', { id: swapped.id }); assert.equal(await text(sw('data/deep/x')), 'new'); assert.equal(await text(sw('PLAN.md')), 'new'); assert.equal(await text(sw('link')), 'new');
+  // A folder that couldn't be saved first is unknown, not partly right.
+  const slow = make({ gitMs: 1 }), late = await folder('late'); await turn(files, 'fay', late, 'k1', () => writeFile(join(late, 'a'), '1'));
+  await slow.begin({ memberId: 'fay', folder: late, requestId: 'k2' }); await new Promise(done => setTimeout(done, 300));
+  assert.equal(await files.preview('fay', 'k1'), null);
+
   // Never recorded: a git project, the home folder, a large folder.
   const project = await folder('project/app'); execFileSync('git', ['init', '-q', join(root, 'home/project')]);
   assert.equal(await turn(files, 'ana', project, 'p1', () => writeFile(join(project, 'a'), 'a')), false); assert.equal(await files.preview('ana', 'p1'), null);
