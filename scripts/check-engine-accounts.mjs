@@ -47,7 +47,9 @@ let browser;
 try {
   const { api } = bridge, project = bridge.project;
   const calls = async () => (await readFile(join(bridge.directory, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
-  const runs = async engine => (await calls()).filter(call => call.engine === engine && (engine === 'codex' ? call.args.includes('exec') : call.args.includes('--output-format')));
+  // Only member turns (`-p`): Squad also starts Claude without a message to read
+  // the default account's usage and models, whenever a page asks for them.
+  const runs = async engine => (await calls()).filter(call => call.engine === engine && call.args.includes(engine === 'codex' ? 'exec' : '-p'));
   const good = result => { assert.equal(result.success, true, `${JSON.stringify(result)}\n${bridge.logs.slice(-1500)}`); return result.data; };
   const signIn = async (engine, id) => {
     good(await api(`/api/engine-accounts/${engine}/${id}/sign-in`, 'POST', {}));

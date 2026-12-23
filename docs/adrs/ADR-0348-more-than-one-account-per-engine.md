@@ -79,3 +79,9 @@ browser.
   include them. A member restored elsewhere asks for another account.
 - Only Claude Code and Codex. ACP agents have no common way to move a sign-in.
 - Up to ten extra accounts per engine.
+
+Correction, 2026-12-23: the browser check failed once in CI with "the default
+account is not billed instead" (7 runs, not 6). No turn had used the default
+account. Squad had started Claude there without a message, to read its usage and
+models, and the check counted that as a turn. It now counts only calls with a
+message (`-p`).
