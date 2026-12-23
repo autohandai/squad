@@ -30,6 +30,7 @@ mod artifact_preview;
 mod chat_continuity;
 mod deep_link;
 mod info_windows;
+mod launch_environment;
 mod text_exports;
 mod titlebar;
 use info_windows::{info_navigation_handler, open_info_window, InfoPage};
@@ -119,6 +120,7 @@ fn main() {
     if update_swap::run_from_args() {
         return;
     }
+    launch_environment::repair();
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             computer_use_setup::squad_setup_computer_use,

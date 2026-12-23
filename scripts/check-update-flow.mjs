@@ -4,8 +4,18 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createUpdateFlow } from "../server/update-flow.mjs";
+import { desktopLaunchEnv } from "../server/mac-update.mjs";
 import { compareUpdateVersions, reconcileUpdateOperation } from "../src/lib/update-version.js";
 import { updateView, updateInstallAction } from "../src/lib/update-status.js";
+// ADR-0352: an update asked for by the owner's worker opens the Squad folder,
+// also from a Squad that already opened inside that owner's data.
+for (const root of ["/u/.autohand/squad", "C:\\u\\.autohand\\squad"]) {
+  const slash = root[0] === "/" ? "/" : "\\";
+  const once = [root, "owners", "a", "datasets", "b", "state"].join(slash), twice = [once, "owners", "a", "datasets", "c", "state"].join(slash);
+  for (const [home, service] of [[once, root], [twice, once], [once, undefined], [root, undefined]])
+    assert.deepEqual(desktopLaunchEnv({ PATH: "p", AUTOHAND_SQUAD_HOME: home, ...(service && { AUTOHAND_SQUAD_SERVICE_HOME: service, AUTOHAND_SQUAD_APP_STATE_DIR: "x", AUTOHAND_SQUAD_WORKER_CONTEXT: "{}" }) }), { PATH: "p", AUTOHAND_SQUAD_HOME: root });
+}
+assert.deepEqual(desktopLaunchEnv({ PATH: "p" }), { PATH: "p" });
 const dir = await mkdtemp(join(tmpdir(), "squad-update-flow-"));
 const content = Buffer.from("installer bytes; never executed");
 const snapshot = {

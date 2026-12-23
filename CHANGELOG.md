@@ -20,6 +20,8 @@ list to the section for that version.
 
 ### Fixed
 
+- After an update on a Mac, Squad opens with your own squad again, not an empty setup screen. If 0.1.28 or earlier left you on that screen, this version finds your agents, channels and chats where they were.
+- An update no longer gives up when Squad needs more than 10 seconds to stop running work.
 - **Sign in** under Runs with works again for Claude Code and Codex.
 - **New chat** stays new. Earlier messages no longer come back when you reopen the window.
 - Claude Code, Codex and other agents keep their place in a conversation when they have to start a new session, for example after you merge chats or switch accounts.

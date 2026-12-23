@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   isExternalMcpClient,
+  launchMacUpdate,
   macUpdateCapability,
   prepareMacUpdate,
   replaceMacApp,
@@ -137,6 +138,35 @@ try {
     services: [{ pid: owned.pid, exe: process.execPath }],
   });
   process.kill(other.pid, 0);
+  // ADR-0352: the bridge may need its full 15 seconds; 10 was given up on.
+  const slow = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>setTimeout(()=>process.exit(0),12000));setInterval(()=>{},1000);console.log('ready')"], { stdio: ["ignore", "pipe", "ignore"] });
+  children.push(slow);
+  await new Promise((r) => slow.stdout.once("data", r));
+  const slowStop = stopOwnedUpdateServices({ app: current, services: [{ pid: slow.pid, exe: process.execPath }] });
+  // ADR-0352: asked for by the owner's worker, the real helper and the real
+  // `open` must start the app in the Squad folder, not in the owner's data.
+  {
+    const home = join(dir, "squad-home"), seen = join(dir, "seen-env");
+    const app = join(dir, "launch", "Autohand Squad.app"), macos = join(app, "Contents/MacOS");
+    await mkdir(macos, { recursive: true });
+    await mkdir(join(dir, "updates"), { recursive: true });
+    await writeFile(join(app, "Contents/Info.plist"), `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>ai.autohand.squad.fixture-${process.pid}</string><key>CFBundleExecutable</key><string>probe</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`);
+    await writeFile(join(macos, "probe"), `#!/bin/sh\n/usr/bin/env | /usr/bin/grep '^AUTOHAND_SQUAD' > '${seen}.part'\n/bin/mv '${seen}.part' '${seen}'\n`);
+    await chmod(join(macos, "probe"), 0o755);
+    const data = join(home, "owners/a/datasets/b");
+    const statePath = join(dir, "updates/operation.json");
+    await writeFile(statePath, "{}");
+    // No such stage: the install fails and the helper reopens the app, as on 24 December.
+    await launchMacUpdate({ app, pid: 2 ** 30, services: [], stage: join(dir, "missing.app"), statePath, version: "0.1.99" }, { env: { ...process.env,
+      AUTOHAND_SQUAD_HOME: join(data, "state"), AUTOHAND_SQUAD_SERVICE_HOME: home, AUTOHAND_SQUAD_APP_STATE_DIR: join(data, "app"),
+      AUTOHAND_SQUAD_LOGS_DIR: join(data, "logs"), AUTOHAND_SQUAD_WORKER_CONTEXT: "{}", AUTOHAND_SQUAD_NATIVE_GRANT_TOKEN: "x" } });
+    let env = "";
+    for (let n = 0; n < 150 && !env; n++) { env = await readFile(seen, "utf8").catch(() => ""); await new Promise((r) => setTimeout(r, 100)); }
+    await run("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-u", app]).catch(() => {});
+    assert.ok(env.includes(`AUTOHAND_SQUAD_HOME=${home}\n`), `the reopened app must use the Squad folder, got: ${env || "no launch"}`);
+    assert.doesNotMatch(env, /SERVICE_HOME|APP_STATE_DIR|LOGS_DIR|WORKER_CONTEXT|GRANT_TOKEN/);
+  }
+  await slowStop;
   // ADR-0277: another app using Squad's MCP server runs the bundle's node
   // outside Squad's process tree. It must not hold Squad on the old version;
   // any other foreign process from the bundle still must.

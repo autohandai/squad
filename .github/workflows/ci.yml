@@ -500,6 +500,9 @@ jobs:
       - name: Check native text export bytes and filename boundaries
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml text_exports -- --test-threads=1
 
+      - name: Check the app opens in the Squad folder after an update
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml launch_environment -- --test-threads=1
+
   dry-run-meta:
     name: Dry-run release metadata
     runs-on: ubuntu-latest

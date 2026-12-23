@@ -245,13 +245,23 @@ export async function prepareMacUpdate({ installer, capability, statePath }) {
     await rm(mount, { recursive: true, force: true });
   }
 }
-export async function launchMacUpdate(plan) {
+// The update is asked for from the owner's private worker, whose environment
+// names that owner's data folder. `open` hands its environment to the app, so
+// the helper gets one that leads back to the Squad folder itself (ADR-0352).
+export function desktopLaunchEnv(env = process.env) {
+  const { AUTOHAND_SQUAD_HOME: home, AUTOHAND_SQUAD_SERVICE_HOME: service, ...rest } = env;
+  for (const name of ["APP_STATE_DIR", "LOGS_DIR", "WORKER_CONTEXT", "WORKER_TOKEN", "NATIVE_GRANT_TOKEN"])
+    delete rest[`AUTOHAND_SQUAD_${name}`];
+  const root = (service || home || "").replace(/[\\/]owners[\\/][^\\/]+[\\/]datasets[\\/][^\\/]+[\\/]state(?:[\\/].*)?$/, "");
+  return root ? { ...rest, AUTOHAND_SQUAD_HOME: root } : rest;
+}
+export async function launchMacUpdate(plan, { env = process.env, spawnImpl = spawn } = {}) {
   const planPath = join(dirname(plan.statePath), "install-plan.json");
   await writeFile(planPath, JSON.stringify(plan), { mode: 0o600 });
-  const child = spawn(
+  const child = spawnImpl(
     process.execPath,
     [fileURLToPath(new URL("./update-helper.mjs", import.meta.url)), planPath],
-    { detached: true, stdio: "ignore", windowsHide: true, shell: false },
+    { detached: true, stdio: "ignore", windowsHide: true, shell: false, env: desktopLaunchEnv(env) },
   );
   await new Promise((res, rej) => {
     child.once("error", rej);
@@ -316,7 +326,8 @@ export async function stopOwnedUpdateServices(plan) {
       }
     }
     let closed = false;
-    for (let n = 0; n < 100; n++) {
+    // The bridge gives running work 10 seconds to stop and 5 to clean up.
+    for (let n = 0; n < 300; n++) {
       try {
         process.kill(service.pid, 0);
       } catch (e) {
