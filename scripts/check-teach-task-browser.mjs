@@ -74,7 +74,8 @@ const out = fs.createWriteStream(null, { fd: 4 }); socket.on('data', data => out
     const text = selector => browser.evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText || ''`);
     const shows = (words, timeout) => until(async () => (await text(dialog)).includes(words), `${theme}: “${words}”`, timeout);
     const shoot = async name => { await new Promise(done => setTimeout(done, 400)); await browser.screenshot(join(shots, `${name}-${theme}.png`)); };
-    const click = words => browser.evaluate(`(() => { const item = [...document.querySelectorAll('${dialog} button')].find(item => item.innerText.trim() === ${JSON.stringify(words)}); if (!item || item.disabled) throw new Error('No button: ' + ${JSON.stringify(words)}); item.click(); })()`);
+    // As a person would: once the button is there and can be pressed.
+    const click = words => until(() => browser.evaluate(`(() => { const item = [...document.querySelectorAll('${dialog} button')].find(item => item.innerText.trim() === ${JSON.stringify(words)}); if (!item || item.disabled) return false; item.click(); return true; })()`), `${theme}: the ${words} button`);
     const openTeach = async (words = 'Teach Eva a task') => {
       // A Radix popover opens on a real press.
       const [x, y] = await until(() => browser.evaluate(`(()=>{const b=document.querySelector('.voice-toolbar .lucide-sliders-horizontal')?.closest('button')?.getBoundingClientRect();return b&&[b.x+b.width/2,b.y+b.height/2]})()`), 'launch options');
