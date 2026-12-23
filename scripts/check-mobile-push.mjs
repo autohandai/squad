@@ -49,7 +49,12 @@ try {
   const notifier = createPushNotifier({ service, events, now: () => clock, memberName: async () => 'Mara',
     cards: { get: id => cards.get(id), set: async (id, entry) => cards.set(id, entry) },
     deliver: async (id, request) => { delivered.push({ id, request }); return answer(); } });
+  // Long enough to show that nothing more happens. What must happen is waited for: it can include a disk write.
   const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+  const until = async (ready, label) => {
+    for (const end = Date.now() + 10_000; !ready(); await new Promise(resolve => setTimeout(resolve, 5))) assert.ok(Date.now() < end, `timed out: ${label}`);
+  };
+  const pushes = total => until(() => delivered.length >= total, `${total} pushes`);
 
   events.emit('permission.pending', { memberId: 'mara', runId: 'r', requestId: 'q1', tool: 'run_command', description: 'npm test' });
   await settle();
@@ -58,7 +63,7 @@ try {
   clock += 60_000;
   events.emit('permission.pending', { memberId: 'mara', runId: 'r', requestId: 'q2', tool: 'run_command', description: 'npm test' });
   events.emit('permission.pending', { memberId: 'mara', runId: 'r', requestId: 'q2', tool: 'run_command', description: 'npm test' });
-  await settle();
+  await pushes(1); await settle();
   assert.equal(delivered.length, 1, 'once per request');
   const { request } = delivered[0];
   assert.deepEqual(Object.keys(request).sort(), ['cardID', 'kind', 'pushID', 'sealed', 'thread']);
@@ -74,7 +79,7 @@ try {
   finished('second', 'Second reply.');
   finished('first', 'First reply.');
   finished('second', 'Duplicate.');
-  await settle();
+  await pushes(3); await settle();
   assert.deepEqual(delivered.slice(1).map(({ request }) => open(request.sealed, pushKey(deviceKey), offer.computerID, request.pushID).body).sort(), ['First reply.', 'Second reply.']);
 
   // A scheduled job finished (ADR-0326 hook): one push to the away phone.
@@ -87,15 +92,14 @@ try {
   // Apple says the token is gone: the computer forgets it.
   answer = async () => { throw Object.assign(Error('gone'), { status: 410, code: 'push_token_gone' }); };
   events.emit('question.pending', { memberId: 'mara', requestId: 'ask-1', question: 'Which branch?' });
-  await settle();
-  assert.equal(service.pushTarget(deviceID), undefined);
+  await until(() => !service.pushTarget(deviceID), 'the computer forgets the token');
   await send('push.register', { token: 'cd'.repeat(32), environment: 'sandbox' });
   clock += 60_000;
 
   // A relay without an APNs key: paused for an hour, not retried per event.
   answer = async () => { throw Object.assign(Error('unavailable'), { status: 503, code: 'push_unavailable' }); };
   events.emit('question.pending', { memberId: 'mara', requestId: 'ask-2', question: 'Which branch?' });
-  await settle();
+  await until(() => notifier.status().paused, 'paused after 503');
   const count = delivered.length;
   events.emit('question.pending', { memberId: 'mara', requestId: 'ask-3', question: 'And now?' });
   await settle();
