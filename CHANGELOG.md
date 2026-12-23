@@ -9,6 +9,9 @@ Release notes on GitHub add a download table and the categorised pull-request
 list to the section for that version.
 
 ## [Unreleased]
+
+## [0.1.28] - 2026-12-23
+
 ### Added
 
 - Members can run on **Google Antigravity**. Install Google's `agy` command, sign in once, then choose Google Antigravity under **Runs with** and pick any model your account offers. Squad uses your own `agy` and never sees your Google sign-in.
@@ -24,28 +27,6 @@ list to the section for that version.
 - Add 53 new specialists and 15 teams, including the Video post-production studio, Squad setup workshop, Release acceptance desk and Household planning circle.
 - Marketplace shows “New” for the first seven days after an agent or team is created. Editing a listing leaves its original date intact.
 - Dictation shows a live waveform, timer, Cancel and Stop. Stop adds the transcript to your draft. Cancel keeps what you typed.
-
-### Changed
-
-- New message clears previous recipients. Enter opens a direct conversation after you select one member.
-- Settings groups repeated project review messages. Expand Details to see who is affected. Local TODO and FIXME checks get a quiet status when model review is unavailable.
-- Chat settings open directly on access and model choices. The folder picker shows the member’s assigned folders and lets you explicitly add another.
-- Connectors and Computer Use now have matching switches and Manage actions. New Chiefs of Staff start with both preferences on. Computer Use waits for your confirmation.
-- The Marketplace website now uses the same 3D bird portraits as Squad. Featured shows large portraits and a group picture for each team.
-- Marketplace replaces the Templates menu. Share team and Import team still work with your own files.
-
-### Fixed
-
-- Continuing a chat from iPhone or opening a search result keeps the requested message in view, even when the conversation takes longer to load.
-- You can type in the engine list and immediately select an engine or press Escape without a focus error. Escape returns you to the picker with your previous choice intact.
-- The Windows desktop build can compile the owner-key check. Mac builds retry interrupted signing and disk image conversion before giving up.
-- Squad can reopen after a Mac or Linux restart when another app gets the previous Squad process ID. New worker records identify the boot they came from. Squad still waits for any remaining work to stop.
-- A temporary interruption while downloading the reading voice can recover without restarting the whole build.
-
-## [0.1.28] - 2026-12-14
-
-### Added
-
 - Run `!pwd` in a channel’s first project or `!@Roster pwd` in a named project. The composer shows the folder and where the output will appear. No teammate receives the command as a task.
 - Members can read recent work in the same channel across threads. They can ask for history by channel ID or a unique channel name.
 - Send a screenshot, photo or file from the paired iPhone to a member or group. The phone can also show why a queue is paused and resume it.
@@ -55,6 +36,12 @@ list to the section for that version.
 
 ### Changed
 
+- New message clears previous recipients. Enter opens a direct conversation after you select one member.
+- Settings groups repeated project review messages. Expand Details to see who is affected. Local TODO and FIXME checks get a quiet status when model review is unavailable.
+- Chat settings open directly on access and model choices. The folder picker shows the member’s assigned folders and lets you explicitly add another.
+- Connectors and Computer Use now have matching switches and Manage actions. New Chiefs of Staff start with both preferences on. Computer Use waits for your confirmation.
+- The Marketplace website now uses the same 3D bird portraits as Squad. Featured shows large portraits and a group picture for each team.
+- Marketplace replaces the Templates menu. Share team and Import team still work with your own files.
 - Building the desktop app or native tray now requires Rust 1.92 or later. Both use the updated GTK bindings on Linux.
 - The channel picker shows member portraits, roles and project folders. It keeps the spelling of names like Tūī and Kōtare, and accepts unaccented typing. Narrow windows show the channel name above the tabs.
 - Quick Chat uses Autohand Sans and follows the selected skin. Members see shared work only within their allowed conversations.
@@ -65,6 +52,11 @@ list to the section for that version.
 
 ### Fixed
 
+- Continuing a chat from iPhone or opening a search result keeps the requested message in view, even when the conversation takes longer to load.
+- You can type in the engine list and immediately select an engine or press Escape without a focus error. Escape returns you to the picker with your previous choice intact.
+- The Windows desktop build can compile the owner-key check. Mac disk images are checked for damage before they are packed, and signing waits longer for Apple’s timestamp.
+- Squad can reopen after a Mac or Linux restart when another app gets the previous Squad process ID. New worker records identify the boot they came from. Squad still waits for any remaining work to stop.
+- A temporary interruption while downloading the reading voice can recover without restarting the whole build.
 - Resizing a channel keeps the latest reply or command result in view. If you’ve scrolled up, you can keep reading without being pulled back to the end.
 - Choosing an engine immediately after opening a member waits for the default voice to save. You no longer have to retry that first choice.
 - Windows can build the runtime without Unix socket support. The standalone Mac tray keeps an open menu stable during status updates.
@@ -949,7 +941,8 @@ Local review candidate; GitHub publication is pending user confirmation.
 - Installable desktop release pipeline with signed and notarised builds when
   credentials are present.
 
-[Unreleased]: https://github.com/autohandai/squad/compare/v0.1.27...HEAD
+[Unreleased]: https://github.com/autohandai/squad/compare/v0.1.28...HEAD
+[0.1.28]: https://github.com/autohandai/squad/compare/v0.1.26...v0.1.28
 [0.1.27]: https://github.com/autohandai/squad/compare/v0.1.26...v0.1.27
 [0.1.26]: https://github.com/autohandai/squad/compare/v0.1.25...v0.1.26
 [0.1.25]: https://github.com/autohandai/squad/compare/v0.1.24...v0.1.25
