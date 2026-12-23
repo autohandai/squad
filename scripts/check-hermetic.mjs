@@ -36,7 +36,7 @@ try {
   assert.equal(env.ANTHROPIC_API_KEY, 'fixture-only-no-provider');
   assert.equal(env.KEEP, 'yes');
   for (const key of ['HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'PATH']) assert.ok((await realpath(env[key])).startsWith(directory), `${key} stays in the fixture folder: ${env[key]}`);
-  for (const name of ['codex', 'claude', 'autohand', 'gemini', 'opencode', 'grok', 'cursor-agent', 'npx', 'uvx']) assert.ok(!existsSync(join(env.PATH, name)), `${name} is not on the hermetic PATH`);
+  for (const name of ['codex', 'claude', 'autohand', 'gemini', 'agy', 'opencode', 'grok', 'cursor-agent', 'npx', 'uvx']) assert.ok(!existsSync(join(env.PATH, name)), `${name} is not on the hermetic PATH`);
 
   // 2. Discovery finds no real engine, wherever this machine keeps them.
   const probe = join(root, 'probe.mjs');

@@ -21,7 +21,7 @@ import { spawnOwnedEngine } from "../ownership/engine-child.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { AcpConnection, JSON_RPC_ERRORS, PROTOCOL_VERSION, rpcError } from "../acp/client.mjs";
-import { agentIdFromHarnessId, findAgentSync, harnessIdFor, isAcpHarnessId, launchFor, loadRegistry } from "../acp/registry.mjs";
+import { agentIdFromHarnessId, findAgentSync, harnessIdFor, isAcpHarnessId, launchFor, loadRegistry, signInCommandFor } from "../acp/registry.mjs";
 import { guiSafeEnv, redactHome } from "./discovery.mjs";
 import { resolveAccess } from "./access.mjs";
 import { formatDuration } from "../../src/lib/duration.js";
@@ -623,7 +623,7 @@ export async function runAcpHarness({
           created = await connection.request("session/new", { cwd, mcpServers }, { timeoutMs: 120000 });
         } catch (error) {
           if (Number(error?.code) === JSON_RPC_ERRORS.refused && authMethods.length) {
-            throw new Error(`${label} needs sign-in first (${authMethods.map((method) => method?.name || method?.id).filter(Boolean).join(", ")}). Sign in with its own CLI and retry.`);
+            throw new Error(`${label} needs sign-in first (${authMethods.map((method) => method?.name || method?.id).filter(Boolean).join(", ")}). ${signInCommandFor(adapter?.agentId) ? `Run \`${signInCommandFor(adapter.agentId)}\` in a terminal` : "Sign in with its own CLI"} and retry.`);
           }
           throw error;
         }

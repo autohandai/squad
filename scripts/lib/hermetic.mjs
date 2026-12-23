@@ -21,7 +21,7 @@ import { CHECK_MARKER } from '../../server/check-switches.mjs';
 export const GUARD_EXIT = 97;
 const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
 const preload = pathToFileURL(join(root, 'scripts/lib/hermetic-preload.mjs')).href;
-const ENGINE = /^(codex|claude|autohand|gemini|opencode|grok|cursor|copilot|goose|kimi|amp|aider|qwen|droid|pi|npx|uvx|bunx|pnpx)([-._].*)?$/i;
+const ENGINE = /^(codex|claude|autohand|gemini|agy|antigravity|opencode|grok|cursor|copilot|goose|kimi|amp|aider|qwen|droid|pi|npx|uvx|bunx|pnpx)([-._].*)?$/i;
 const TOOLS = ['sh', 'bash', 'zsh', 'env', 'git', 'which', 'ps', 'lsof', 'uname', 'sw_vers', 'cat', 'ls', 'sleep', 'kill', 'df', 'id', 'hostname', 'true', 'false', 'echo', 'mkdir', 'rm', 'cp', 'mv', 'grep', 'sed', 'awk', 'tail', 'head', 'sqlite3', 'tar', 'gzip', 'unzip', 'ditto', 'plutil', 'sysctl', 'scutil', 'getconf', 'chmod', 'touch', 'date', 'xcrun', 'python3', 'mkfifo'];
 const KEY = /(_API_KEY|_TOKEN|_SECRET|_PASSWORD)$/;
 // A check may set anything else, but these only to folders of its own.

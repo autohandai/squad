@@ -30,6 +30,9 @@ const aliases = new Map([
   ["claude-code", "claude"],
   ["anthropic", "claude"],
   ["claudecode", "claude"],
+  // Google's registry id, so its published launch and version are used (ADR-0347).
+  ["agy", "acp:antigravity-acp"],
+  ["antigravity", "acp:antigravity-acp"],
 ]);
 
 export function listAdapters() {

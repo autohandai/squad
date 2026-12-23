@@ -87,6 +87,23 @@ assert.deepEqual([launch.command, launch.args], ['/app/autohand', ['--acp']], 'A
   assert.equal(signedOut.version, '0.9.7', 'and reports the CLI version');
   assert.equal((await forHarnessId('autohand-acp').detect({ context: { autohandPath: '/app/autohand', autohandVersion: '0.9.7', autohandAuthReady: true } })).status, 'ready');
 }
+{
+  // Google Antigravity (ADR-0347): the registry says `antigravity`, the installer puts `agy` on the PATH.
+  const agy = normalizeAgent(JSON.parse(await readFile(new URL('../server/acp/bundled-registry.json', import.meta.url), 'utf8')).agents.find((a) => a.id === 'antigravity-acp'));
+  const args = ['acp', '--process-per-session'];
+  launch = launchFor(agy, { find: (n) => (n === 'agy' ? '/bin/agy' : ''), platform: 'darwin-aarch64' });
+  assert.deepEqual([launch.command, launch.args, launch.installed, launch.executableName], ['/bin/agy', args, true, 'agy']);
+  assert.deepEqual(launchFor(agy, { find, explicitPath: '/fake/agent', platform: 'linux-x86_64' }).args, args, 'a chosen path still starts the ACP server, not the terminal app');
+  assert.match(launchFor(agy, { find, platform: 'darwin-aarch64' }).setup, /^curl .*antigravity\.google\/cli\/install\.sh/);
+  assert.match(launchFor(agy, { find, platform: 'windows-x86_64' }).setup, /install\.ps1/);
+  // Observed 2026-12-23: a cached entry described a separate server with no arguments, and `agy` alone is the terminal app.
+  const older = normalizeAgent({ id: 'antigravity-acp', name: 'Google Antigravity', version: '1.4.5', distribution: { binary: { 'darwin-aarch64': { cmd: './agy_acp_server.par' } } } });
+  for (const platform of ['darwin-aarch64', 'windows-aarch64']) assert.deepEqual(launchFor(older, { find: (n) => (n === 'agy' ? '/bin/agy' : ''), platform }).args, args, 'an older registry copy still starts the ACP server');
+  assert.equal(older.version, '', 'the published version is not shown as the installed one');
+  for (const name of ['agy', 'Antigravity', 'acp:antigravity-acp']) assert.deepEqual([normalizeHarnessId(name), clientNormalize(name)], ['acp:antigravity-acp', 'acp:antigravity-acp']);
+  assert.equal(harnessLabel('agy'), 'Google Antigravity');
+}
+assert.deepEqual(launchFor(byId.opencode, { find, explicitPath: '/fake/agent', platform: 'darwin-aarch64' }).args, ['acp'], 'a chosen path keeps the registry arguments');
 launch = launchFor(byId.gemini, { find, explicitPath: '/fake/agent' });
 assert.deepEqual([launch.command, launch.kind, launch.installed], ['/fake/agent', 'explicit', true], 'an explicit executable path wins');
 assert.match(platformTarget('darwin', 'arm64'), /^darwin-aarch64$/); assert.equal(platformTarget('win32', 'x64'), 'windows-x86_64');
@@ -250,7 +267,7 @@ process.exit(0);
   assert.equal(offline.status, 200); assert.equal(offline.data.source, 'bundled', `no cache and no network: ${JSON.stringify(offline.data).slice(0, 200)}`);
   assert.match(offline.data.error, /Could not fetch/);
   const ids = offline.data.agents.map((a) => a.harnessId);
-  for (const id of ['pi', 'autohand-acp', 'acp:claude-acp', 'acp:codex-acp', 'acp:gemini', 'acp:github-copilot-cli', 'acp:opencode', 'acp:cursor', 'acp:grok-build']) assert.ok(ids.includes(id), `${id} is in the bundled snapshot`);
+  for (const id of ['pi', 'autohand-acp', 'acp:claude-acp', 'acp:codex-acp', 'acp:gemini', 'acp:github-copilot-cli', 'acp:opencode', 'acp:cursor', 'acp:grok-build', 'acp:antigravity-acp']) assert.ok(ids.includes(id), `${id} is in the bundled snapshot`);
   const codex = offline.data.agents.find((a) => a.harnessId === 'acp:codex-acp');
   assert.equal(codex.name, 'Codex'); assert.ok(codex.description.length > 0); assert.ok(['boolean'].includes(typeof codex.installed));
   assert.ok(!JSON.stringify(offline.data).includes(process.env.HOME), 'launch commands are shown without the home directory');

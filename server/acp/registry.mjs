@@ -49,6 +49,27 @@ const KNOWN_BINS = Object.freeze({
   cursor: "cursor-agent",
 });
 
+/**
+ * Agents whose installed CLI Squad starts itself, whatever the registry copy
+ * says. Google's entry has named three things: a separate server without
+ * arguments, `antigravity` inside an archive, and never `agy`, which is what
+ * its installer puts on the PATH. `agy` without `acp` is the terminal app and
+ * never answers (ADR-0347).
+ */
+const KNOWN_CLIS = Object.freeze({
+  "antigravity-acp": {
+    bin: "agy",
+    args: ["acp", "--process-per-session"],
+    install: (platform) => platform.startsWith("windows") ? "irm https://antigravity.google/cli/install.ps1 | iex" : "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    signIn: "agy acp --login",
+  },
+});
+
+/** The command that signs an agent in, or "" when Squad doesn't know one. */
+export function signInCommandFor(agentId) {
+  return KNOWN_CLIS[agentId]?.signIn || "";
+}
+
 let stateDir = process.env.AUTOHAND_SQUAD_HOME
   ? resolve(process.env.AUTOHAND_SQUAD_HOME)
   : join(process.env.AUTOHAND_HOME ? resolve(process.env.AUTOHAND_HOME) : join(homedir(), ".autohand"), "squad");
@@ -100,7 +121,8 @@ export function normalizeAgent(entry) {
   return {
     id,
     name: String(entry.name || id).trim().slice(0, 80),
-    version: String(entry.version || "").trim().slice(0, 40),
+    // The person's own CLI runs, so the published version would be a wrong claim.
+    version: KNOWN_CLIS[id] ? "" : String(entry.version || "").trim().slice(0, 40),
     description: String(entry.description || "").trim().replace(/\s+/g, " ").slice(0, 200),
     repository: String(entry.repository || "").trim(),
     website: String(entry.website || entry.repository || "").trim(),
@@ -171,10 +193,16 @@ export function normalizeRegistry(raw) {
 export function launchFor(agent, { platform = platformTarget(), explicitPath = "", find = findExecutable, context = {} } = {}) {
   const none = (detail, setup = "") => ({ kind: "", command: "", args: [], installed: false, fetchOnUse: false, available: false, executableName: "", detail, setup });
   if (!agent) return none("Unknown agent.");
+  const cli = KNOWN_CLIS[agent.id];
+  if (cli) {
+    const exe = find(cli.bin, { explicitPath });
+    if (exe) return { kind: explicitPath ? "explicit" : "binary", command: exe, args: [...cli.args], installed: true, fetchOnUse: false, available: true, executableName: cli.bin, detail: `Installed (${redactHome(exe)}).`, setup: "" };
+    return explicitPath ? none(`${explicitPath} was not found.`) : none(`${agent.name} is not installed.`, cli.install(platform));
+  }
   if (explicitPath) {
     const exe = find("", { explicitPath });
     return exe
-      ? { kind: "explicit", command: exe, args: agent.commandArgs || agent.distribution?.npx?.args || [], installed: true, fetchOnUse: false, available: true, executableName: basename(exe), detail: `Runs ${redactHome(exe)}.`, setup: "" }
+      ? { kind: "explicit", command: exe, args: agent.commandArgs || agent.distribution?.npx?.args || agent.distribution?.binary?.[platform]?.args?.map(String) || [], installed: true, fetchOnUse: false, available: true, executableName: basename(exe), detail: `Runs ${redactHome(exe)}.`, setup: "" }
       : none(`${explicitPath} was not found.`);
   }
   if (agent.command) {

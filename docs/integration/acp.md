@@ -12,7 +12,8 @@ Module files:
   refreshed at most daily and only on request), normalise, `launchFor()`
   (how an entry starts on this machine), `listAcpAgents()`.
 - `server/acp/bundled-registry.json` — the offline snapshot (Pi, Autohand
-  Code, Claude Agent, Codex, Gemini CLI, Copilot, OpenCode, Cursor, Grok Build).
+  Code, Claude Agent, Codex, Gemini CLI, Copilot, OpenCode, Cursor, Grok Build,
+  Google Antigravity).
 - `server/acp/client.mjs` — `AcpConnection`: JSON-RPC 2.0 over a child's stdio.
 - `server/harness/acp.mjs` — the adapter (`forHarnessId()`), the pure helpers
   (`decidePermission()`, `eventsFromUpdate()`, `isInsideDirs()`) and the
@@ -28,9 +29,12 @@ Module files:
 
 | Id | What runs |
 | --- | --- |
-| `acp:<registry id>` | the registry entry's launch, e.g. `acp:codex-acp`, `acp:gemini`, `acp:cursor` |
+| `acp:<registry id>` | the registry entry's launch, e.g. `acp:codex-acp`, `acp:gemini`, `acp:cursor`, `acp:antigravity-acp` (Google's `agy`; `agy` and `antigravity` are accepted as names for it) |
 | `pi` | the registry's `pi-acp` adapter (`npx pi-acp@<version>`), which needs `pi` on the PATH |
 | `autohand-acp` | the Autohand CLI the app already uses, with `--acp` |
+
+Squad starts `agy acp --process-per-session` itself and ignores the launch in
+the registry entry (`KNOWN_CLIS`, ADR-0347).
 
 `pi-acp` as an id normalises to `pi`. Ids are validated as
 `acp:[a-z0-9][a-z0-9._-]*`; anything else falls back to Autohand like any

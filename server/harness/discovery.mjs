@@ -62,6 +62,7 @@ export function wellKnownToolDirs() {
       dirs.push(
         join(process.env.LOCALAPPDATA, "Programs", "nodejs"),
         join(process.env.LOCALAPPDATA, "Microsoft", "WinGet", "Links"),
+        join(process.env.LOCALAPPDATA, "agy", "bin"),
       );
     }
     if (process.env.ProgramFiles) {

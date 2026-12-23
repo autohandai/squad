@@ -11,6 +11,7 @@ list to the section for that version.
 ## [Unreleased]
 ### Added
 
+- Members can run on **Google Antigravity**. Install Google's `agy` command, sign in once, then choose Google Antigravity under **Runs with** and pick any model your account offers. Squad uses your own `agy` and never sees your Google sign-in.
 - Reply threads in direct messages work in their own copy of a Git project, so members can work side by side without overwriting each other or you. Review the changes in the thread, then **Accept** them into your folder as uncommitted edits or **Discard** them. Squad uses [Zit](https://getzit.org) when it is installed and Git worktrees otherwise. To let threads edit your folder directly, turn off **Settings → Chat → Separate copy for each thread**.
 - When a thread's changes clash with yours, Accept changes nothing and offers to ask the member to resolve them.
 - Squad can suggest a teammate in **Inbox** after three similar requests in 14 days. Members can also recommend someone. Edit the role before creating a member, dismiss it for 30 days or turn suggestions off in **Settings → Self-improvement**.

@@ -21,7 +21,7 @@ function locate(command, options) {
   return '';
 }
 const SYSTEM = ['/bin/', '/usr/bin/', '/usr/sbin/', '/sbin/', '/usr/libexec/'];
-const ENGINE_NAME = /^(codex|claude|autohand|gemini|opencode|grok|cursor|copilot|goose|kimi|amp|aider|qwen|droid|pi|npx|uvx|bunx|pnpx)([-._].*)?$/i;
+const ENGINE_NAME = /^(codex|claude|autohand|gemini|agy|antigravity|opencode|grok|cursor|copilot|goose|kimi|amp|aider|qwen|droid|pi|npx|uvx|bunx|pnpx)([-._].*)?$/i;
 const allowed = (path) => path.startsWith(`${home}/`) || tools.has(path);
 const program = (path) => { try { const info = statSync(path); return info.isFile() && Boolean(info.mode & 0o111); } catch { return false; } };
 function refused(name, path) {

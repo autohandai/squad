@@ -18,6 +18,8 @@ const HARNESS_ALIASES = {
   "claude-code": "claude",
   claudecode: "claude",
   anthropic: "claude",
+  agy: "acp:antigravity-acp",
+  antigravity: "acp:antigravity-acp",
 };
 
 // ACP agents (ADR-0122): `acp:<registry id>`, plus `pi` and `autohand-acp`.
@@ -33,6 +35,7 @@ const BUNDLED_ACP_NAMES = Object.freeze({
   "acp:opencode": "OpenCode",
   "acp:cursor": "Cursor",
   "acp:grok-build": "Grok Build",
+  "acp:antigravity-acp": "Google Antigravity",
 });
 const acpAgents = new Map();
 

@@ -25,7 +25,7 @@ const ownership = await createOwnedBridgeFixture({ serviceRoot: state, appRoot: 
 const env = { ...await hermeticEnv(dir, { ...await prepareModelRoutingFixture(dir), AUTOHAND_SQUAD_IDENTITY_ORIGIN: ownership.env.AUTOHAND_SQUAD_IDENTITY_ORIGIN, AUTOHAND_HOME: join(dir, 'autohand'), AUTOHAND_USER_CONFIG_PATH: join(dir, 'autohand/config.json'), AUTOHAND_SQUAD_PORT: '29822', AUTOHAND_SQUAD_FIXED_PORT: '29822', AUTOHAND_SQUAD_OPEN_URL: origin }), AUTOHAND_SQUAD_HOME: state };
 env.AUTOHAND_HERMETIC_TOOLS = JSON.stringify([...JSON.parse(env.AUTOHAND_HERMETIC_TOOLS), realpathSync(join(macos, 'node'))]);
 delete env.AUTOHAND_SQUAD_DEV_OWNER;
-const sandbox = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))(deny process-exec (regex #"/(codex|claude|gemini|opencode|cursor-agent|grok|goose|autohand-macos[^/]*)$"))';
+const sandbox = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))(deny process-exec (regex #"/(codex|claude|gemini|agy|opencode|cursor-agent|grok|goose|autohand-macos[^/]*)$"))';
 const start = extra => { const child = spawn('/usr/bin/sandbox-exec', ['-p', sandbox, join(macos, 'autohand-squad')], { env: { ...env, ...extra }, stdio: 'ignore', detached: true }); child.on('error', () => {}); return child; };
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const until = async (fn, ms = 60000) => { const end = Date.now() + ms; while (Date.now() < end) { try { const value = await fn(); if (value) return value; } catch { /* not yet */ } await sleep(250); } return null; };
