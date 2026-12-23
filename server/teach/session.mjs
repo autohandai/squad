@@ -20,6 +20,7 @@ async function historyOf(browser, tab, wanted, waitMs) {
     finally { clearTimeout(timer); }
   }
 }
+const bare = url => String(url || '').split('#')[0];
 const TYPED = new Set(['typed', 'auto_bookmark', 'generated', 'keyword', 'keyword_generated', 'start_page']);
 
 export function createTeaching({ skillsDir, headless = false, find = findBrowser, open = openBrowser, maxMs = 60 * 60_000, keepMs = 60 * 60_000, historyMs = 5000, env = process.env, platform = process.platform }) {
@@ -78,13 +79,21 @@ export function createTeaching({ skillsDir, headless = false, find = findBrowser
       // One at a time: each is judged by where the tab stood before it.
       session.history = session.history.then(async () => {
         const { currentIndex, entries } = await historyOf(browser(), from, () => tabs.has(from) && session.state === 'recording', historyMs);
-        // A new page is always the last entry. Standing before the last one,
-        // further back than before or with a last one never seen, is going back.
-        const entry = entries[currentIndex], final = entries.length - 1, known = tab.entries?.has(entry.id);
-        const wentBack = currentIndex < final && (currentIndex < tab.index || !tab.entries?.has(entries[final].id));
+        const seen = item => Boolean(tab.entries?.has(item.id)), here = item => bare(item.url) === bare(params.frame.url);
+        // A late answer can tell of a later page than the one it was asked
+        // about; this one is then found by its address, a new one first.
+        let index = currentIndex, moved = false;
+        if (!here(entries[index])) {
+          const found = [entries.findLastIndex(item => here(item) && !seen(item)), entries.findLastIndex(here)].find(item => item >= 0);
+          if (found !== undefined) { index = found; moved = true; }
+        }
+        // Going back is to a page seen before: from further on, or from a last one never seen.
+        const entry = entries[index], last = entries.length - 1, known = seen(entry);
+        const wentBack = known && index < last && (index < tab.index || (!moved && !seen(entries[last])));
         if (wentBack) place.step = { kind: 'back', url: entry.url, tab: tab.tab };
         else if (!known && TYPED.has(entry.transitionType)) place.step = { kind: 'open', url: entry.url, tab: tab.tab };
-        tab.entries = new Set(entries.map(item => item.id)); tab.index = currentIndex;
+        // Pages after this one that were not told of yet have their own turn.
+        tab.entries = new Set(entries.filter((item, at) => at <= index || seen(item)).map(item => item.id)); tab.index = index;
       }).catch(() => { place.step = place.guess; }).then(() => { place.ready = true; if (session.state === 'recording') settle(session); });
     }
   }

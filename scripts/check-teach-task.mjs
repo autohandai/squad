@@ -183,8 +183,41 @@ try {
       const words = [`Open “${origin}/help”`, 'Fill in “Search” with the value for this run'];
       if (early) { await new Promise(done => setTimeout(done, 300)); assert.deepEqual((await late.finish(run.id)).steps.map(stepText), words, name); }
       else { await until(() => late.status(run.id).steps.length === 2, name); assert.deepEqual(late.status(run.id).steps.map(stepText), words, name); }
+      if (name === 'a slow answer') { // On to a page and back again before Chrome has said what either was.
+        const go = (expression, path) => window.send('Runtime.evaluate', { expression }, page).then(() => until(async () => (await window.send('Runtime.evaluate', { expression: `location.pathname==='${path}'&&document.readyState==='complete'&&(document.getElementById('search').focus(),true)`, returnByValue: true }, page)).result.value, path));
+        await go(`location.href='/next'`, '/next'); await window.send('Input.insertText', { text: 'more' }, page);
+        await go('history.back()', '/help'); await go(`location.href='/last'`, '/last'); await window.send('Input.insertText', { text: 'end' }, page);
+        await until(() => late.status(run.id).steps.length === 5, 'back in its place').catch(() => {});
+        assert.deepEqual(late.status(run.id).steps.map(stepText), [...words, words[1], 'Go back to the previous page', words[1]], 'back in its place');
+      }
       await late.cancel(run.id);
     } finally { late.stop(); }
+  }));
+  // Made-up browsing at a pace no person reaches, with answers up to 100 ms
+  // late: what is written is what was done, in that order. No real browser.
+  let seed = 7; const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647, pause = ms => new Promise(done => setTimeout(done, ms));
+  await Promise.all(Array.from({ length: 100 }, async (_, session) => {
+    const numbers = Array.from({ length: 60 }, random), truth = [], next = () => numbers.pop();
+    let tell, entries = [{ id: 0, url: 'about:blank', transitionType: 'auto_toplevel' }], index = 0, count = 0, told = false;
+    const arrive = () => tell('Page.frameNavigated', { frame: { url: entries[index].url } }, 'tab');
+    const visit = how => { count += 1; entries = [...entries.slice(0, index + 1), { id: count, url: `https://a.test/p${count}`, transitionType: how }]; index = entries.length - 1; if (how === 'typed') truth.push(`open p${count}`); arrive(); };
+    const made = createTeaching({ skillsDir, find: () => ({ path: 'none', name: 'Chrome' }), open: async options => { tell = options.onEvent; return { close: async () => {}, kill() {}, send: async method => {
+      if (method === 'Target.setAutoAttach' && !told) { told = true; tell('Target.attachedToTarget', { sessionId: 'tab', targetInfo: { type: 'page', targetId: 'tab' } }, ''); }
+      if (method === 'Page.navigate') visit('typed');
+      if (method !== 'Page.getNavigationHistory') return {};
+      const late = next() * 50; await pause(late); const answer = { currentIndex: index, entries }; await pause(late); return answer;
+    } }; } });
+    const run = await made.start({ address: 'https://a.test/' });
+    for (let turn = 0; turn < 8; turn += 1) {
+      const choice = next();
+      if (choice < .45) { truth.push(`click c${turn}`); tell('Runtime.bindingCalled', { name: 'squadTeachStep', payload: JSON.stringify({ kind: 'click', label: `c${turn}`, role: 'button', count: 1, url: entries[index].url }) }, 'tab'); }
+      else if (choice < .65) visit('link'); else if (choice < .75) visit('typed');
+      else if (index > 1) { index -= 1; truth.push(`back p${entries[index].id}`); arrive(); }
+      await pause(200 + next() * 200);
+    }
+    await until(() => made.status(run.id).steps.length === truth.length, 'every step written').catch(() => {});
+    assert.deepEqual(made.status(run.id).steps.map(step => step.kind === 'click' ? `click ${step.label}` : `${step.kind} ${step.address.split('/').at(-1)}`), truth, `made-up session ${session}`);
+    await made.cancel(run.id);
   }));
   const missing = createTeaching({ skillsDir, find: () => null });
   await assert.rejects(missing.start({}), /needs Google Chrome/);

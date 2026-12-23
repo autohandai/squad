@@ -115,3 +115,16 @@ even with no answer. A later page typed into the address bar, or gone back to,
 is still lost if Chrome does not answer in that time. After the change 24 of 24
 runs were in order, and `check:teach-task` covers a slow answer, none, and
 finishing before it.
+
+Second correction, the same day: that change put "Go back" in the wrong place
+when the person had already gone back before Chrome answered about the page they
+left. The late answer describes where the tab is now, not the page it was asked
+about. Before, the step landed at the end by luck. Each answer is now matched to
+its own page by address. This was tested against 500 made-up browsing sessions
+per setting, with random delays, comparing the steps with what was done. With up
+to 20 ms between actions and answers within 10 ms, wrong sessions went from 419
+(first version) and 162 (after the first correction) to 1. With answers up to
+100 ms late it is still 106: several page changes before the first answer can
+still lose or misplace a step. At 200 to 400 ms between actions, faster than a
+person, 0 of 1,500 sessions were wrong with answers up to 200 ms late.
+`check:teach-task` runs a smaller set of these sessions at that pace.
