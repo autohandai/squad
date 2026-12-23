@@ -76,8 +76,23 @@ returns registers the same one again.
   one public. That stays with the person.
 - Not tried with real GitHub or Slack deliveries. GitHub's published signature
   example is one of the checks; Slack's follows its documentation.
-- Public URLs need the new Squad API. Until it is deployed the switch says
+- Public URLs need the new Squad API. Against an older one the switch says
   they are not available yet, and everything else works.
 
 Checks: `check:webhook-sources`, `check:routine-webhooks`,
 `check:automations:browser` and `services/squad-api/test/hooks.test.ts`.
+
+## Rollout
+
+Deployed on 2026-12-23 from `08c9d5de`, version `d1da0dfb`, with migration
+`0010_hooks.sql`. The version before it was `c5a6fa75`. Afterwards `/health`,
+the marketplace and the release feed answered 200, an unknown webhook address
+404 `hook_not_found`, and collecting without signing in 401. No signed-in
+round trip was made on the live service.
+
+- The code since the last deploy also held the relay mailbox (ADR-0300), which
+  has not been approved for release. It was deployed with `SQUAD_MAILBOX=off`,
+  and its address answered 404.
+- The build hung after finishing its files. The cause was `docker image ls`
+  waiting on a Docker that did not answer; `DOCKER_HOST` set to a missing socket
+  for that one command let it finish in 2 seconds.
