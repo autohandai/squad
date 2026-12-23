@@ -15,6 +15,7 @@ list to the section for that version.
 - Sign in to **Claude Code** or **Codex** more than once, for example with a work and a personal account. Add accounts in **Settings → Agent accounts**, then choose one under **Runs with** on a member. The same engine on another account can also be a fallback for when the first reaches its limit.
 - Start an automation from **GitHub** or **Slack**. Choose the events, such as a new issue, a failed workflow or a mention of your Slack app, and optionally a phrase they must contain. Squad checks that each call really came from GitHub or Slack.
 - Turn on **Reachable from the internet** to give a webhook a public URL without running a tunnel. Calls that arrive while your computer sleeps wait up to 7 days.
+- **Teach a task** by doing it once. Choose it in a chat's launch options, do the work in the browser window Squad opens, check the steps and save. The member gets a new skill it can use when you ask or on a schedule. Sign-ins, passwords and card numbers are not recorded. Needs Chrome, Edge, Brave or Chromium.
 - **Rewind** a chat to before any of your messages. Your words go back in the box to change and the member forgets the rest. The whole chat stays in **History**, and **Undo** brings it back. For small folders outside Git, you can also put back the files those replies changed.
 
 ### Fixed

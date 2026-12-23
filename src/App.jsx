@@ -344,6 +344,7 @@ import { saveTextExports } from "@/lib/text-exports";
 import { teamProposalReceipts } from "@/lib/team-proposals";
 import { EffortSlider } from "@/components/chat/EffortSlider";
 import { continuationPrompt, folderNeedsYouRows, foldersNeedingAccess, mentionedPaths, pendingFolderRequests, projectsWithFolder } from "@/lib/folder-access";
+import { TeachTaskDialog } from "@/components/skills/TeachTask";
 import { RewindDialog, RewindNotice } from "@/components/chat/Rewind";
 import { canRewindTo, rewindPlan, rewindRefusal, rewoundDraft, undoneMessages } from "@/lib/rewind";
 import { archivePayload, conversationHasWork, conversationContextMessages, restoreConversationEvent } from "@/lib/chat-sessions";
@@ -15009,6 +15010,18 @@ function Conversation({
   // Goal 09: recipe catalog + launch state for the composer.
   const [recipeCatalogOpen, setRecipeCatalogOpen] = useState(false);
   const [recipeLaunchTarget, setRecipeLaunchTarget] = useState(null);
+  const [teaching, setTeaching] = useState(false);
+  const { remoteByMember } = useRemoteMembers();
+  // A taught task (ADR-0351) is an ordinary skill, switched on for this member.
+  async function addTaughtSkill({ skill }) {
+    const skills = [...new Set([...normalizeSkillList(agent.skills), skill])];
+    await updateAgent(agent.id, { skills, skillInstall: skillInstallFromEditedSkills(agent, skills), updatedAt: new Date().toISOString() });
+  }
+  function tryTaughtSkill({ skill }) {
+    const draft = promptRef.current?.value || "";
+    updatePrompt(`$${skill} ${draft}`);
+    window.requestAnimationFrame(() => promptRef.current?.focus());
+  }
   // Goal 08: pre-launch context pack preview state.
   const [packPreview, setPackPreview] = useState(null);
   const [packPreviewOpen, setPackPreviewOpen] = useState(false);
@@ -16427,6 +16440,7 @@ function Conversation({
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           <RewindNotice key={agent.id} rewound={rewound} onUndo={() => onUndoRewind(agent.id)} className="mx-auto mb-2 w-full max-w-3xl px-1" />
+          {teaching ? <TeachTaskDialog api={api} memberName={agent.name} onSaved={addTaughtSkill} onTry={tryTaughtSkill} onClose={() => setTeaching(false)} /> : null}
           {rewindChoice ? <RewindDialog api={api} memberId={agent.id} memberName={agent.name} plan={rewindChoice} onRewind={confirmRewind} onClose={() => setRewindTo("")} /> : null}
           <div className="chat-writing-surface mx-auto flex w-full max-w-3xl flex-col rounded-2xl border border-border bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:shadow-sm">
             <FollowUpQueue
@@ -16578,6 +16592,18 @@ function Conversation({
                       <BookOpen data-icon="inline-start" />
                       {recipeCopy(copy).browseRecipes}
                     </Button>
+
+                    {/* A skill is saved on this computer; a member on another one couldn't use it. */}
+                    {remoteByMember[agent.id] ? null : <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-auto w-full justify-start whitespace-normal px-1 text-left"
+                      onClick={() => setTeaching(true)}
+                    >
+                      <ListPlus data-icon="inline-start" />
+                      Teach a task
+                    </Button>}
 
                     <Button
                       type="button"

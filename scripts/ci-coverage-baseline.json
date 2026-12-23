@@ -235,6 +235,12 @@
     ],
     "status": "unread"
   },
+  "scripts/check-teach-task.mjs": {
+    "why": [
+      "starts programs outside the guard"
+    ],
+    "status": "read: starts only Chrome, with an empty temporary profile and a filtered environment, on a local site of its own; no engine or bridge runs"
+  },
   "scripts/check-team.mjs": {
     "why": [
       "gives a program the caller environment"

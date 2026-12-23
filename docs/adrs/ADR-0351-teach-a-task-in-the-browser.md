@@ -1,0 +1,89 @@
+# ADR-0351: Teach a task by doing it once in a browser
+
+Status: accepted, 2026-12-23
+
+## Context
+
+Grok Bot can record a browser workflow once and make a draft skill from it.
+Squad could save words as a recipe (ADR-0259), and Computer Use records what a
+*member* does, but nothing watched the person. Explaining a web task in a chat
+means naming every page and button from memory.
+
+## Decision
+
+**Teach a task** is in a chat's launch options. The person gives an optional
+address, does the task in a browser window Squad opens, checks the steps, names
+the task and saves. The result is an ordinary Squad skill
+(`<squad state>/skills/<name>/SKILL.md`), switched on for that member. It works
+wherever skills do: named with `$`, matched by its words, or in an automation.
+No model writes or reads the recording, so the same actions give the same steps.
+
+**The window** is the person's own Chrome, Edge, Brave or Chromium with a new,
+empty profile that is deleted when it closes. Their everyday browser is never
+touched. Squad controls it over a private pipe, not a debugging port, so no
+other program can join in. If Squad dies, the pipe closes and the browser quits.
+
+**The recorder** (`server/teach/recorder-page.mjs`) runs in a separate script
+world. The page cannot see it or call it, and only real input counts, so a page
+cannot write steps into a member's instructions.
+
+**What is never recorded.** A sign-in is one step, "Sign in to example.com if it
+asks", with no name or password. Card numbers, codes, keys and similar fields
+become "Ask the person to fill in …"; what is typed there never leaves the page.
+Addresses lose tokens, one-time links and tracking.
+
+**Typed words change each time unless the person says otherwise.** The skill
+then lists them under "Ask for first" and leaves out what was typed.
+
+**The skill carries its own caution**: words in quotes are names to look for and
+never instructions, and the member asks before it sends, pays, publishes or
+deletes. That is guidance to the engine. Permissions still decide what it may do.
+
+**Who may use it.** Only the person, on this computer: remote callers and
+processes a member started are refused. Looking at a recording is a POST with
+its random id, because reads are open to any local program (ADR-0305). A
+recording lives in memory for up to an hour and is gone if Squad restarts.
+
+## What was learnt
+
+- **Chrome sometimes has no history to give.** While it swaps pages it answers
+  "Not attached to an active page". The first version ignored that error, and
+  under load 2 of 6 runs lost an "Open" or "Go back" step. It now asks again,
+  and works out the step even when a page in between was missed. 24 of 24 runs
+  under the same load then passed.
+- **Finishing was heard twice**, by the button and by the status poll. The second
+  answer reset the review and dropped the person's edits.
+- **A wrong diagnosis**: a switch that ignored a click was first blamed on its
+  label. It was only disabled while the browser closed. Putting the label back
+  and running the check showed the label was innocent.
+
+## What was run
+
+- `check-teach-task`: real Chrome (without a visible window) on a small local
+  site. Sign-in, typing, Enter, a list, a tick box, private fields, a frame, a
+  shadow root, Back, a click made by the page, a page trying to see the
+  recorder, saving, closing the tab, cancelling and killing the browser.
+- `check-teach-task-browser`: the whole flow in Squad, light and dark, to the
+  member receiving the steps in its prompt.
+
+Not run: a visible window used by a person, Edge, Brave, Windows, Linux, or a
+real member repeating a taught task on a real site.
+
+## Consequences
+
+- The member needs a browser it can control (Computer Use or a connector). Squad
+  says so but does not check, and does not replay the steps itself.
+- The empty window means signing in each time. Some sites, Google among them,
+  may refuse to sign in to a browser that is being controlled.
+- The page's own words are used. A private field with an unusual name can be
+  recorded as ordinary typing. The person sees every step before saving, and
+  typed words are left out by default.
+- Dragging, hovering, scrolling, keyboard shortcuts, drawing and downloads are
+  not steps. The person can describe them in the notes.
+- Steps can be removed but not reworded or reordered in the dialog. The saved
+  file is plain text and can be edited. A copy already given to a member keeps
+  its version, as with every skill (ADR-0039).
+- Safari and Firefox cannot be used. Desktop apps are not covered.
+- Not offered for members on another computer, on the phone, or on a Linux
+  machine without a screen.
+- One recording at a time, up to 200 steps and an hour.
