@@ -61,3 +61,24 @@ ARTIFACT_CPU_THROTTLE=6 bunx playwright test \
 The full update suite and exact-head GitHub checks must be recorded before
 merge. This is browser/fixture evidence, not live-provider,
 published-update, iOS pairing or release-signing proof.
+
+## Amendment, 2026-12-23: the emulated phone uses a 1x screen
+
+The phone test began failing on every run: the tap reported success and the
+artifact did not change. The commit that passed CI on 14 December failed too
+with Chrome 159, so Squad's code was not the cause.
+
+A bare page without Squad reproduced it on Chrome 159.0.8154.113. A sandboxed
+300x400 frame reported 300x400 inside at an emulated scale of 1, 150x200 at 2
+and 100x133 at 3. The same frame without `sandbox` was right at every scale,
+and so was the sandboxed one with Chrome's own `--force-device-scale-factor=3`
+in place of emulation. People on high-density screens are therefore not
+affected as far as this shows; no physical phone was tried.
+
+`e2e/artifacts.spec.mjs` now emulates a scale of 1. It keeps the phone's size,
+touch and mobile layout. It also checks that the artifact is as wide inside as
+its frame, so this fault names itself if it returns. Dropping `sandbox` was
+not an option: it is what isolates the artifact.
+
+The cost is that this one test no longer covers a high-density screen. Remove
+the override when Chrome fixes its emulation.

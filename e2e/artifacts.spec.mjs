@@ -4,6 +4,11 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startBridge } from '../scripts/lib/reliability-browser.mjs';
 
+// Chrome 159 lays a sandboxed frame out at 1/scale of its size when a 2x or 3x
+// screen is emulated, so taps miss. Real 3x scaling is fine (ADR-0207).
+// The phone keeps its size and touch; only the emulated pixel density is 1.
+test.use({ deviceScaleFactor: 1 });
+
 let bridge, member;
 const title = 'Release research';
 test.beforeAll(async () => {
@@ -73,6 +78,9 @@ test('Squad MCP is visible and generated artifacts open from chat, Library and k
   await expect(preview.getByRole('heading')).toHaveText(title);
   const frame = preview.frameLocator('iframe');
   const review = frame.getByRole('button', { name: 'Review findings' });
+  await expect(review).toBeVisible();
+  const shown = await preview.locator('iframe').evaluate(element => element.clientWidth);
+  expect(await frame.locator('body').evaluate(() => window.innerWidth), 'the artifact is laid out at the width of its frame').toBe(shown);
   if (info.project.use.hasTouch) {
     await review.tap();
   } else {
