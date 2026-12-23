@@ -11,6 +11,7 @@ import { conversationReplay, outsideMessagesBlock, unseenOutside } from "./serve
 import { createConversationChanges } from "./server/chats/admission.mjs";
 import { replyFailure } from "./server/sdk-events.mjs";
 import { HarnessLoginManager } from "./server/harness/login.mjs";
+import { createEngineAccounts } from "./server/harness/accounts.mjs";
 import { openSignInUrl, signInUrlWithProvider } from "./server/harness/open-login.mjs";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { profileWorkspace } from "./server/workspace-profile.mjs";
@@ -137,6 +138,8 @@ import {
   normalizeHarnessAssignment,
   publicReadiness,
   readResumeId,
+  sessionHarnessKey,
+  normalizeHarnessId,
   redactHome,
   runExternalHarness,
   writeResumeId,
@@ -634,6 +637,8 @@ const connectorOAuth = createConnectorOAuth({
   log: connectorLog,
 });
 const connectorRuntime = createConnectorRuntime({ store: connectors, oauth: connectorOAuth, bridgeUrl: privateOwnerContext.publicUrl, rootDir, firecrawlBaseUrl });
+// Extra Claude Code and Codex sign-ins, one private folder each (ADR-0348).
+const engineAccounts = createEngineAccounts({ stateDir: squadStateDir });
 // The person's vault (ADR-0104): members reach it only through a managed MCP
 // server injected per piece of work, scoped by a per-member credential.
 const vault = createVaultService({ stateDir: squadStateDir, rootDir, homeDir, bridgeUrl: privateOwnerContext.publicUrl, emit: emitBridgeEvent });
@@ -714,16 +719,25 @@ const team = createTeamService({
     if (!access?.agent || access.removed) throw new Error("This member is no longer available.");
     const current = normalizeModelRouting(access.agent.modelRouting);
     if (!current.allowAgentChanges) throw new Error("The person must enable Let this member manage fallbacks in Model settings first. You cannot enable it yourself.");
-    let modelRouting = normalizeModelRouting({ ...current, fallbacks: rows.map(row => ({ harness: { id: row.engine, model: row.model || '', effort: row.effort || '' }, provider: row.provider })) }, { strict: true });
+    // A member names engines and models, never whose account pays: a row it
+    // keeps stays on the account the person chose (ADR-0348).
+    const chosen = current.fallbacks.filter(route => route.harness.account);
+    const accountFor = row => {
+      const same = route => normalizeHarnessId(route.harness.id) === normalizeHarnessId(row.engine);
+      const index = Math.max(chosen.findIndex(route => same(route) && route.harness.model === (row.model || '')), -1);
+      const at = index >= 0 ? index : chosen.findIndex(same);
+      return at >= 0 ? chosen.splice(at, 1)[0].harness.account : '';
+    };
+    let modelRouting = normalizeModelRouting({ ...current, fallbacks: rows.map(row => ({ harness: { id: row.engine, model: row.model || '', effort: row.effort || '', account: accountFor(row) }, provider: row.provider })) }, { strict: true });
     const providerSettings = modelRouting.fallbacks.some(route => route.harness.id === 'autohand') ? await readProviderSettings({ includeSecrets: true }) : null;
     await Promise.all(modelRouting.fallbacks.map(async route => {
-      const readiness = await detectHarness(route.harness.id, { context: harnessContextFor(route.harness.id) });
+      const readiness = await detectHarness(route.harness.id, { context: harnessContextFor(route.harness.id, route.harness.account) });
       if (readiness.status !== 'ready' || (readiness.fetchOnUse && !readiness.installed)) throw new Error(`${readiness.label || route.harness.id} is not connected.`);
       if (route.harness.id === 'autohand') {
         route.provider = route.provider || providerSettings.defaultProvider;
         if (!providerConfigured(providerSettings.providers[route.provider])) throw new Error('Choose a configured Autohand provider before adding this fallback.');
       }
-      const catalog = await modelCatalog.get({ id: route.harness.id, provider: route.provider, workspace: access.agent.workspace || getDefaultWorkspace() });
+      const catalog = await modelCatalog.get({ id: route.harness.id, account: route.harness.account, provider: route.provider, workspace: access.agent.workspace || getDefaultWorkspace() });
       if (route.harness.model && !catalog.models.some(model => model.id === route.harness.model)) throw new Error(`Choose a model ID reported by ${readiness.label || route.harness.id}.`);
     }));
     modelRouting = normalizeModelRouting(modelRouting, { strict: true });
@@ -1139,11 +1153,11 @@ const observerRunStarts = new Map();
 let observerAccountTransition = false;
 // The observer's isolated answer-only runtime, reused for dreams (ADR-0293).
 // Not in plan mode: Claude Code moves a Haiku member to Sonnet there. Tools and MCP servers are empty either way.
-const dreamReview = createProjectObserverReview({ prepareAutohandRuntime: prepareProjectObserverRuntime, timeoutMs: 120_000, planMode: false });
+const dreamReview = createProjectObserverReview({ contextFor: harnessContextFor, prepareAutohandRuntime: prepareProjectObserverRuntime, timeoutMs: 120_000, planMode: false });
 const projectObserver = new ProjectObserver({
   squadStateDir,
   getRuntimeState: projectObserverRuntimeState,
-  review: createProjectObserverReview({ prepareAutohandRuntime: prepareProjectObserverRuntime }),
+  review: createProjectObserverReview({ contextFor: harnessContextFor, prepareAutohandRuntime: prepareProjectObserverRuntime }),
   emit: emitBridgeEvent,
 });
 bridgeEvents.on("handoff.pending", event => {
@@ -1599,7 +1613,7 @@ function autohandReadinessContext() {
   };
 }
 
-function harnessContextFor(id) {
+function harnessContextFor(id, account = "") {
   if (id === DEFAULT_HARNESS_ID) return autohandReadinessContext();
   // ACP agents (ADR-0122): the registry cache lives in the squad state dir
   // and `autohand-acp` runs the same CLI the Autohand engine uses.
@@ -1610,7 +1624,13 @@ function harnessContextFor(id) {
     return { squadStateDir, autohandPath: autohand.bundledPath, autohandVersion: autohand.version, autohandAuthReady: autohand.authReady };
   }
   if (id === "acp" || isAcpHarness(id)) return { squadStateDir, autohandPath: resolveAutohandBinary() };
-  return {};
+  return engineAccounts.context(id, account);
+}
+
+/** The engine list, each with its extra accounts' own sign-in (ADR-0348). */
+async function listHarnessesWithAccounts({ refresh = false } = {}) {
+  const harnesses = await listHarnesses({ refresh, contextFor: harnessContextFor });
+  return Promise.all(harnesses.map(async (item) => (engineAccounts.list(item.id).length ? { ...item, accounts: await engineAccounts.statuses(item.id, item.executablePath, { refresh }) } : item)));
 }
 
 const serverStartedAt = new Date().toISOString();
@@ -7747,7 +7767,11 @@ async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
   const stableProfile = [runtimeProfilePrompt(profile, agentRuntime), computerUseInstructions(agentRuntime), connectorInstructions(agentRuntime.connectorServers), vaultInstructions(agentRuntime)].filter(Boolean).join("\n\n");
   const turnContext = [teamInstructionsFor(agentRuntime), recallInstructions(payload), workPlanInstructions(payload), memberShapingInstructions(payload), skillTurnInstructions(agentRuntime)].filter(Boolean).join("\n\n");
   profile = [stableProfile, turnContext].filter(Boolean).join("\n\n");
-  const readiness = await assertHarnessReady(assignment, { context: harnessContextFor(assignment.id) });
+  const accountContext = harnessContextFor(assignment.id, assignment.account);
+  const readiness = await assertHarnessReady(assignment, { context: accountContext });
+  // Env and saved conversations belong to the account, not only the engine.
+  const accountEnvironment = assignment.account ? accountContext.env : {};
+  const sessionKey = sessionHarnessKey(adapter.id, assignment.account);
   const permissions = normalizeAgentPermissions(agentRuntime.agent);
   const addDirs = [];
   if (agentRuntime.profileDocs?.path) addDirs.push(agentRuntime.profileDocs.path);
@@ -7757,7 +7781,7 @@ async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
     if (project.path !== workspace) addDirs.push(project.path);
   }
   // The engine's own folders (Claude Code's plans dir) are always reachable (ADR-0116).
-  for (const dir of typeof adapter.engineDirs === "function" ? adapter.engineDirs() : []) {
+  for (const dir of typeof adapter.engineDirs === "function" ? adapter.engineDirs(accountEnvironment) : []) {
     if (dir && dir !== workspace && !addDirs.includes(dir)) addDirs.push(dir);
   }
   const model = String(payload.model || assignment.model || "").trim();
@@ -7768,7 +7792,7 @@ async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
   // A one-off bridge turn (an automation draft, ADR-0125) neither resumes nor
   // replaces the member's saved session, so its conversation is untouched.
   const ephemeral = payload.ephemeralSession === true;
-  const resumeId = payload.resumeSession === false || ephemeral ? "" : await readResumeId(agentRuntime.agentHome, adapter.id, workspace);
+  const resumeId = payload.resumeSession === false || ephemeral ? "" : await readResumeId(agentRuntime.agentHome, sessionKey, workspace);
   // Squad-managed MCP servers (Computer Use, the vault) reach Claude through
   // one --mcp-config file and Codex through -c overrides, adapted per harness.
   const managedServers = [agentRuntime.computerUse?.mcpServer, agentRuntime.vault?.mcpServer, agentRuntime.team?.mcpServer].filter(Boolean);
@@ -7791,7 +7815,7 @@ async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
     connectorConfigPath = join(directory, "claude.json");
     await writeSecretFile(connectorConfigPath, JSON.stringify(claudeMcpConfig(connectorSpecs)));
   }
-  const codexInstructions = adapter.id === "codex" ? await codexInstructionsState(agentRuntime.agentHome, workspace, stableProfile) : null;
+  const codexInstructions = adapter.id === "codex" ? await codexInstructionsState(agentRuntime.agentHome, assignment.account ? `${workspace}@${assignment.account}` : workspace, stableProfile) : null;
   const build = (resume) => {
     const built = adapter.buildArgs({
       prompt: mode === "auto" ? `${prompt}\n\nWork autonomously until the task is complete, then summarise what changed.` : prompt,
@@ -7862,7 +7886,9 @@ async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
     ephemeral,
     build,
     executable: readiness.executablePath,
+    sessionKey,
     envVars: {
+      ...accountEnvironment,
       AUTOHAND_SQUAD_MEMBER: agentRuntime.agentId,
       AUTOHAND_SQUAD_HARNESS: adapter.id,
       AUTOHAND_SQUAD_NATIVE_GRANT_TOKEN: "",
@@ -7914,7 +7940,7 @@ async function executeExternalHarness(prepared, { timeoutMs, inactivityMs = 0, s
     durationMs: output.durationMs,
     executable: redactHome(executable),
     freeBytes: {
-      home: freeDiskBytes(engineHome(adapter.id, { homeDir, agentHome: agentRuntime.agentHome })),
+      home: freeDiskBytes(engineHome(adapter.id, { env: { ...process.env, ...envVars }, homeDir, agentHome: agentRuntime.agentHome })),
       workspace: freeDiskBytes(workspace),
     },
   });
@@ -7941,12 +7967,12 @@ async function executeExternalHarness(prepared, { timeoutMs, inactivityMs = 0, s
     // Only when the engine said the session is the problem; a start failure
     // used to land here and wiped the member's conversation (ADR-0123).
     note(`${adapter.label} could not resume the saved session; starting a fresh one.`);
-    await writeResumeId(agentRuntime.agentHome, adapter.id, workspace, "");
+    await writeResumeId(agentRuntime.agentHome, prepared.sessionKey, workspace, "");
     attempt = prepared.build("");
     output = await runOnce(attempt);
   }
   if (output.resumeId && !output.stopped && !prepared.ephemeral) {
-    await writeResumeId(agentRuntime.agentHome, adapter.id, workspace, output.resumeId).catch(() => {});
+    await writeResumeId(agentRuntime.agentHome, prepared.sessionKey, workspace, output.resumeId).catch(() => {});
   }
   return { ...output, command: externalCommandLabel(adapter, attempt.displayArgs) };
 }
@@ -9107,7 +9133,7 @@ async function openTerminal(payload) {
 // Bridge context handed to route plug-ins (docs/integration/CONTRACT.md).
 const harnessUsage = createHarnessUsage({ listHarnesses: () => listHarnesses({ contextFor: harnessContextFor }), cwd: squadStateDir });
 const modelCatalog = createModelCatalog({ autohandHomeDir, readProviderSettings, contextFor: harnessContextFor, defaultWorkspace: getDefaultWorkspace });
-const fallbackRouter = createFallbackRouter({ stateDir: squadStateDir });
+const fallbackRouter = createFallbackRouter({ stateDir: squadStateDir, accountName: engineAccounts.name });
 
 async function ownedBrokerRequest(path,init={}) {
   assertOwnerRead();
@@ -9244,6 +9270,9 @@ function routeContext() {
     getRuntime,
     memberHarnesses: () => listHarnesses({ contextFor: harnessContextFor }),
     harnessUsage,
+    engineAccounts,
+    harnessLogins,
+    detectEngine: (id, account, options = {}) => detectHarness(id, { ...options, context: harnessContextFor(id, account) }),
     cleanWorkspace,
     provisionAgent: ensureAgentRuntime,
     validateSkillSelections: async (agent, selected) => {
@@ -9295,7 +9324,7 @@ async function handleApi(req, res, url) {
   if (url.pathname === "/api/harnesses" && req.method === "GET") {
     try {
       const refresh = url.searchParams.get("refresh") === "1";
-      const harnesses = await listHarnesses({ refresh, contextFor: harnessContextFor });
+      const harnesses = await listHarnessesWithAccounts({ refresh });
       json(res, 200, { success: true, data: { default: DEFAULT_HARNESS_ID, harnesses: harnesses.map(publicReadiness) } });
     } catch (error) {
       json(res, 500, { success: false, error: error.message });
@@ -9511,7 +9540,7 @@ async function handleApi(req, res, url) {
       const readiness = await detectHarness(assignment.id, {
         explicitPath: assignment.executablePath,
         refresh: true,
-        context: harnessContextFor(assignment.id),
+        context: harnessContextFor(assignment.id, assignment.account),
       });
       json(res, 200, { success: true, data: publicReadiness(readiness) });
     } catch (error) {

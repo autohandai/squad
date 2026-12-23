@@ -440,6 +440,7 @@ import { UpdateScreen } from "@/components/account/UpdateScreen";
 import { UpdateConsentNotice } from "@/components/account/UpdateConsentNotice";
 import { LegacyImportNotice } from "@/components/account/LegacyImportNotice";
 import { OwnerAccessNotice } from "@/components/account/OwnerAccessNotice";
+import { EngineAccountsSettings } from "@/components/settings/EngineAccountsSettings";
 import { AccessSettings } from "@/components/settings/AccessSettings";
 import { SquadAnnouncements } from "@/components/account/SquadAnnouncements";
 import { UpdatesSettings } from "@/components/settings/UpdatesSettings";
@@ -490,6 +491,7 @@ import {
   fetchHarnesses,
   harnessForAgent,
   harnessLabel,
+  assignmentLabel,
   normalizeHarnessAssignment as normalizeHarnessAssignmentCopy,
   readinessFor,
   readinessLabel,
@@ -16184,7 +16186,7 @@ function Conversation({
                     ) : answering.fallback ? (
                       <span className="min-w-0 truncate text-destructive">No engine can answer</span>
                     ) : (
-                      <span className="min-w-0 truncate">{harnessLabel(harnessForAgent(agent).id)}</span>
+                      <span className="min-w-0 truncate">{answering.primaryLabel || harnessLabel(harnessForAgent(agent).id)}</span>
                     )}
                     <ChevronDown className="size-3 shrink-0 opacity-70" aria-hidden="true" />
                   </button>
@@ -23211,9 +23213,9 @@ function EngineModelPage({ agent, providerSettings, navigate, updateAgent }) {
   }, []);
   useEffect(() => { void refresh(false); }, [refresh]);
   useEffect(() => { setDraft(harnessForAgent(agent)); }, [agent.id, agent.harness]);
-  const readiness = readinessFor(harnesses, draft.id);
+  const readiness = readinessFor(harnesses, draft.id, draft.account);
   const summary = engineModelSummary({ harness: draft, readiness });
-  const engine = harnessLabel(draft.id);
+  const engine = assignmentLabel(draft, harnesses);
   const dirty = JSON.stringify(draft) !== JSON.stringify(assignment);
   const sourceText = { member: "this member's own choice", "last-reply": "what the last reply ran on", "engine-default": `${engine}'s own default`, none: `${engine}'s own default` }[summary?.source || "none"];
 
@@ -25408,7 +25410,7 @@ function BrainCardPanel({ agent, onEdit }) {
 
 function ProfileHarnessSummary({ agent, harnesses = [], navigate }) {
   const assignment = harnessForAgent(agent);
-  const readiness = readinessFor(harnesses, assignment.id);
+  const readiness = readinessFor(harnesses, assignment.id, assignment.account);
   const { remoteByMember } = useRemoteMembers();
   const remoteLabel = remoteLabelFor(remoteByMember, agent.id);
   return (
@@ -25417,7 +25419,7 @@ function ProfileHarnessSummary({ agent, harnesses = [], navigate }) {
         <div className="min-w-0">
           <h3 id="profile-harness-summary" className="text-base font-semibold">Harness</h3>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">
-            {harnessLabel(assignment.id)}
+            {assignmentLabel(assignment, harnesses)}
             {readiness?.version ? ` ${engineVersion(readiness.version)}` : ""}
             {" / "}
             <span className={readinessTone(readiness?.status)}>{readinessLabel(readiness?.status)}</span>
@@ -26362,6 +26364,7 @@ function SettingsPage({
     { id: "appearance", label: copy.appearance || "Appearance" },
     { id: "language", label: copy.language },
     { id: "providers", label: "LLM Providers" },
+    { id: "agent-accounts", label: "Agent accounts" },
     { id: "chat", label: copy.chat },
     { id: "quick-chat", label: "Quick Chat" },
     { id: "notifications", label: copy.notifications || "Notifications" },
@@ -26950,6 +26953,7 @@ function SettingsPage({
         />
       </>
     ),
+    "agent-accounts": () => (<><SettingsSectionHeader title="Agent accounts" description="Sign in to Claude Code or Codex more than once, and choose which account each member runs with." /><EngineAccountsSettings api={api} /></>),
     connectors: () => (
       <>
         <SettingsSectionHeader

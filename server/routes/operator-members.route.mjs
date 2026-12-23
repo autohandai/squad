@@ -151,7 +151,7 @@ export async function runtimeChoice(ctx, agent, input) {
   let models = [];
   if (model) {
     if (!harnessTakesModel(id)) throw fail(`${harnessLabel(id)} chooses its own model.`);
-    const listed = await ctx.modelCatalog.get({ id, workspace: agent.workspace || undefined }).catch(() => null);
+    const listed = await ctx.modelCatalog.get({ id, account: normalizeHarnessId(agent.harness?.id) === id ? agent.harness?.account : '', workspace: agent.workspace || undefined }).catch(() => null);
     models = Array.isArray(listed?.models) ? listed.models : [];
     if (!models.some(row => row.id === model)) throw fail(models.length ? `${harnessLabel(id)} doesn't offer ${model} on this computer. Choose one of its models.` : `${harnessLabel(id)} hasn't reported its models on this computer; keep its default model.`);
   }

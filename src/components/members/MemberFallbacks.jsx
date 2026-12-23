@@ -9,9 +9,9 @@ import { Switch } from "@/components/ui/switch";
 import { EffortSlider } from "@/components/chat/EffortSlider";
 import { HarnessModelSelect } from "./HarnessModelSelect";
 import { EngineModelEffort } from "./EngineModelEffort";
-import { effortLevelsFor, fetchHarnesses, harnessLabel } from "@/lib/harness";
+import { assignmentLabel, effortLevelsFor, fetchHarnesses, harnessLabel, readinessFor } from "@/lib/harness";
 import { memberModelSecurity } from "@/lib/model-security";
-import { connectedHarnesses, MAX_FALLBACKS, normalizeModelRouting, primaryRoute, routeKey } from "@/lib/model-routing";
+import { engineChoices, engineChoiceValue, MAX_FALLBACKS, normalizeModelRouting, primaryRoute, routeKey } from "@/lib/model-routing";
 
 // Why a route is cooling down, in the words of the router's failure kinds
 // (server/harness/fallback-router.mjs routingFailure).
@@ -92,14 +92,21 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
     return () => { clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, [loadHealth]);
 
-  const connected = connectedHarnesses(harnesses);
+  const connected = engineChoices(harnesses);
+  const primaryChoice = engineChoiceValue(agent.harness?.id ? agent.harness : { id: "" });
+  const usedBy = (choice, except = -1) => draft.fallbacks.some((row, i) => i !== except && engineChoiceValue(row.harness) === choice.value);
+  // A new row on this engine or account, on the model that engine starts with.
+  const rowFor = ({ id, account, engine }) => {
+    const listed = Array.isArray(engine?.models) ? engine.models.map((item) => (typeof item === "string" ? item : item?.id)).filter(Boolean) : [];
+    return { harness: { id, model: engine?.defaults?.model || listed[0] || "", effort: engine?.defaults?.effort || "", ...(account ? { account } : {}) }, ...(id === "autohand" ? { provider: providerSettings?.defaultProvider || "autohandai" } : {}) };
+  };
   const providers = Object.values(providerSettings?.providers || {}).filter((item) => item.enabled && (item.apiKeyConfigured || item.accountReady || !item.requiresApiKey));
   const dirty = JSON.stringify(draft) !== savedKey;
 
   const primary = primaryRoute({ agent });
-  const primaryLabel = harnessLabel(primary.harness.id);
+  const primaryLabel = assignmentLabel(primary.harness, harnesses);
   const blocked = (route) => { const entry = health[routeKey(route)]; return entry && Number(entry.blockedUntil) > now ? entry : null; };
-  const ready = (route) => { const engine = harnesses.find((item) => item.id === route.harness.id); return !engine || engine.status === "ready"; };
+  const ready = (route) => { const engine = readinessFor(harnesses, route.harness.id, route.harness.account); return !engine || engine.status === "ready"; };
   const primaryBlocked = blocked(primary);
   // -1 = the primary is answering; n = fallback n; null = nothing can answer.
   const savedRows = saved.fallbacks;
@@ -118,10 +125,9 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
   }
   const patch = (index, update) => setDraft((current) => ({ ...current, fallbacks: current.fallbacks.map((row, i) => (i === index ? { ...row, ...update } : row)) }));
   function add() {
-    const engine = connected.find((item) => item.id !== agent.harness?.id && !draft.fallbacks.some((row) => row.harness.id === item.id)) || connected.find((item) => item.id !== agent.harness?.id) || connected[0];
-    if (!engine) return;
-    const listed = Array.isArray(engine.models) ? engine.models.map((item) => (typeof item === "string" ? item : item?.id)).filter(Boolean) : [];
-    const row = { harness: { id: engine.id, model: engine.defaults?.model || listed[0] || "", effort: engine.defaults?.effort || "" }, ...(engine.id === "autohand" ? { provider: providerSettings?.defaultProvider || "autohandai" } : {}) };
+    const choice = connected.find((item) => item.value !== primaryChoice && !usedBy(item)) || connected.find((item) => item.value !== primaryChoice) || connected[0];
+    if (!choice) return;
+    const row = rowFor(choice);
     setDraft((current) => ({ ...current, fallbacks: [...current.fallbacks, row] }));
     setEditing(draft.fallbacks.length);
   }
@@ -138,7 +144,7 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
     catch (problem) { setError(problem.message); }
   }
 
-  const inUseLabel = inUse >= 0 && savedRows[inUse] ? harnessLabel(savedRows[inUse].harness.id) : "";
+  const inUseLabel = inUse >= 0 && savedRows[inUse] ? assignmentLabel(savedRows[inUse].harness, harnesses) : "";
 
   // Compact: the chat header's engine menu. Every fallback shows its engine
   // and model as pickers straight away, filled from what each connected
@@ -149,17 +155,16 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
       void persist({ ...draft, fallbacks });
     };
     const append = () => {
-      const engine = connected.find((item) => item.id !== agent.harness?.id && !draft.fallbacks.some((row) => row.harness.id === item.id));
-      if (!engine) return;
-      const listed = Array.isArray(engine.models) ? engine.models.map((item) => (typeof item === "string" ? item : item?.id)).filter(Boolean) : [];
-      const row = { harness: { id: engine.id, model: engine.defaults?.model || listed[0] || "", effort: engine.defaults?.effort || "" }, ...(engine.id === "autohand" ? { provider: providerSettings?.defaultProvider || "autohandai" } : {}) };
+      const choice = connected.find((item) => item.value !== primaryChoice && !usedBy(item));
+      if (!choice) return;
+      const row = rowFor(choice);
       void persist({ ...draft, fallbacks: [...draft.fallbacks, row] });
     };
     return (
       <section className="mt-3 grid gap-2 border-t border-border/70 pt-3" aria-label="Fallbacks">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium">If {primaryLabel} can’t answer</span>
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={!loaded || !connected.some((item) => item.id !== agent.harness?.id && !draft.fallbacks.some((row) => row.harness.id === item.id)) || draft.fallbacks.length >= MAX_FALLBACKS || saving} onClick={append}><Plus className="size-3.5" />Add</Button>
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={!loaded || !connected.some((item) => item.value !== primaryChoice && !usedBy(item)) || draft.fallbacks.length >= MAX_FALLBACKS || saving} onClick={append}><Plus className="size-3.5" />Add</Button>
         </div>
         {inUse === null && primaryBlocked ? <p className="text-xs text-destructive">{primaryLabel} {reasonOf(primaryBlocked).phrase} and no fallback can answer right now.</p> : null}
         {inUse >= 0 && primaryBlocked ? (
@@ -171,19 +176,19 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
         {draft.fallbacks.length ? (
           <ol className="divide-y divide-border/60">
             {draft.fallbacks.map((row, index) => {
-              const readiness = harnesses.find((item) => item.id === row.harness.id);
+              const readiness = readinessFor(harnesses, row.harness.id, row.harness.account);
               const cooling = blocked(row);
               // Never the primary, never an engine another row already uses.
-              const choices = connected.filter((engine) => engine.id === row.harness.id || (engine.id !== agent.harness?.id && !draft.fallbacks.some((other, i) => i !== index && other.harness.id === engine.id)));
+              const choices = connected.filter((choice) => choice.value === engineChoiceValue(row.harness) || (choice.value !== primaryChoice && !usedBy(choice, index)));
               return (
                 <li key={index} className="grid gap-1.5 py-2 first:pt-0" data-fallback-row={index}>
                   <div className="flex items-center gap-2">
                     <span className="w-3 shrink-0 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
-                    <Select value={row.harness.id} disabled={saving} onValueChange={(id) => { const engine = connected.find((item) => item.id === id); const listed = Array.isArray(engine?.models) ? engine.models.map((item) => (typeof item === "string" ? item : item?.id)).filter(Boolean) : []; choose(index, { harness: { id, model: engine?.defaults?.model || listed[0] || "", effort: engine?.defaults?.effort || "" }, provider: id === "autohand" ? providerSettings?.defaultProvider || "autohandai" : "" }); }}>
+                    <Select value={engineChoiceValue(row.harness)} disabled={saving} onValueChange={(value) => { const choice = connected.find((item) => item.value === value); if (choice) choose(index, { provider: "", ...rowFor(choice) }); }}>
                       <SelectTrigger aria-label={`Fallback ${index + 1} engine`} className="h-8 min-w-0 flex-1 text-xs font-medium"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {choices.map((engine) => <SelectItem key={engine.id} value={engine.id}>{engine.label}</SelectItem>)}
-                        {!connected.some((engine) => engine.id === row.harness.id) ? <SelectItem value={row.harness.id}>{readiness?.label || harnessLabel(row.harness.id)}{loaded ? " · unavailable" : ""}</SelectItem> : null}
+                        {choices.map((choice) => <SelectItem key={choice.value} value={choice.value}>{choice.label}</SelectItem>)}
+                        {!connected.some((choice) => choice.value === engineChoiceValue(row.harness)) ? <SelectItem value={engineChoiceValue(row.harness)}>{assignmentLabel(row.harness, harnesses)}{loaded ? " · unavailable" : ""}</SelectItem> : null}
                       </SelectContent>
                     </Select>
                     {inUse === index ? <Badge variant="secondary" className="shrink-0">In use</Badge> : null}
@@ -253,7 +258,7 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
         {draft.fallbacks.length ? (
           <ol className="divide-y divide-border/60">
             {draft.fallbacks.map((row, index) => {
-              const readiness = harnesses.find((item) => item.id === row.harness.id);
+              const readiness = readinessFor(harnesses, row.harness.id, row.harness.account);
               const cooling = blocked(row);
               const status = cooling ? `${reasonOf(cooling).short} · tries again at ${clock(cooling.blockedUntil)}` : readiness && readiness.status !== "ready" ? `${readiness.detail || "Not ready"} Skipped until it can start.` : "";
               const isEditing = editing === index;
@@ -265,7 +270,7 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
                     <span className="w-4 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
                     <Cpu className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm">{harnessLabel(row.harness.id)} <span className="text-muted-foreground">· {modelName(row.harness)}</span></span>
+                      <span className="block truncate text-sm">{assignmentLabel(row.harness, harnesses)} <span className="text-muted-foreground">· {modelName(row.harness)}</span></span>
                       {status ? <span className="block text-xs text-muted-foreground">{status}</span> : null}
                     </span>
                     {inUse === index && !isEditing ? <Badge variant="secondary" data-fallback-in-use>In use</Badge> : null}
@@ -284,11 +289,11 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
                   </div>
                   {isEditing ? (
                     <div className="mt-3 grid gap-3 pl-11">
-                      <Select value={row.harness.id} onValueChange={(id) => patch(index, { harness: { id, model: "", effort: "" }, provider: id === "autohand" ? providerSettings?.defaultProvider || "autohandai" : "" })}>
+                      <Select value={engineChoiceValue(row.harness)} onValueChange={(value) => { const choice = connected.find((item) => item.value === value); if (choice) patch(index, { harness: { id: choice.id, model: "", effort: "", ...(choice.account ? { account: choice.account } : {}) }, provider: choice.id === "autohand" ? providerSettings?.defaultProvider || "autohandai" : "" }); }}>
                         <SelectTrigger aria-label={`Fallback engine ${index + 1}`} className="h-9"><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          {connected.map((engine) => <SelectItem key={engine.id} value={engine.id}>{engine.label}</SelectItem>)}
-                          {!connected.some((engine) => engine.id === row.harness.id) ? <SelectItem value={row.harness.id}>{readiness?.label || row.harness.id} · unavailable</SelectItem> : null}
+                          {connected.map((choice) => <SelectItem key={choice.value} value={choice.value}>{choice.label}</SelectItem>)}
+                          {!connected.some((choice) => choice.value === engineChoiceValue(row.harness)) ? <SelectItem value={engineChoiceValue(row.harness)}>{assignmentLabel(row.harness, harnesses)} · unavailable</SelectItem> : null}
                         </SelectContent>
                       </Select>
                       {row.harness.id === "autohand" ? (
@@ -300,7 +305,7 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
                           </SelectContent>
                         </Select>
                       ) : null}
-                      <HarnessModelSelect api={api} harness={row.harness.id} executablePath={row.harness.executablePath} provider={row.provider || ""} workspace={agent.workspace} value={row.harness.model || ""} label={`Fallback ${index + 1} model`} onChange={(model) => patch(index, { harness: { ...row.harness, model } })} />
+                      <HarnessModelSelect api={api} harness={row.harness.id} account={row.harness.account || ""} executablePath={row.harness.executablePath} provider={row.provider || ""} workspace={agent.workspace} value={row.harness.model || ""} label={`Fallback ${index + 1} model`} onChange={(model) => patch(index, { harness: { ...row.harness, model } })} />
                       {levels.length ? <EffortSlider id={`fallback-${index}-effort`} levels={levels} value={row.harness.effort || ""} onChange={(effort) => patch(index, { harness: { ...row.harness, effort } })} /> : null}
                       <div className="flex gap-2">
                         <Button type="button" size="sm" disabled={saving} onClick={() => persist(draft, { closeEditor: true })}>{saving ? "Saving…" : "Done"}</Button>

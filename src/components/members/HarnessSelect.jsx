@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { engineVersion,
+  ACCOUNT_ENGINES,
   ACCESS_IDS,
   HARNESS_OPTIONS,
   accessOption,
@@ -79,7 +80,8 @@ export function HarnessSelect({
   const pollRef = useRef(null);
   const acpSelected = isAcpHarnessId(assignment.id);
   const selectedAgent = acpSelected ? acpOption(assignment.id) : null;
-  const readiness = testResult?.id === assignment.id ? testResult : readinessFor(harnesses, assignment.id);
+  const readiness = testResult?.id === assignment.id && !assignment.account ? testResult : readinessFor(harnesses, assignment.id, assignment.account);
+  const accounts = ACCOUNT_ENGINES.includes(assignment.id) ? readinessFor(harnesses, assignment.id)?.accounts || [] : [];
   const option = harnessOption(assignment.id);
   const needsSignIn = harnessNeedsSignIn(readiness);
   const accountLabel = readiness?.account?.label || readiness?.account?.email || "";
@@ -110,7 +112,7 @@ export function HarnessSelect({
   useEffect(() => {
     setSignIn({ state: "idle" });
     window.clearInterval(pollRef.current);
-  }, [assignment.id]);
+  }, [assignment.id, assignment.account]);
 
   function update(patch) {
     onChange?.(normalizeHarnessAssignment({ ...assignment, ...patch }));
@@ -120,12 +122,12 @@ export function HarnessSelect({
     if (!api) return;
     setSignIn({ state: "starting" });
     try {
-      const flow = await startHarnessLogin(api, assignment.id);
+      const flow = await startHarnessLogin(api, assignment.id, assignment.account);
       setSignIn(flow);
       window.clearInterval(pollRef.current);
       pollRef.current = window.setInterval(async () => {
         try {
-          const status = await harnessLoginStatus(api, assignment.id);
+          const status = await harnessLoginStatus(api, assignment.id, assignment.account);
           setSignIn(status);
           if (status.state !== "running") {
             window.clearInterval(pollRef.current);
@@ -154,7 +156,7 @@ export function HarnessSelect({
           </Button>
         ) : null}
       </div>
-      <Select value={assignment.id} onValueChange={(next) => update({ id: next, executablePath: "", model: "", effort: "" })}>
+      <Select value={assignment.id} onValueChange={(next) => update({ id: next, account: "", executablePath: "", model: "", effort: "" })}>
         <SelectTrigger id={id} className={cn("w-full bg-card", compact ? "h-9" : "sm:max-w-sm")}>
           <SelectValue placeholder="Choose an engine" />
         </SelectTrigger>
@@ -198,6 +200,18 @@ export function HarnessSelect({
           </SelectGroup>
         </SelectContent>
       </Select>
+      {accounts.length || assignment.account ? (
+        <Select value={assignment.account || "__default"} onValueChange={(next) => update({ account: next === "__default" ? "" : next })}>
+          <SelectTrigger aria-label={`${option.short} account`} className={cn("w-full bg-card", compact ? "h-9" : "sm:max-w-sm")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__default">Default account</SelectItem>
+            {accounts.map((item) => <SelectItem key={item.accountId} value={item.accountId}>{item.accountName}{item.status === "ready" ? "" : ` · ${readinessLabel(item.status).toLowerCase()}`}</SelectItem>)}
+            {assignment.account && !accounts.some((item) => item.accountId === assignment.account) ? <SelectItem value={assignment.account}>Removed account</SelectItem> : null}
+          </SelectContent>
+        </Select>
+      ) : null}
       <p className="text-sm text-muted-foreground">
         <span className={cn("font-medium", readinessTone(loading && !readiness ? "checking" : readiness?.status))}>
           {loading && !readiness ? readinessLabel("checking") : readinessLabel(readiness?.status)}
@@ -257,7 +271,7 @@ export function HarnessSelect({
                 <Label htmlFor={`${id}-model`} className="text-xs">
                   {option.short} model
                 </Label>
-                {api ? <HarnessModelSelect api={api} harness={assignment.id} executablePath={assignment.executablePath} workspace={workspace} value={assignment.model} label={`${option.short} model`} onChange={model => update({ model })} /> : (
+                {api ? <HarnessModelSelect api={api} harness={assignment.id} account={assignment.account || ""} executablePath={assignment.executablePath} workspace={workspace} value={assignment.model} label={`${option.short} model`} onChange={model => update({ model })} /> : (
                   <Input
                     id={`${id}-model`}
                     value={assignment.model}

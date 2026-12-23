@@ -1,15 +1,25 @@
-import { harnessLabel, normalizeHarnessAssignment, normalizeHarnessId } from './harness.js';
+import { assignmentLabel, harnessLabel, normalizeHarnessAssignment, normalizeHarnessId, readinessFor } from './harness.js';
 import { memberModelSecurity, modelSecurityFor } from './model-security.js';
 
 export function fallbackLabel(routing, { model = true } = {}) {
   if (!routing?.fallback || !routing.used?.harness) return '';
-  return `fallback via ${harnessLabel(routing.used.harness)}${model && routing.used.model ? ` · ${routing.used.model}` : ''}`;
+  return `fallback via ${harnessLabel(routing.used.harness)}${routing.used.account ? ` (${routing.used.account})` : ''}${model && routing.used.model ? ` · ${routing.used.model}` : ''}`;
 }
 
 export const MAX_FALLBACKS = 4;
 
 export function connectedHarnesses(catalog) {
   return (Array.isArray(catalog) ? catalog : []).filter(engine => engine.status === 'ready' && (!engine.fetchOnUse || engine.installed));
+}
+
+/** One value per place a turn can run: an engine, or one account of it (ADR-0348). */
+export function engineChoiceValue(harness) { return harness?.account ? `${harness.id}@${harness.account}` : String(harness?.id || ''); }
+
+/** Every ready engine, then every ready extra account, for the fallback pickers. */
+export function engineChoices(catalog) {
+  const row = (engine, account = '') => ({ value: engineChoiceValue({ id: engine.id, account }), id: engine.id, account, engine, label: account ? assignmentLabel({ id: engine.id, account }, catalog) : engine.label });
+  const accounts = (Array.isArray(catalog) ? catalog : []).flatMap(engine => (engine.accounts || []).filter(item => item.status === 'ready').map(item => row(readinessFor(catalog, engine.id, item.accountId), item.accountId)));
+  return [...connectedHarnesses(catalog).map(engine => row(engine)), ...accounts];
 }
 
 /** The company behind an engine: "Autohand" and "Autohand AI" are one. */
@@ -59,7 +69,7 @@ export function initialMemberExecution(catalog, { harness, modelRouting } = {}) 
   };
 }
 
-export function routeKey(route) { return JSON.stringify([route.harness.id, route.harness.executablePath || '', route.provider || '', route.harness.model || '']); }
+export function routeKey(route) { return JSON.stringify([route.harness.id, route.harness.executablePath || '', route.provider || '', route.harness.model || '', ...(route.harness.account ? [route.harness.account] : [])]); }
 export function normalizeModelRouting(value, { strict = false } = {}) {
   const source = value && typeof value === 'object' ? value : {};
   const rows = Array.isArray(source.fallbacks) ? source.fallbacks : [];
@@ -75,7 +85,7 @@ export function normalizeModelRouting(value, { strict = false } = {}) {
     const { access: _access, ...harness } = normalized;
     const route = { harness, ...(id === 'autohand' && row.provider ? { provider: String(row.provider).trim().slice(0, 100) } : {}) };
     const key = routeKey(route);
-    if (seen.has(key)) { if (strict) throw new Error('This engine and model is already a fallback.'); continue; }
+    if (seen.has(key)) { if (strict) throw new Error('This engine, account and model is already a fallback.'); continue; }
     seen.add(key); fallbacks.push(route);
   }
   return { version: 1, fallbacks, allowAgentChanges: source.allowAgentChanges === true };
@@ -134,13 +144,15 @@ export function runtimeRouting(routing, { previous, next, catalog = [] } = {}) {
     return { modelRouting: normalizeModelRouting({ ...current, fallbacks }), seeded: fallbacks.length > 0, swapped: false };
   }
   const previousId = normalizeHarnessId(previous?.id);
-  const hasPrevious = previousId !== nextId && current.fallbacks.some(route => route.harness.id === previousId);
+  const same = engineChoiceValue({ id: previousId, account: previous?.account }) === engineChoiceValue({ id: nextId, account: next?.account });
+  const hasPrevious = !same && current.fallbacks.some(route => engineChoiceValue(route.harness) === engineChoiceValue({ id: previousId, account: previous?.account }));
   let swapped = false;
   const fallbacks = current.fallbacks.flatMap(route => {
-    if (route.harness.id !== nextId) return [route];
-    if (swapped || hasPrevious || previousId === nextId) return [];
+    // Another account on the same engine is a stand-in of its own (ADR-0348).
+    if (route.harness.id !== nextId || (route.harness.account || '') !== (next?.account || '')) return [route];
+    if (swapped || hasPrevious || same) return [];
     swapped = true;
-    return [{ harness: normalizeHarnessAssignment({ id: previousId, model: previous?.model || '', effort: previous?.effort || '' }), ...(previousId === 'autohand' && previous?.provider ? { provider: previous.provider } : {}) }];
+    return [{ harness: normalizeHarnessAssignment({ id: previousId, account: previous?.account, model: previous?.model || '', effort: previous?.effort || '' }), ...(previousId === 'autohand' && previous?.provider ? { provider: previous.provider } : {}) }];
   });
   return { modelRouting: normalizeModelRouting({ ...current, fallbacks }), seeded: false, swapped };
 }
@@ -154,14 +166,14 @@ export function runtimeRouting(routing, { previous, next, catalog = [] } = {}) {
 export function engineInUse({ agent, routing, health = {}, harnesses = [], now = Date.now() }) {
   const primary = primaryRoute({ agent });
   const blocked = route => { const entry = health[routeKey(route)]; return entry && Number(entry.blockedUntil) > now ? entry : null; };
-  const ready = route => { const engine = harnesses.find(item => item.id === route.harness.id); return !engine || engine.status === 'ready'; };
+  const ready = route => { const engine = readinessFor(harnesses, route.harness.id, route.harness.account); return !engine || engine.status === 'ready'; };
   // A primary that is not ready on this computer (not installed, needs
   // setup) is down too, with no retry time (ADR-0291). A member pinned to its
   // own executable is not judged by the catalog's default path.
-  const primaryEngine = primary.harness.executablePath ? null : harnesses.find(item => item.id === primary.harness.id);
+  const primaryEngine = primary.harness.executablePath ? null : readinessFor(harnesses, primary.harness.id, primary.harness.account);
   const unready = primaryEngine ? readinessReason(primaryEngine.status) : '';
   const cooling = blocked(primary) || (unready ? { reason: unready, blockedUntil: 0 } : null);
-  const primaryLabel = harnessLabel(primary.harness.id);
+  const primaryLabel = assignmentLabel(primary.harness, harnesses);
   if (!cooling) return { fallback: false, route: primary, label: primaryLabel, model: primary.harness.model || '', primaryLabel, sentence: '' };
   const rows = normalizeModelRouting(routing ?? agent?.modelRouting).fallbacks;
   // Fallbacks don't answer for a member Model Security holds (ADR-0299).
@@ -171,6 +183,6 @@ export function engineInUse({ agent, routing, health = {}, harnesses = [], now =
   const retryAt = Number(cooling.blockedUntil) || null;
   if (index < 0) return { fallback: true, route: null, label: '', model: '', primaryLabel, reason: cooling.reason, retryAt, sentence: `${primaryLabel} ${phrase} and ${held ? 'Model Security allows no fallback' : 'no fallback can answer right now'}` };
   const route = rows[index];
-  const label = harnessLabel(route.harness.id);
+  const label = assignmentLabel(route.harness, harnesses);
   return { fallback: true, index, route, label, model: route.harness.model || '', primaryLabel, reason: cooling.reason, retryAt, sentence: `Using ${label} while ${primaryLabel} ${phrase}` };
 }

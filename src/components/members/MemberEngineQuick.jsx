@@ -3,8 +3,8 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { HarnessSelect } from "./HarnessSelect";
 import { EngineModelEffort } from "./EngineModelEffort";
-import { harnessForAgent, harnessLabel, normalizeHarnessAssignment, readinessFor } from "@/lib/harness";
-import { normalizeModelRouting, primaryRoute, runtimeRouting } from "@/lib/model-routing";
+import { assignmentLabel, harnessForAgent, normalizeHarnessAssignment, readinessFor } from "@/lib/harness";
+import { engineChoiceValue, normalizeModelRouting, primaryRoute, runtimeRouting } from "@/lib/model-routing";
 import { memberModelSecurity, modelSecurityFor } from "@/lib/model-security";
 import { ModelSecurityNote } from "./ModelSecurityNote";
 
@@ -34,7 +34,7 @@ export function MemberEngineQuick({ agent, api, harnesses = [], loading = false,
   useEffect(() => { refused.current = false; setError(""); setNotice(""); }, [agent.id]);
   useEffect(() => { if (!pending.current && !refused.current) setDraft(JSON.parse(savedKey)); }, [agent.id, savedKey]);
   const dirty = JSON.stringify(draft) !== savedKey;
-  const readiness = readinessFor(harnesses, draft.id);
+  const readiness = readinessFor(harnesses, draft.id, draft.account);
   const fallbacks = normalizeModelRouting(agent.modelRouting).fallbacks;
 
   async function save(next) {
@@ -44,7 +44,7 @@ export function MemberEngineQuick({ agent, api, harnesses = [], loading = false,
     // Switching onto an engine a fallback already uses puts the old primary
     // in its place (ADR-0291's rule); an empty list stays empty here, since
     // the person sees and edits the fallbacks right below.
-    if (harness.id !== saved.id && fallbacks.length) {
+    if (engineChoiceValue(harness) !== engineChoiceValue(saved) && fallbacks.length) {
       const previous = primaryRoute({ agent });
       patch.modelRouting = runtimeRouting(agent.modelRouting, { previous: { ...previous.harness, provider: previous.provider }, next: harness, catalog: harnesses }).modelRouting;
     }
@@ -70,7 +70,7 @@ export function MemberEngineQuick({ agent, api, harnesses = [], loading = false,
         compact
         showAdvanced={false}
         value={draft}
-        onChange={(next) => { if (next.id !== draft.id) void save(next); }}
+        onChange={(next) => { if (engineChoiceValue(next) !== engineChoiceValue(draft)) void save(next); }}
         harnesses={harnesses}
         loading={loading}
         onRefresh={onRefresh}
@@ -91,7 +91,7 @@ export function MemberEngineQuick({ agent, api, harnesses = [], loading = false,
       ) : null}
       {!saving && !error && notice ? <p className="text-xs text-muted-foreground" role="status">{notice}</p> : null}
       {!saving && !error && unready && !dirty ? (
-        <p className="text-xs text-muted-foreground">{fallbacks.length ? `Saved. Until ${harnessLabel(draft.id)} is ready, the fallbacks below answer.` : `Saved. With no fallback, messages wait until ${harnessLabel(draft.id)} is ready.`}</p>
+        <p className="text-xs text-muted-foreground">{fallbacks.length ? `Saved. Until ${assignmentLabel(draft, harnesses)} is ready, the fallbacks below answer.` : `Saved. With no fallback, messages wait until ${assignmentLabel(draft, harnesses)} is ready.`}</p>
       ) : null}
       <p className="text-xs text-muted-foreground">Changes save as you make them and apply to the next message. Personality and permissions stay the same.</p>
     </div>

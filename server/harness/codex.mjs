@@ -28,11 +28,14 @@ export const setup = {
   docs: "https://developers.openai.com/codex/cli",
 };
 
-function codexHome() {
-  return process.env.CODEX_HOME || join(homeDir, ".codex");
+// `env` is what an extra account adds (ADR-0348); a variable it sets to
+// undefined is one that account must not inherit.
+function codexHome(env = {}) {
+  return env.CODEX_HOME || process.env.CODEX_HOME || join(homeDir, ".codex");
 }
 
-export async function detect({ explicitPath = "" } = {}) {
+export async function detect({ explicitPath = "", context = {} } = {}) {
+  const env = context.env || {};
   const executable = findExecutable(executableName, { explicitPath });
   if (!executable) {
     return {
@@ -65,8 +68,8 @@ export async function detect({ explicitPath = "" } = {}) {
       setup: "codex update",
     };
   }
-  const authFile = join(codexHome(), "auth.json");
-  const authenticated = fileExists(authFile) || Boolean(process.env.OPENAI_API_KEY);
+  const authFile = join(codexHome(env), "auth.json");
+  const authenticated = fileExists(authFile) || Boolean(!context.account && process.env.OPENAI_API_KEY);
   if (!authenticated) {
     return {
       status: "setup-required",
@@ -75,10 +78,10 @@ export async function detect({ explicitPath = "" } = {}) {
       executablePath: executable,
       detail: "Codex is installed but not signed in.",
       setup: setup.login,
-      signIn: { label: "Sign in with ChatGPT", alternative: "or set OPENAI_API_KEY" },
+      signIn: { label: "Sign in with ChatGPT", alternative: context.account ? "" : "or set OPENAI_API_KEY" },
     };
   }
-  const account = codexAccount(executable);
+  const account = codexAccount(executable, context);
   return {
     status: "ready",
     version,
@@ -87,7 +90,7 @@ export async function detect({ explicitPath = "" } = {}) {
     detail: account.method ? `Codex ${version} is signed in (${account.method}).` : `Codex ${version} is signed in.`,
     setup: "",
     account,
-    ...codexOptions(),
+    ...codexOptions(env),
   };
 }
 
@@ -99,9 +102,9 @@ export const CODEX_EFFORTS = Object.freeze(["minimal", "low", "medium", "high", 
  * own default) and anything typed by hand; efforts are the documented
  * `model_reasoning_effort` values.
  */
-function codexOptions() {
+function codexOptions(env) {
   let config = "";
-  try { config = readFileSync(join(codexHome(), "config.toml"), "utf8"); } catch {}
+  try { config = readFileSync(join(codexHome(env), "config.toml"), "utf8"); } catch {}
   const defaults = parseCodexConfig(config);
   return {
     models: defaults.model ? [{ id: defaults.model, label: defaults.model, detail: "your Codex default" }] : [],
@@ -123,13 +126,18 @@ export function parseCodexConfig(text) {
 
 // `codex login status` prints one line such as "Logged in using ChatGPT" or
 // "Logged in using API key"; it never prints the credential.
-function codexAccount(executable) {
-  const result = probe(executable, ["login", "status"], { timeoutMs: 8000 });
-  const text = `${result.stdout || ""}${result.stderr || ""}`.trim();
+function codexAccount(executable, { account = "", env = {} } = {}) {
+  const result = probe(executable, ["login", "status"], { timeoutMs: 8000, env });
+  return { ...parseAccountStatus(result), ...(!account && process.env.OPENAI_API_KEY && !/logged in using/i.test(`${result.stdout}${result.stderr}`) ? { method: "API key" } : {}) };
+}
+
+/** Pure: what `codex login status` said. */
+export function parseAccountStatus({ stdout = "", stderr = "" } = {}) {
+  const text = `${stdout || ""}${stderr || ""}`.trim();
   const match = text.match(/logged in using (.+)/i);
   return {
     signedIn: /logged in/i.test(text) && !/not logged in/i.test(text),
-    method: match ? match[1].trim() : process.env.OPENAI_API_KEY ? "API key" : "",
+    method: match ? match[1].trim() : "",
     label: match ? match[1].trim() : "",
   };
 }

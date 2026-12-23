@@ -5,17 +5,17 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 /** A catalog belongs to an engine/provider/workspace, never another row. */
-export function HarnessModelSelect({ api, harness = 'autohand', provider = '', executablePath = '', workspace = '', value = '', onChange, label = 'Model', allowDefault = true, disabled = false, compact = false }) {
+export function HarnessModelSelect({ api, harness = 'autohand', provider = '', account = '', executablePath = '', workspace = '', value = '', onChange, label = 'Model', allowDefault = true, disabled = false, compact = false }) {
   const [state, setState] = useState({ status: 'loading', models: [] });
   const [refresh, setRefresh] = useState(0);
   const [custom, setCustom] = useState(false);
   const toCustom = useRef(false);
-  const key = JSON.stringify([harness, provider, executablePath, workspace]);
+  const key = JSON.stringify([harness, account, provider, executablePath, workspace]);
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
     setCustom(false); setState(current => ({ status: 'loading', models: current.key === key ? current.models : [], key }));
-    const params = new URLSearchParams({ id: harness, ...(provider ? { provider } : {}), ...(executablePath ? { executablePath } : {}), ...(workspace ? { workspace } : {}), ...(refresh ? { refresh: '1' } : {}) });
+    const params = new URLSearchParams({ id: harness, ...(account ? { account } : {}), ...(provider ? { provider } : {}), ...(executablePath ? { executablePath } : {}), ...(workspace ? { workspace } : {}), ...(refresh ? { refresh: '1' } : {}) });
     api(`/api/harnesses/models?${params}`, { signal: controller.signal }).then(data => { if (active) setState({ ...data, key, status: 'ready' }); }).catch(error => { if (active) setState(current => ({ ...current, key, status: 'error', detail: error.message })); });
     return () => { active = false; controller.abort(); };
   }, [api, key, refresh]);

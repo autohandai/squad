@@ -31,7 +31,8 @@ function checkpoint(events) {
   return events.filter(event => ['tool_start', 'tool_end', 'tool_update', 'message_delta', 'message_end'].includes(event.type)).slice(-24).map(event => ({ type: event.type, ...(event.tool?.name ? { tool: event.tool.name } : event.toolName ? { tool: event.toolName } : {}), ...(typeof event.success === 'boolean' ? { success: event.success } : {}), ...(event.output || event.content || event.delta ? { text: String(event.output || event.content || event.delta).slice(-1600) } : {}) }));
 }
 
-export function createFallbackRouter({ stateDir, now = Date.now, cooldownMs = FALLBACK_COOLDOWN_MS, firstResponseMs = FIRST_RESPONSE_MS } = {}) {
+export function createFallbackRouter({ stateDir, now = Date.now, cooldownMs = FALLBACK_COOLDOWN_MS, firstResponseMs = FIRST_RESPONSE_MS, accountName = () => '' } = {}) {
+  const named = harness => { const name = harness.account ? accountName(harness.id, harness.account) : ''; return name ? `${harnessLabel(harness.id)} (${name})` : harnessLabel(harness.id); };
   const path = join(stateDir, 'model-routing-health.json');
   let writes = Promise.resolve();
   const read = async () => {
@@ -68,7 +69,7 @@ export function createFallbackRouter({ stateDir, now = Date.now, cooldownMs = FA
       let switched = false;
       const note = label => stream.send('sdk', { type: 'status', status: 'harness_fallback', label, timestamp: new Date(now()).toISOString() });
       for (let index=0;index<routes.length;index++) {
-        const route=routes[index], key=routeKey(route), label=harnessLabel(route.harness.id);
+        const route=routes[index], key=routeKey(route), label=named(route.harness);
         if (Number(health[key]?.blockedUntil) > now()) { attempts.push({ harness:route.harness.id,model:route.harness.model,status:'cooldown',until:health[key].blockedUntil }); continue; }
         if (signal?.aborted) throw new Error('chat stopped by the user');
         if (index>0) {
@@ -111,7 +112,7 @@ export function createFallbackRouter({ stateDir, now = Date.now, cooldownMs = FA
             if(!result.declined&&!result.goalReport&&!result.progress&&(!String(result.reply||'').trim()||/^(?:Autohand|Codex|Claude Code) returned no chat text\.?$/.test(String(result.reply||'').trim())))throw Object.assign(new Error('The coding engine did not return an answer.'),{code:'SQUAD_NO_RESPONSE'});
             attempts.push({harness:route.harness.id,model:result.effectiveModel?.model||route.harness.model,status:'completed'});
             await mutate(state=>{const member=state.members[memberId]||{routes:{}};delete member.routes[key];member.updatedAt=now();state.members[memberId]=member;});
-            return {...result,harness:route.harness.id,routing:{primary:{harness:primary.harness.id,model:primary.harness.model},used:{harness:route.harness.id,model:result.effectiveModel?.model||route.harness.model},fallback:switched,attempts}};
+            return {...result,harness:route.harness.id,routing:{primary:{harness:primary.harness.id,model:primary.harness.model},used:{harness:route.harness.id,model:result.effectiveModel?.model||route.harness.model,...(route.harness.account?{account:accountName(route.harness.id,route.harness.account)}:{})},fallback:switched,attempts}};
           } catch(original) {
             if(signal?.aborted)throw original;
             const error=noResponse?Object.assign(new Error('The coding engine did not respond.'),{code:'SQUAD_NO_RESPONSE'}):original;

@@ -21,9 +21,9 @@ export function modelRows(input = []) {
 }
 
 /** Read models without sending a prompt or granting file/terminal access. */
-export async function probeRpcModels(readiness, { cwd, acp = false, timeoutMs = PROBE_MS, signal } = {}) {
+export async function probeRpcModels(readiness, { cwd, acp = false, timeoutMs = PROBE_MS, signal, env = {} } = {}) {
   const child = spawn(readiness.executablePath, acp ? readiness.launchArgs || [] : ['app-server'], {
-    cwd, env: guiSafeEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    cwd, env: guiSafeEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(readiness.executablePath),
   });
   child.stderr.on('data', () => {});
@@ -66,7 +66,7 @@ export async function probeRpcModels(readiness, { cwd, acp = false, timeoutMs = 
   }
 }
 
-export async function probeClaudeModels(readiness, { cwd, timeoutMs = PROBE_MS, signal, queryFactory } = {}) {
+export async function probeClaudeModels(readiness, { cwd, timeoutMs = PROBE_MS, signal, queryFactory, env = {} } = {}) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, { once: true });
@@ -78,7 +78,7 @@ export async function probeClaudeModels(readiness, { cwd, timeoutMs = PROBE_MS, 
     // Keep streaming input open but empty: initialize models without a user
     // message, inference, MCP servers, tool grants or a persisted chat.
     const prompt = (async function* () { await new Promise(resolve => { release = resolve; }); })();
-    query = queryFn({ prompt, options: { cwd, pathToClaudeCodeExecutable: readiness.executablePath, abortController: controller, settingSources: ['user', 'project', 'local'], settings: { disableAllHooks: true }, tools: [], mcpServers: {}, strictMcpConfig: true, persistSession: false, env: guiSafeEnv(process.env) } });
+    query = queryFn({ prompt, options: { cwd, pathToClaudeCodeExecutable: readiness.executablePath, abortController: controller, settingSources: ['user', 'project', 'local'], settings: { disableAllHooks: true }, tools: [], mcpServers: {}, strictMcpConfig: true, persistSession: false, env: guiSafeEnv(env) } });
     const models = await Promise.race([query.supportedModels(), new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('Claude model discovery timed out.')); }, timeoutMs); })]);
     return { models: modelRows(models) };
   } finally {
@@ -104,12 +104,13 @@ export function createModelCatalog({ autohandHomeDir, readProviderSettings, cont
       const models = modelRows(providerCatalog?.models || providerCatalog || settings.providers[providerId].models || []);
       return { harness: assignment.id, provider: providerId, models, defaultModel: settings.providers[providerId].model || providerCatalog?.defaultModel || '', source: providerCatalog ? 'harness-catalog' : 'provider-catalog', modelSelection: true };
     }
-    const readiness = await detectHarness(assignment.id, { explicitPath: assignment.executablePath, refresh: input.refresh, context: contextFor(assignment.id) });
+    const context = contextFor(assignment.id, assignment.account);
+    const readiness = await detectHarness(assignment.id, { explicitPath: assignment.executablePath, refresh: input.refresh, context });
     if (readiness.status !== 'ready') return { harness: assignment.id, models: modelRows(readiness.models), defaultModel: readiness.defaults?.model || '', source: 'unavailable', detail: readiness.detail, modelSelection: !isAcpHarness(assignment) };
     let discovered;
     try {
-      if (assignment.id === 'codex') discovered = await probeRpcModels(readiness, { cwd, signal });
-      else if (assignment.id === 'claude') discovered = await probeClaudeModels(readiness, { cwd, signal });
+      if (assignment.id === 'codex') discovered = await probeRpcModels(readiness, { cwd, signal, env: context.env });
+      else if (assignment.id === 'claude') discovered = await probeClaudeModels(readiness, { cwd, signal, env: context.env });
       else if (readiness.fetchOnUse && !readiness.installed) return { harness: assignment.id, models: [], source: 'unavailable', detail: 'Start this engine once to prepare it before loading its models.', modelSelection: false };
       else discovered = await probeRpcModels(readiness, { cwd, acp: true, signal });
       return { harness: assignment.id, ...discovered, defaultModel: discovered.defaultModel || readiness.defaults?.model || '', source: 'engine', modelSelection: discovered.modelSelection !== false };
@@ -121,7 +122,7 @@ export function createModelCatalog({ autohandHomeDir, readProviderSettings, cont
   }
   return {
     async get(input = {}, { signal } = {}) {
-      const key = JSON.stringify([input.id || 'autohand', input.executablePath || '', input.provider || '', input.workspace || defaultWorkspace()]);
+      const key = JSON.stringify([input.id || 'autohand', input.executablePath || '', input.account || '', input.provider || '', input.workspace || defaultWorkspace()]);
       const saved = cache.get(key);
       if (!input.refresh && saved && Date.now() - saved.at < TTL) return saved.data;
       if (pending.has(key)) return pending.get(key);

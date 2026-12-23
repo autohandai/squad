@@ -95,7 +95,7 @@ export async function runBlueprintObservation({cliPath,configPath,envVars={},mod
   });
 }
 
-export function createProjectObserverReview({prepareAutohandRuntime,readiness=assertHarnessReady,timeoutMs=90_000,execCommand=exec,runHarness=runExternalHarness,spawnProcess=spawnOwnedEngine,planMode=true}={}){
+export function createProjectObserverReview({prepareAutohandRuntime,readiness=assertHarnessReady,contextFor=()=>({}),timeoutMs=90_000,execCommand=exec,runHarness=runExternalHarness,spawnProcess=spawnOwnedEngine,planMode=true}={}){
   // A caller with its own answer-only request (Dreaming, ADR-0293) passes its envelope.
   return async({member,workspace,observation,prompt,envelope,signal})=>{
     const assignment=harnessAssignmentFromAgent(member);
@@ -109,11 +109,13 @@ export function createProjectObserverReview({prepareAutohandRuntime,readiness=as
         await requireFlags(runtime.cliPath,['--answer-only','--client-context','--restricted'],{execCommand});
         return await runBlueprintObservation({...runtime,workspace:scratch,envelope:envelope||blueprintObservationEnvelope(member,observation),signal,timeoutMs,spawnProcess});
       }
-      const ready=await readiness(assignment);const executable=ready.executablePath;
+      // A member on an extra account is reviewed on that account, never on the default one (ADR-0348).
+      const context=assignment.account?contextFor(assignment.id,assignment.account):{};const accountEnv=context.env||{};
+      const ready=await readiness(assignment,{context});const executable=ready.executablePath;
       let args;
       if(assignment.id==='codex'){
         // These are exec-specific flags; verify the actual selected binary.
-        const help=await execCommand(executable,['exec','--help'],{timeout:8000,maxBuffer:160*1024,env:guiSafeEnv()});
+        const help=await execCommand(executable,['exec','--help'],{timeout:8000,maxBuffer:160*1024,env:guiSafeEnv(accountEnv)});
         for(const flag of ['--sandbox','--ephemeral','--ignore-user-config','read-only'])if(!String(help.stdout||'').includes(flag))throw unsupportedObserver(`Codex cannot safely observe projects without ${flag}.`);
         args=['exec','--json','--skip-git-repo-check','--color','never','--sandbox','read-only','--ephemeral','--ignore-user-config','-c','approval_policy="never"','-c','mcp_servers={}','-C',scratch];
         if(assignment.model)args.push('-m',assignment.model);
@@ -124,7 +126,7 @@ export function createProjectObserverReview({prepareAutohandRuntime,readiness=as
         if(assignment.model)args.push('--model',assignment.model);
       }else throw unsupportedObserver('This selected harness has no verified read-only project observation mode.');
       if(signal?.aborted)throw new Error('Project observation stopped.');
-      const output=await runHarness({adapter:getAdapter(assignment),executable,args,cwd:scratch,env:{AUTOHAND_SQUAD_MEMBER:member.id,AUTOHAND_SQUAD_OBSERVATION:'1'},timeoutMs,signal,terminate,onEvent:()=>{},harnessVersion:ready.version,models:ready.models||[]});
+      const output=await runHarness({adapter:getAdapter(assignment),executable,args,cwd:scratch,env:{...accountEnv,AUTOHAND_SQUAD_MEMBER:member.id,AUTOHAND_SQUAD_OBSERVATION:'1'},timeoutMs,signal,terminate,onEvent:()=>{},harnessVersion:ready.version,models:ready.models||[]});
       if(output.error)throw new Error(String(output.error));
       if(assignment.id==='claude'&&output.events.some(event=>event.type==='tool_start'))throw unsupportedObserver('The Claude observation runtime produced a tool call despite tools being disabled.');
       const reply=[...output.events].reverse().find(event=>event.type==='message_end'&&event.content)?.content;

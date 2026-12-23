@@ -10,6 +10,14 @@ list to the section for that version.
 
 ## [Unreleased]
 
+### Added
+
+- Sign in to **Claude Code** or **Codex** more than once, for example with a work and a personal account. Add accounts in **Settings → Agent accounts**, then choose one under **Runs with** on a member. The same engine on another account can also be a fallback for when the first reaches its limit.
+
+### Fixed
+
+- **Sign in** under Runs with works again for Claude Code and Codex.
+
 ## [0.1.28] - 2026-12-23
 
 ### Added

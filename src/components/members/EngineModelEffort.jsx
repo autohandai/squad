@@ -20,6 +20,7 @@ export function EngineModelEffort({ api, harness, provider = "", workspace = "",
           compact
           api={api}
           harness={harness.id}
+          account={harness.account || ""}
           executablePath={harness.executablePath}
           provider={provider}
           workspace={workspace}

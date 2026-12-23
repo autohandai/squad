@@ -29,20 +29,25 @@ export const setup = {
   docs: "https://docs.anthropic.com/en/docs/claude-code/cli-reference",
 };
 
-function claudeHome() {
-  return process.env.CLAUDE_CONFIG_DIR || join(homeDir, ".claude");
+// `env` is what an extra account adds (ADR-0348); a variable it sets to
+// undefined is one that account must not inherit.
+function claudeHome(env = {}) {
+  return env.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || join(homeDir, ".claude");
 }
 
-function looksSignedIn() {
+function looksSignedIn({ account = "", env = {} } = {}) {
+  // Every probe leaves a .claude.json in a new account folder, so only the
+  // CLI's own answer says whether an extra account is signed in.
+  if (account) return true;
   if (process.env.ANTHROPIC_API_KEY) return true;
-  const home = claudeHome();
+  const home = claudeHome(env);
   // Claude Code keeps OAuth in the keychain on macOS and in .credentials.json
   // elsewhere; either a credentials file or an existing config indicates a
   // completed first run. We never read the secret itself.
   return fileExists(join(home, ".credentials.json")) || fileExists(join(homeDir, ".claude.json"));
 }
 
-export async function detect({ explicitPath = "" } = {}) {
+export async function detect({ explicitPath = "", context = {} } = {}) {
   const executable = findExecutable(executableName, { explicitPath });
   if (!executable) {
     return {
@@ -75,7 +80,7 @@ export async function detect({ explicitPath = "" } = {}) {
       setup: "claude update",
     };
   }
-  if (!looksSignedIn()) {
+  if (!looksSignedIn(context)) {
     return {
       status: "setup-required",
       version,
@@ -86,9 +91,10 @@ export async function detect({ explicitPath = "" } = {}) {
       signIn: { label: "Sign in with your Claude account", alternative: "or set ANTHROPIC_API_KEY" },
     };
   }
-  const account = claudeAccount(executable);
-  const options = claudeOptions(executable);
-  if (account.checked && !account.signedIn) {
+  const account = claudeAccount(executable, context);
+  const options = claudeOptions(executable, context.env);
+  // An extra account whose status cannot be read is not assumed to be signed in.
+  if (!account.signedIn && (account.checked || context.account)) {
     return {
       status: "setup-required",
       version,
@@ -96,7 +102,7 @@ export async function detect({ explicitPath = "" } = {}) {
       executablePath: executable,
       detail: "Claude Code is installed but not signed in.",
       setup: "claude auth login",
-      signIn: { label: "Sign in with your Claude account", alternative: "or set ANTHROPIC_API_KEY" },
+      signIn: { label: "Sign in with your Claude account", alternative: context.account ? "" : "or set ANTHROPIC_API_KEY" },
     };
   }
   return {
@@ -120,15 +126,15 @@ export async function detect({ explicitPath = "" } = {}) {
  * in the `--model` paragraph, plus the models Claude Code itself cached in
  * ~/.claude.json and the default model from ~/.claude/settings.json.
  */
-function claudeOptions(executable) {
+function claudeOptions(executable, env) {
   const help = probe(executable, ["--help"], { timeoutMs: 10000 });
   const parsed = parseClaudeHelp(help.ok ? help.stdout : "");
-  const home = claudeHome();
+  const home = claudeHome(env);
   let defaultModel = String(process.env.ANTHROPIC_MODEL || "");
   try { if (!defaultModel) defaultModel = String(JSON.parse(readFileSync(join(home, "settings.json"), "utf8")).model || ""); } catch {}
   const models = parsed.modelAliases.map((alias) => ({ id: alias, label: alias.charAt(0).toUpperCase() + alias.slice(1), detail: `latest ${alias}` }));
   try {
-    const cache = JSON.parse(readFileSync(join(homeDir, ".claude.json"), "utf8")).additionalModelOptionsCache;
+    const cache = JSON.parse(readFileSync(env?.CLAUDE_CONFIG_DIR ? join(home, ".claude.json") : join(homeDir, ".claude.json"), "utf8")).additionalModelOptionsCache;
     for (const item of Array.isArray(cache) ? cache : []) {
       const value = String(item?.value || "").trim();
       if (value && !models.some((model) => model.id === value)) models.push({ id: value, label: `${String(item.label || value)}${/\[1m\]$/.test(value) ? " (1M context)" : ""}`, detail: String(item.description || "") });
@@ -150,8 +156,8 @@ function claudeOptions(executable) {
  * from writing its plan to ~/.claude/plans. Only that subfolder is added;
  * ~/.claude itself holds credentials and settings.
  */
-export function engineDirs() {
-  const plans = join(claudeHome(), "plans");
+export function engineDirs(env) {
+  const plans = join(claudeHome(env), "plans");
   try { mkdirSync(plans, { recursive: true }); } catch {}
   return [plans];
 }
@@ -174,10 +180,15 @@ export function parseClaudeHelp(text) {
 // `claude auth status` prints JSON (loggedIn, authMethod, email, subscriptionType)
 // without the credential. Older builds lack the command; then we keep the
 // file-based detection above.
-function claudeAccount(executable) {
-  const result = probe(executable, ["auth", "status"], { timeoutMs: 10000 });
+function claudeAccount(executable, context = {}) {
+  const result = probe(executable, ["auth", "status"], { timeoutMs: 10000, env: context.env });
+  return parseAccountStatus(result) || { checked: false, signedIn: !context.account && looksSignedIn(), method: "", email: "", subscription: "", label: "" };
+}
+
+/** Pure: what `claude auth status` said, or null when it was not JSON. */
+export function parseAccountStatus({ stdout = "" } = {}) {
   try {
-    const parsed = JSON.parse(String(result.stdout || "").trim());
+    const parsed = JSON.parse(String(stdout || "").trim());
     return {
       checked: true,
       signedIn: parsed.loggedIn === true,
@@ -186,9 +197,7 @@ function claudeAccount(executable) {
       subscription: parsed.subscriptionType || "",
       label: parsed.email || parsed.authMethod || "",
     };
-  } catch {
-    return { checked: false, signedIn: looksSignedIn(), method: "", email: "", subscription: "", label: "" };
-  }
+  } catch { return null; }
 }
 
 // Access (ADR-0114): an explicit choice from the composer or the member's

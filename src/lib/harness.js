@@ -173,15 +173,27 @@ export function effortLevelsFor(harnessId, readiness, model = "") {
   return effortChoices(readiness);
 }
 
+// Engines that can hold more than one sign-in (ADR-0348). "" is the person's own.
+export const ACCOUNT_ENGINES = Object.freeze(["claude", "codex"]);
+
+export function normalizeAccountId(value) {
+  const id = String(value || "").trim();
+  return /^[a-f0-9]{16}$/.test(id) ? id : "";
+}
+
 export function normalizeHarnessAssignment(input) {
   const source = input && typeof input === "object" ? input : typeof input === "string" ? { id: input } : {};
+  const id = normalizeHarnessId(source.id || source.harnessId);
+  const account = normalizeAccountId(source.account);
   return {
     schemaVersion: HARNESS_SCHEMA_VERSION,
-    id: normalizeHarnessId(source.id || source.harnessId),
+    id,
     executablePath: String(source.executablePath || "").trim(),
     model: String(source.model || "").trim().slice(0, 200),
     effort: normalizeEffort(source.effort),
     access: normalizeAccess(source.access),
+    // Only when set, so an assignment saved before accounts keeps its shape.
+    ...(ACCOUNT_ENGINES.includes(id) && account ? { account } : {}),
   };
 }
 
@@ -231,9 +243,19 @@ export function readinessTone(status) {
   }
 }
 
-export function readinessFor(harnesses, id) {
+export function readinessFor(harnesses, id, account = "") {
   const normalized = normalizeHarnessId(id);
-  return (Array.isArray(harnesses) ? harnesses : []).find((item) => item?.id === normalized) || null;
+  const engine = (Array.isArray(harnesses) ? harnesses : []).find((item) => item?.id === normalized) || null;
+  if (!engine || !account) return engine;
+  // An account answers for itself: the default sign-in says nothing about it.
+  const own = (Array.isArray(engine.accounts) ? engine.accounts : []).find((item) => item.accountId === account);
+  return own ? { ...engine, ...own } : { ...engine, status: "setup-required", detail: "This account is no longer on this computer.", setup: "", account: null, missingAccount: true };
+}
+
+/** "Claude Code", or "Claude Code (Work)" on an extra account. */
+export function assignmentLabel(assignment, harnesses = []) {
+  const name = assignment?.account ? readinessFor(harnesses, assignment.id, assignment.account)?.accountName : "";
+  return name ? `${harnessLabel(assignment.id)} (${name})` : harnessLabel(assignment?.id);
 }
 
 export function harnessBlocksLaunch(readiness) {
@@ -283,17 +305,25 @@ export function harnessNeedsSignIn(readiness) {
   return Boolean(readiness) && readiness.status === "setup-required";
 }
 
+// Claude Code and Codex sign in per account ("default" is the person's own);
+// every other engine keeps the one flow it always had (ADR-0348).
+function loginPath(id, account) {
+  const engine = normalizeHarnessId(id);
+  return ACCOUNT_ENGINES.includes(engine) ? `/api/engine-accounts/${engine}/${normalizeAccountId(account) || "default"}/sign-in` : "";
+}
+
 /** Start the vendor's browser sign-in flow through the bridge. */
-export async function startHarnessLogin(api, id) {
-  return api("/api/harnesses/login", { method: "POST", body: JSON.stringify({ id: normalizeHarnessId(id) }) });
+export async function startHarnessLogin(api, id, account = "") {
+  const path = loginPath(id, account);
+  return path ? api(path, { method: "POST", body: "{}" }) : api("/api/harnesses/login", { method: "POST", body: JSON.stringify({ id: normalizeHarnessId(id) }) });
 }
 
-export async function harnessLoginStatus(api, id) {
-  return api(`/api/harnesses/login?id=${encodeURIComponent(normalizeHarnessId(id))}`);
+export async function harnessLoginStatus(api, id, account = "") {
+  return api(loginPath(id, account) || `/api/harnesses/login?id=${encodeURIComponent(normalizeHarnessId(id))}`);
 }
 
-export async function cancelHarnessLogin(api, id) {
-  return api(`/api/harnesses/login?id=${encodeURIComponent(normalizeHarnessId(id))}`, { method: "DELETE" });
+export async function cancelHarnessLogin(api, id, account = "") {
+  return api(loginPath(id, account) || `/api/harnesses/login?id=${encodeURIComponent(normalizeHarnessId(id))}`, { method: "DELETE" });
 }
 
 // The model a member's chat names (ADR-0125). For Claude Code, Codex and

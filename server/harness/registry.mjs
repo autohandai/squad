@@ -11,6 +11,7 @@ import * as acp from "./acp.mjs";
 import { listAcpAgents } from "../acp/registry.mjs";
 import { compareVersions, guiSafeEnv } from "./discovery.mjs";
 import { formatDuration } from "../../src/lib/duration.js";
+import { ACCOUNT_ENGINES, normalizeAccountId } from "../../src/lib/harness.js";
 import { attachmentLogReplacer, claudePromptInput } from "../attachments.mjs";
 
 export const DEFAULT_HARNESS_ID = "autohand";
@@ -72,13 +73,17 @@ export { ACCESS_IDS, normalizeAccess, normalizeEffort, resolveAccess } from "./a
 
 export function normalizeHarnessAssignment(input) {
   const source = input && typeof input === "object" ? input : typeof input === "string" ? { id: input } : {};
+  const id = normalizeHarnessId(source.id || source.harnessId);
+  const account = normalizeAccountId(source.account);
   return {
     schemaVersion: HARNESS_SCHEMA_VERSION,
-    id: normalizeHarnessId(source.id || source.harnessId),
+    id,
     executablePath: String(source.executablePath || "").trim(),
     model: String(source.model || "").trim().slice(0, 200),
     effort: normalizeEffort(source.effort),
     access: normalizeAccess(source.access),
+    // Only when set, so an assignment saved before accounts keeps its shape.
+    ...(ACCOUNT_ENGINES.includes(id) && account ? { account } : {}),
   };
 }
 
@@ -89,8 +94,8 @@ export function harnessAssignmentFromAgent(agent) {
 const readinessCache = new Map();
 const READINESS_TTL_MS = 5 * 60 * 1000;
 
-function cacheKey(id, explicitPath) {
-  return `${id}::${explicitPath || ""}`;
+function cacheKey(id, explicitPath, account) {
+  return `${id}::${explicitPath || ""}::${account || ""}`;
 }
 
 /**
@@ -100,12 +105,17 @@ function cacheKey(id, explicitPath) {
  */
 export async function detectHarness(id, { explicitPath = "", refresh = false, context = {} } = {}) {
   const adapter = getAdapter(id);
-  const key = cacheKey(adapter.id, explicitPath);
+  const key = cacheKey(adapter.id, explicitPath, context.account);
+  // Before the cache: an account removed a moment ago still has a "ready" entry
+  // there, and with no folder left the turn would run on the default sign-in.
+  if (context.missing) readinessCache.delete(key);
   const cached = readinessCache.get(key);
   if (!refresh && cached && Date.now() - cached.at < READINESS_TTL_MS) return cached.value;
   let readiness;
   try {
-    readiness = await adapter.detect({ explicitPath, context });
+    readiness = context.missing
+      ? { status: "setup-required", version: "", executable: "", detail: "This member uses an account that is no longer on this computer. Choose another account in Runs with.", setup: "", missingAccount: true }
+      : await adapter.detect({ explicitPath, context });
   } catch (error) {
     readiness = {
       status: "unsupported",
@@ -125,7 +135,7 @@ export async function detectHarness(id, { explicitPath = "", refresh = false, co
     checkedAt: new Date().toISOString(),
     ...readiness,
   };
-  readinessCache.set(key, { at: Date.now(), value });
+  if (!context.missing) readinessCache.set(key, { at: Date.now(), value });
   return value;
 }
 
@@ -190,6 +200,11 @@ async function readJson(path) {
 
 export function sessionStorePath(agentHome) {
   return join(agentHome, "harness-sessions.json");
+}
+
+/** Each account keeps its own conversations, so each has its own resume ids. */
+export function sessionHarnessKey(harnessId, account = "") {
+  return account ? `${harnessId}@${account}` : harnessId;
 }
 
 export async function readResumeId(agentHome, harnessId, workspace) {

@@ -218,6 +218,7 @@ jobs:
           AUTOHAND_CHECK_PRODUCTION: "1"
         run: |
           bun run check:harness-usage
+          bun run check:engine-accounts:browser
           bun run check:quick-chat-settings
           bun run check:quick-chat:browser
           bun run check:member-computer-use:browser

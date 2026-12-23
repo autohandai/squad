@@ -18,6 +18,9 @@ export const LOGIN_COMMANDS = {
   claude: { args: ["auth", "login"], label: "Sign in with your Claude account", opensBrowser: true },
 };
 
+// Work and personal accounts of one engine sign in separately (ADR-0348).
+const flowKey = (id, account) => (account ? `${id}@${account}` : id);
+
 export class HarnessLoginManager {
   constructor({ openUrl } = {}) {
     this.flows = new Map();
@@ -25,16 +28,18 @@ export class HarnessLoginManager {
   }
 
   /** Start (or return the running) login flow for a harness. */
-  start(id, { executable, args, env = {}, cwd, opensBrowser, provider = "" } = {}) {
+  start(id, { executable, args, env = {}, cwd, opensBrowser, provider = "", account = "" } = {}) {
+    const key = flowKey(id, account);
     const preset = LOGIN_COMMANDS[id];
     if (!preset) throw new Error(`No sign-in flow for harness "${id}".`);
     if (!executable) throw new Error(`The ${id} CLI is not installed, so it cannot sign in.`);
     const command = { ...preset, args: Array.isArray(args) && args.length ? args : preset.args, opensBrowser: opensBrowser ?? preset.opensBrowser };
-    const existing = this.flows.get(id);
+    const existing = this.flows.get(key);
     if (existing && existing.state === "running") return this.publicFlow(existing);
 
     const flow = {
       id,
+      account,
       state: "running",
       startedAt: new Date().toISOString(),
       finishedAt: null,
@@ -49,7 +54,7 @@ export class HarnessLoginManager {
       // signInUrlWithProvider in open-login.mjs.
       provider,
     };
-    this.flows.set(id, flow);
+    this.flows.set(key, flow);
 
     let child;
     try {
@@ -107,13 +112,13 @@ export class HarnessLoginManager {
     return this.publicFlow(flow);
   }
 
-  status(id) {
-    const flow = this.flows.get(id);
-    return flow ? this.publicFlow(flow) : { id, state: "idle" };
+  status(id, account = "") {
+    const flow = this.flows.get(flowKey(id, account));
+    return flow ? this.publicFlow(flow) : { id, account, state: "idle" };
   }
 
-  cancel(id) {
-    const flow = this.flows.get(id);
+  cancel(id, account = "") {
+    const flow = this.flows.get(flowKey(id, account));
     if (!flow || flow.state !== "running") return false;
     flow.state = "cancelled";
     flow.finishedAt = new Date().toISOString();
@@ -126,12 +131,13 @@ export class HarnessLoginManager {
   }
 
   cancelAll() {
-    for (const id of this.flows.keys()) this.cancel(id);
+    for (const flow of this.flows.values()) this.cancel(flow.id, flow.account);
   }
 
   publicFlow(flow) {
     return {
       id: flow.id,
+      account: flow.account,
       state: flow.state,
       label: LOGIN_COMMANDS[flow.id]?.label || "Sign in",
       startedAt: flow.startedAt,
