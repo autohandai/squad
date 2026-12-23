@@ -43,7 +43,7 @@ function portableConversation(value) {
 // comes back with its URL off until the person makes a new one.
 function withoutWebhookSecret(routine) {
   if (!routine?.webhook) return routine;
-  const { token: _secret, ...webhook } = routine.webhook;
+  const { token: _secret, signingSecret: _signing, public: _public, seen: _seen, ...webhook } = routine.webhook;
   return { ...routine, webhook: { ...webhook, token: '' } };
 }
 

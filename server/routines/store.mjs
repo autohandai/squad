@@ -8,7 +8,8 @@
 //   routine   { id, memberId, title, instructions, workspace, model, enabled,
 //               trigger: schedule|webhook, schedule, webhook, maxRunMinutes,
 //               source: editor|chat, proposalId, nextAt, lastRunAt, runs, createdAt, updatedAt }
-//   webhook   { token, createdAt, rotatedAt, revokedAt, lastCalledAt, calls } (ADR-0254;
+//   webhook   { token, createdAt, rotatedAt, revokedAt, lastCalledAt, calls, source, events,
+//               contains, signingSecret, public, seen } (ADR-0254, ADR-0349;
 //               bridge-owned, never taken from a client)
 //   run       { id, routineId, trigger: schedule|manual|webhook, scheduledFor, queuedAt, startedAt,
 //               finishedAt, status, dispatch: bridge|app|"", memberRunId, reason, preview, note,

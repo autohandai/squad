@@ -52,10 +52,15 @@ import {
   validateSchedule,
   wallClockNow,
 } from "../routines/schedule.mjs";
+import { createPublicHooks, mintPublicHook } from "../routines/public-hooks.mjs";
+import { parseSourceBody, readSourceEvent, signatureValid, sourceSettings } from "../routines/sources.mjs";
+import { describeWebhook } from "../../src/lib/webhook-sources.js";
 import {
+  SIGNED_MAX_BODY_BYTES,
   WEBHOOK_MAX_BODY_BYTES,
   createWebhookLimiter,
   issueWebhook,
+  mintWebhookToken,
   parseWebhookPath,
   publicWebhook,
   revokeWebhook,
@@ -74,6 +79,10 @@ let bridgeContext = null;
 let listening = false;
 let unregisterTick = null;
 const webhookLimiter = createWebhookLimiter();
+let publicHooks = null;
+// Runs being started: two calls a moment apart must not both pass the check below.
+const startingWebhooks = new Set();
+const webhookBusy = (routine) => startingWebhooks.has(routine.id) || Boolean(activeRun(routine));
 
 // The person's zone is this computer's: a routine saved without one (the
 // MCP tools, a hand-written request) runs at the person's wall clock, not UTC.
@@ -113,6 +122,7 @@ async function ensureStore(ctx) {
 }
 
 function changed(ctx) {
+  publicHooks?.sync();
   ctx.emit("routines.changed", {});
 }
 
@@ -213,7 +223,7 @@ function publicRoutine(routine, known, now = schedulerNow()) {
   const hooked = offClock(routine);
   return {
     ...routine,
-    description: isEmailTriggered(routine) ? `When an email arrives at ${routine.mailAddress}` : hooked ? "When its webhook is called" : describeSchedule(routine.schedule),
+    description: isEmailTriggered(routine) ? `When an email arrives at ${routine.mailAddress}` : hooked ? describeWebhook(routine.webhook) : describeSchedule(routine.schedule),
     problems: hooked ? [] : validateSchedule(routine.schedule),
     needsApp: !canRunOnBridge(routine, known),
     next: hooked ? [] : nextOccurrences(routine.schedule, now, 3).map((date) => date.toISOString()),
@@ -683,6 +693,11 @@ export async function init(ctx) {
     ctx.events.on("run.finished", (event) => { void onMemberRunFinished(bridgeContext, event).catch(error => log(bridgeContext, bridgeContext.SEVERITY.ERROR, `automation result could not be delivered: ${error.message}`)); });
     listening = true;
   }
+  publicHooks ||= createPublicHooks(ctx, {
+    held: () => store.routines().filter((routine) => isWebhook(routine) && routine.webhook?.public).map((routine) => ({ ...routine.webhook.public, kind: routine.webhook.source })),
+    deliver: (event) => deliverPublicEvent(bridgeContext, event),
+  });
+  publicHooks.sync();
   if (unregisterTick) unregisterTick();
   unregisterTick = registerTickParticipant((tickCtx, window) => tickRoutines(tickCtx, window));
   try {
@@ -737,6 +752,108 @@ function scheduleProblems(routine) {
   return offClock(routine) ? [] : validateSchedule(routine.schedule).map((field) => `schedule.${field}`);
 }
 
+async function startWebhookRun(ctx, routine, payload, now, key = "") {
+  const nowIso = now.toISOString();
+  const seen = key ? [...routine.webhook.seen, key] : routine.webhook.seen;
+  // Counted, and the delivery remembered, before the first wait: a second
+  // copy arriving meanwhile must not start another run.
+  const touched = store.replaceRoutine({ ...routine, webhook: { ...routine.webhook, lastCalledAt: nowIso, calls: (routine.webhook.calls || 0) + 1, seen } });
+  startingWebhooks.add(routine.id);
+  let started;
+  try {
+    started = await startRoutineRun(ctx, touched, { trigger: "webhook", scheduledFor: now, now, known: await knownMembers(ctx), payload });
+    store.replaceRoutine({ ...started, updatedAt: nowIso });
+  } finally { startingWebhooks.delete(routine.id); }
+  await store.save();
+  changed(ctx);
+  const run = started.runs[0];
+  log(ctx, ctx.SEVERITY.INFO, `routine ${routine.title} triggered by webhook`, runAttributes(routine, run, { "event.name": "routine.webhook.accepted" }));
+  return run;
+}
+
+/**
+ * One GitHub or Slack call (ADR-0349), from this computer's own URL or
+ * collected from the public one. `refused` never starts a run and is not worth
+ * keeping; `wait` may be tried again.
+ */
+async function receiveSigned(ctx, routine, { headers, raw, receivedAt, now }) {
+  const { source, signingSecret: secret, seen } = routine.webhook;
+  if (!signatureValid({ source, secret, headers, raw, receivedAt })) {
+    log(ctx, ctx.SEVERITY.WARN, `routine ${routine.title} webhook refused: the signature does not match`, runAttributes(routine, null, { "event.name": "routine.webhook.unsigned" }));
+    return { refused: secret ? "the signature does not match this automation's signing secret" : "this automation has no signing secret yet", status: 401 };
+  }
+  let body;
+  try { body = parseSourceBody(raw, headers); } catch { return { refused: "the body is not valid JSON", status: 400 }; }
+  if (source === "slack" && body.type === "url_verification") return { challenge: String(body.challenge || "").slice(0, 500) };
+  const found = readSourceEvent(routine.webhook, body, headers);
+  if (!found) return { ignored: "this automation does not listen to this event" };
+  if (found.key && seen.includes(found.key)) return { ignored: "this delivery was already received" };
+  if (!routine.enabled) return { refused: "this automation is paused", status: 409 };
+  if (webhookBusy(routine)) return { wait: "the previous run is still active", status: 409 };
+  const limit = webhookLimiter.take(routine.id, now.getTime());
+  if (!limit.allowed) return { wait: `too many calls; try again in ${limit.retryAfterSeconds} s`, status: 429, retryAfter: limit.retryAfterSeconds };
+  return { run: await startWebhookRun(ctx, routine, webhookPayloadText(found.details), now, found.key) };
+}
+
+async function readRaw(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    // Keep draining, so the refusal reaches the caller.
+    if (size <= limit) chunks.push(chunk);
+  }
+  return size > limit ? null : Buffer.concat(chunks).toString("utf8");
+}
+
+async function handleSignedCall(req, res, ctx, routine, now) {
+  const raw = await readRaw(req, SIGNED_MAX_BODY_BYTES);
+  if (raw === null) return fail(ctx, res, 413, `the body is larger than ${SIGNED_MAX_BODY_BYTES / 1024} KB`);
+  const result = await receiveSigned(ctx, store.routine(routine.id) || routine, { headers: req.headers, raw, receivedAt: Date.now(), now });
+  if (result.challenge !== undefined) { ctx.json(res, 200, { challenge: result.challenge }); return true; }
+  if (result.ignored) return ok(ctx, res, 202, { ignored: result.ignored });
+  if (result.run) return ok(ctx, res, 202, { runId: result.run.id, status: result.run.status, dispatch: result.run.dispatch });
+  if (result.retryAfter) res.setHeader?.("retry-after", String(result.retryAfter));
+  return fail(ctx, res, result.status, result.refused || result.wait);
+}
+
+/** One event collected from Squad API. A paused automation drops it, as its own URL would. */
+async function deliverPublicEvent(ctx, event) {
+  const routine = store.routines().find((item) => isWebhook(item) && item.webhook?.public?.id === event.hookId);
+  if (!routine) return "done";
+  const now = schedulerNow();
+  if (routine.webhook.source !== "webhook") return (await receiveSigned(ctx, routine, { headers: event.headers || {}, raw: event.body, receivedAt: Date.parse(event.receivedAt), now })).wait ? "wait" : "done";
+  const key = `hook:${event.id}`;
+  if (!routine.enabled || routine.webhook.seen.includes(key)) return "done";
+  let body = {};
+  try { body = event.body.trim() ? JSON.parse(event.body) : {}; } catch { body = { text: event.body }; }
+  if (webhookBusy(routine) || !webhookLimiter.take(routine.id, now.getTime()).allowed) return "wait";
+  await startWebhookRun(ctx, routine, webhookPayloadText(body), now, key);
+  return "done";
+}
+
+/** PATCH /api/routines/:id/webhook { source, events, contains, signingSecret, public }. */
+async function changeWebhookSource(ctx, res, routine, body, now) {
+  if (!routine.webhook?.token) return fail(ctx, res, 409, "make a new URL first");
+  const settings = sourceSettings(body || {}, routine.webhook);
+  const switched = settings.source !== routine.webhook.source;
+  let { signingSecret, public: hook } = routine.webhook;
+  // Squad chooses GitHub's secret for the person to paste there; Slack chooses its own.
+  if (switched) signingSecret = settings.source === "github" ? mintWebhookToken() : "";
+  if (settings.source === "slack" && typeof body?.signingSecret === "string") signingSecret = body.signingSecret.trim();
+  if (body?.public === true && !hook) hook = mintPublicHook();
+  if (body?.public === false) hook = null;
+  if (hook && (switched || hook !== routine.webhook.public)) await publicHooks.register({ ...hook, kind: settings.source });
+  // Registering waited on the network; keep what happened to the routine since.
+  const current = store.routine(routine.id);
+  if (!isWebhook(current) || current.webhook?.token !== routine.webhook.token) return fail(ctx, res, 409, "this automation changed meanwhile; try again");
+  const saved = store.replaceRoutine({ ...current, webhook: { ...current.webhook, ...settings, signingSecret, public: hook }, updatedAt: now.toISOString() });
+  await store.save();
+  changed(ctx);
+  log(ctx, ctx.SEVERITY.INFO, `routine ${saved.title} webhook listens to ${settings.source}`, runAttributes(saved, null, { "event.name": "routine.webhook.updated", "autohand.routine.public": Boolean(hook) }));
+  return ok(ctx, res, 200, publicRoutine(saved, await knownMembers(ctx), now));
+}
+
 /**
  * POST /api/routines/hooks/<id>/<token> (ADR-0254). The broker lets this one
  * path through without the app's ownership header because the token is the
@@ -756,6 +873,7 @@ async function handleWebhookCall(req, res, url, ctx, now) {
     log(ctx, ctx.SEVERITY.WARN, "routine webhook rejected: unknown routine or token", { "event.name": "routine.webhook.rejected", "http.response.status_code": 404 });
     return fail(ctx, res, 404, "not found");
   }
+  if (routine.webhook.source !== "webhook") return handleSignedCall(req, res, ctx, routine, now);
   const type = String(req.headers?.["content-type"] || "");
   if (type && !/^application\/(?:[\w.+-]+\+)?json\b/i.test(type)) return fail(ctx, res, 415, "send a JSON body (content-type: application/json)");
   let body;
@@ -766,7 +884,7 @@ async function handleWebhookCall(req, res, url, ctx, now) {
     return fail(ctx, res, 400, "the body is not valid JSON");
   }
   if (!routine.enabled) return fail(ctx, res, 409, "this automation is paused");
-  if (activeRun(routine)) {
+  if (webhookBusy(routine)) {
     log(ctx, ctx.SEVERITY.INFO, `routine ${routine.title} webhook skipped: previous run still active`, runAttributes(routine, activeRun(routine), { "event.name": "routine.webhook.skipped" }));
     return fail(ctx, res, 409, "the previous run is still active");
   }
@@ -776,15 +894,7 @@ async function handleWebhookCall(req, res, url, ctx, now) {
     log(ctx, ctx.SEVERITY.WARN, `routine ${routine.title} webhook rate limited`, runAttributes(routine, null, { "event.name": "routine.webhook.limited" }));
     return fail(ctx, res, 429, `too many calls; try again in ${limit.retryAfterSeconds} s`);
   }
-  const known = await knownMembers(ctx);
-  const nowIso = now.toISOString();
-  const touched = { ...routine, webhook: { ...routine.webhook, lastCalledAt: nowIso, calls: (routine.webhook?.calls || 0) + 1 } };
-  const started = await startRoutineRun(ctx, touched, { trigger: "webhook", scheduledFor: now, now, known, payload: webhookPayloadText(body) });
-  store.replaceRoutine({ ...started, updatedAt: nowIso });
-  await store.save();
-  changed(ctx);
-  const run = started.runs[0];
-  log(ctx, ctx.SEVERITY.INFO, `routine ${routine.title} triggered by webhook`, runAttributes(routine, run, { "event.name": "routine.webhook.accepted" }));
+  const run = await startWebhookRun(ctx, routine, webhookPayloadText(body), now);
   return ok(ctx, res, 202, { runId: run.id, status: run.status, dispatch: run.dispatch });
 }
 
@@ -926,14 +1036,27 @@ export async function handle(req, res, url, ctx) {
 
   // POST /api/routines/:id/webhook/rotate — a new secret URL; the old one stops at once.
   // DELETE /api/routines/:id/webhook — revoke: no URL works until the next rotate.
+  // GET /api/routines/:id/webhook — the same record plus GitHub's secret, for the person to copy.
   match = path.match(ROUTINE_WEBHOOK);
+  if (match && !match[2] && (req.method === "PATCH" || req.method === "GET")) {
+    const routine = store.routine(decode(match[1]));
+    if (!routine) return fail(ctx, res, 404, "routine not found");
+    if (!isWebhook(routine)) return fail(ctx, res, 409, "this automation is not triggered by a webhook");
+    if (req.method === "GET") return ok(ctx, res, 200, { ...publicWebhook(routine, ctx.ownedBrokerOrigin || ""), signingSecret: routine.webhook?.source === "github" ? routine.webhook.signingSecret : "" });
+    try { return await changeWebhookSource(ctx, res, routine, await ctx.readBody(req), now); }
+    catch (error) { return fail(ctx, res, error.status || 500, error.message); }
+  }
   if (match && ((req.method === "POST" && match[2] === "rotate") || (req.method === "DELETE" && !match[2]))) {
     const routine = store.routine(decode(match[1]));
     if (!routine) return fail(ctx, res, 404, "routine not found");
     if (!isWebhook(routine)) return fail(ctx, res, 409, "this automation is not triggered by a webhook");
     const nowIso = now.toISOString();
     const webhook = match[2] === "rotate" ? issueWebhook(routine.webhook, nowIso) : revokeWebhook(routine.webhook, nowIso);
-    const saved = store.replaceRoutine({ ...routine, webhook, updatedAt: nowIso });
+    if (webhook.public) {
+      try { await publicHooks.register({ ...webhook.public, kind: webhook.source }); }
+      catch (error) { return fail(ctx, res, error.status || 503, error.message); }
+    }
+    const saved = store.replaceRoutine({ ...(store.routine(routine.id) || routine), webhook, updatedAt: nowIso });
     webhookLimiter.forget(routine.id);
     await store.save();
     changed(ctx);

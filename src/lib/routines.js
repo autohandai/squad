@@ -7,6 +7,8 @@
 //   { kind: manual|once|weekdays|interval|monthly|yearly|cron, timeZone, time,
 //     date, days, everyMinutes, startDate, startTime, day, month, cron, maxRunMinutes }
 
+import { describeWebhook } from "./webhook-sources.js";
+
 export const ROUTINE_KINDS = [
   { id: "manual", label: "Manual only" },
   { id: "once", label: "Once" },
@@ -185,7 +187,7 @@ export function routinePayloadFromAutomation(automation, draft = automation?.rou
  * webhook is called", or the schedule kind without arithmetic.
  */
 export function automationTriggerWords(automation) {
-  if (automation?.triggerType === "webhook") return "When its webhook is called";
+  if (automation?.triggerType === "webhook") return describeWebhook(automation.webhook);
   if (automation?.triggerType === "email") return automation?.record?.description || "When an email arrives";
   if (automation?.record?.description) return automation.record.description;
   return scheduleKindLabel(scheduleFromDraft(automation?.routine));

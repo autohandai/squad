@@ -10,12 +10,17 @@
 // time does not depend on where they differ.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { mintPublicHook, publicHookUrl } from "./public-hooks.mjs";
+import { sourceSettings } from "./sources.mjs";
 
 export const WEBHOOK_PATH_PREFIX = "/api/routines/hooks/";
 export const WEBHOOK_MAX_BODY_BYTES = 64 * 1024;
+// A signed GitHub push is often larger than a hand-written call (ADR-0349).
+export const SIGNED_MAX_BODY_BYTES = 256 * 1024;
 export const WEBHOOK_PAYLOAD_CHARS = 8000;
 export const WEBHOOK_WINDOW_MS = 60_000;
 export const WEBHOOK_MAX_CALLS_PER_WINDOW = 10;
+const SEEN_KEPT = 50;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export function mintWebhookToken() {
@@ -53,13 +58,21 @@ export function normalizeWebhook(input) {
     revokedAt: token ? null : iso(input.revokedAt),
     lastCalledAt: iso(input.lastCalledAt),
     calls: Number.isInteger(input.calls) && input.calls >= 0 ? input.calls : 0,
+    // Where calls come from (ADR-0349). `seen` holds the last deliveries, so a
+    // service's retry never starts a second run.
+    ...sourceSettings(input, input),
+    signingSecret: String(input.signingSecret || "").trim().slice(0, 200),
+    public: token && /^[a-f0-9]{32}$/.test(String(input.public?.id || "")) && TOKEN_PATTERN.test(String(input.public?.secret || "")) ? { id: input.public.id, secret: input.public.secret } : null,
+    seen: (Array.isArray(input.seen) ? input.seen : []).filter((key) => typeof key === "string" && key).map((key) => key.slice(0, 300)).slice(-SEEN_KEPT),
   };
 }
 
 /** A fresh webhook record, or a rotated one keeping the call history. */
 export function issueWebhook(previous = null, now = new Date().toISOString()) {
-  const current = normalizeWebhook(previous);
+  const current = normalizeWebhook(previous || {});
   return {
+    ...current,
+    public: current?.public ? mintPublicHook(current.public) : null,
     token: mintWebhookToken(),
     createdAt: current?.createdAt || now,
     rotatedAt: current?.token || current?.revokedAt ? now : null,
@@ -70,8 +83,8 @@ export function issueWebhook(previous = null, now = new Date().toISOString()) {
 }
 
 export function revokeWebhook(previous, now = new Date().toISOString()) {
-  const current = normalizeWebhook(previous) || { createdAt: now, lastCalledAt: null, calls: 0 };
-  return { ...current, token: "", rotatedAt: current.rotatedAt || null, revokedAt: now };
+  const current = normalizeWebhook(previous || { createdAt: now });
+  return { ...current, token: "", public: null, rotatedAt: current.rotatedAt || null, revokedAt: now };
 }
 
 /** The path for a routine's current token, or "" when revoked. */
@@ -87,7 +100,7 @@ export function webhookPath(routine) {
  */
 export function publicWebhook(routine, origin = "") {
   if (routine?.trigger !== "webhook") return null;
-  const record = normalizeWebhook(routine.webhook) || { token: "", createdAt: null, rotatedAt: null, revokedAt: null, lastCalledAt: null, calls: 0 };
+  const record = normalizeWebhook(routine.webhook || {});
   const path = webhookPath(routine);
   return {
     active: Boolean(record.token),
@@ -98,7 +111,12 @@ export function publicWebhook(routine, origin = "") {
     revokedAt: record.revokedAt,
     lastCalledAt: record.lastCalledAt,
     calls: record.calls,
-    maxBodyBytes: WEBHOOK_MAX_BODY_BYTES,
+    source: record.source,
+    events: record.events,
+    contains: record.contains,
+    hasSecret: Boolean(record.signingSecret),
+    publicUrl: publicHookUrl(record.public),
+    maxBodyBytes: record.source === "webhook" ? WEBHOOK_MAX_BODY_BYTES : SIGNED_MAX_BODY_BYTES,
     maxCallsPerMinute: WEBHOOK_MAX_CALLS_PER_WINDOW,
   };
 }

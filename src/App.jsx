@@ -34,6 +34,7 @@ import { vaultNeedsYouRows } from "@/lib/vault";
 import { RoutineSchedule } from "@/components/members/RoutineSchedule";
 import { AutomationPlainEnglish } from "@/components/members/AutomationPlainEnglish";
 import { AutomationWebhook } from "@/components/members/AutomationWebhook";
+import { describeWebhook } from "@/lib/webhook-sources";
 import { AccountAvatar } from "@/components/account/AccountAvatar";
 import { LiquidGlassSetting } from "@/components/settings/LiquidGlassSetting";
 import { SendButton } from "@/components/chat/SendButton";
@@ -22587,9 +22588,13 @@ function AutomationDetailView({
   const [webhookNow, setWebhookNow] = useState(null);
   useEffect(() => { setWebhookNow(null); }, [routine?.webhook?.path, routine?.webhook?.active]);
   const webhook = webhookNow || routine?.webhook || null;
-  async function changeWebhook(method, suffix) {
-    const record = await api(`/api/routines/${encodeURIComponent(automation.routineId)}/webhook${suffix}`, { method, ...(method === "POST" ? { body: "{}" } : {}) });
+  async function changeWebhook(method, suffix, patch = {}) {
+    const record = await api(`/api/routines/${encodeURIComponent(automation.routineId)}/webhook${suffix}`, { method, ...(method === "DELETE" ? {} : { body: JSON.stringify(patch) }) });
     setWebhookNow(record?.webhook || null);
+  }
+
+  async function readWebhookSecret() {
+    return (await api(`/api/routines/${encodeURIComponent(automation.routineId)}/webhook`))?.signingSecret || "";
   }
 
   async function runNow() {
@@ -22685,6 +22690,8 @@ function AutomationDetailView({
                   memberName={agent.name}
                   onRotate={automation.routineId ? () => changeWebhook("POST", "/rotate") : undefined}
                   onRevoke={automation.routineId ? () => changeWebhook("DELETE", "") : undefined}
+                  onChange={automation.routineId ? (patch) => changeWebhook("PATCH", "", patch) : undefined}
+                  onReadSecret={readWebhookSecret}
                 />
               </div>
             ) : null}
@@ -22812,7 +22819,7 @@ function AutomationEditorRow({ label, hint, htmlFor, children, align = "start", 
 
 const AUTOMATION_TRIGGER_CHOICES = [
   { id: "schedule", label: "On a schedule" },
-  { id: "webhook", label: "When a webhook is called" },
+  { id: "webhook", label: "When GitHub, Slack or a webhook calls" },
 ];
 
 /**
@@ -22977,6 +22984,15 @@ function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, wo
     setWebhook(record?.webhook || null);
   }
 
+  async function changeWebhook(patch) {
+    const record = await api(`/api/routines/${encodeURIComponent(routineId)}/webhook`, { method: "PATCH", body: JSON.stringify(patch) });
+    setWebhook(record?.webhook || null);
+  }
+
+  async function readWebhookSecret() {
+    return (await api(`/api/routines/${encodeURIComponent(routineId)}/webhook`))?.signingSecret || "";
+  }
+
   async function revokeWebhook() {
     const record = await api(`/api/routines/${encodeURIComponent(routineId)}/webhook`, { method: "DELETE" });
     setWebhook(record?.webhook || null);
@@ -22986,7 +23002,7 @@ function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, wo
   const folderSelectValue = otherFolder ? "__other" : folderChoices.some((item) => item.path === normalizePath(draft.workspace)) ? normalizePath(draft.workspace) : "";
   const title = created ? "Your webhook is ready" : isNew ? "New automation" : "Edit automation";
   const description = created
-    ? `POST JSON to this URL to start “${created.name}”. ${memberName} gets the body as context.`
+    ? webhook?.source && webhook.source !== "webhook" ? `${describeWebhook(webhook)}. Each one starts “${created.name}” with ${memberName}.` : `POST JSON to this URL to start “${created.name}”. ${memberName} gets the body as context.`
     : isNew
       ? `${memberName} will run it with ${engine}, on this computer.`
       : `${memberName} runs it with ${engine}. Changes apply from the next run.`;
@@ -23013,7 +23029,7 @@ function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, wo
 
             {created ? (
               <div className="mt-5 border-t border-border/70 pt-4">
-                <AutomationWebhook webhook={webhook} memberName={memberName} onRotate={rotateWebhook} onRevoke={revokeWebhook} />
+                <AutomationWebhook webhook={webhook} memberName={memberName} onRotate={rotateWebhook} onRevoke={revokeWebhook} onChange={changeWebhook} onReadSecret={readWebhookSecret} />
               </div>
             ) : (
               <>
@@ -23037,7 +23053,7 @@ function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, wo
                         onClick={() => { setManual(true); setEditing(true); }}
                         data-testid="automation-manual"
                       >
-                        Or set it up yourself, including a webhook trigger
+                        Or set it up yourself, including GitHub, Slack and webhook triggers
                       </button>
                     ) : null}
                   </div>
@@ -23059,7 +23075,7 @@ function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, wo
                       <div className="grid gap-1 py-2.5 sm:grid-cols-[150px_minmax(0,1fr)] sm:gap-4">
                         <dt className="text-muted-foreground">When</dt>
                         <dd className="min-w-0 text-foreground" data-testid="automation-draft-when">
-                          {draft.triggerType === "webhook" ? "When its webhook is called" : summary.description || scheduleKindLabel(draftSchedule)}
+                          {draft.triggerType === "webhook" ? describeWebhook(webhook) : summary.description || scheduleKindLabel(draftSchedule)}
                           {draftSchedule ? <span className="text-muted-foreground"> · {draftSchedule.timeZone}</span> : null}
                           {summary.next ? <span className="block text-xs text-muted-foreground">Next: {summary.next}</span> : null}
                         </dd>
@@ -23105,13 +23121,13 @@ function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, wo
                       <RoutineSchedule value={draft.routine} onChange={(routine) => updateDraft({ routine })} preview={previewRoutine} />
                     ) : null}
                     {draft.triggerType === "webhook" ? (
-                      <AutomationEditorRow label="URL" hint="POST JSON to start it">
-                        <AutomationWebhook webhook={routineId ? webhook : null} memberName={memberName} onRotate={routineId ? rotateWebhook : undefined} onRevoke={routineId ? revokeWebhook : undefined} />
+                      <AutomationEditorRow label="Webhook" hint="What starts it">
+                        <AutomationWebhook webhook={routineId ? webhook : null} memberName={memberName} onRotate={routineId ? rotateWebhook : undefined} onRevoke={routineId ? revokeWebhook : undefined} onChange={routineId ? changeWebhook : undefined} onReadSecret={readWebhookSecret} />
                       </AutomationEditorRow>
                     ) : null}
                     {draft.triggerType === "event" ? (
                       <AutomationEditorRow label="Event" hint="Squad does not run these">
-                        <p className="text-sm text-muted-foreground">{draft.eventSource}: {String(draft.eventType || "").replaceAll("_", " ")}{draft.linkedRepository ? ` · ${draft.linkedRepository}` : ""}. Choose a schedule or a webhook to have it run.</p>
+                        <p className="text-sm text-muted-foreground">{draft.eventSource}: {String(draft.eventType || "").replaceAll("_", " ")}{draft.linkedRepository ? ` · ${draft.linkedRepository}` : ""}. Choose one of the other two to have it run.</p>
                       </AutomationEditorRow>
                     ) : null}
                     <AutomationEditorRow label="Runs in" hint={`${memberName}'s folder`}>

@@ -28,7 +28,7 @@ export function checkSwitch(name, env = process.env) {
   return value && isolated(env) ? value : "";
 }
 
-/** Whether `kind` (observer, scheduler, agenda, mail) may run by itself. */
+/** Whether `kind` (observer, scheduler, agenda, mail, hooks) may run by itself. */
 export function backgroundWorkAllowed(kind, env = process.env) {
   const [mode, kept = ""] = checkSwitch("AUTOHAND_SQUAD_BACKGROUND_WORK", env).split(":");
   return mode !== "off" || kept.split(",").includes(kind);

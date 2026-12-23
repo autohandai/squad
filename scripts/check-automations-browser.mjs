@@ -101,6 +101,19 @@ for (const theme of ['light', 'dark']) {
     assert.ok(url.startsWith(`${bridge.origin}/api/routines/hooks/`), url);
     assert.match(await text('[data-testid="automation-webhook-curl"]'), /curl -X POST/);
     await shoot('dialog-webhook-ready');
+    // GitHub, then Slack, then back (ADR-0349).
+    const enter = async () => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }); };
+    const choose = async (label) => { await browser.evaluate(`document.querySelector('[data-testid="automation-webhook-source"] [role="combobox"]').focus()`); await enter(); await until(() => exists('[role="option"]'), 'source list'); await browser.evaluate(`[...document.querySelectorAll('[role="option"]')].find(item => item.innerText.trim() === ${JSON.stringify(label)}).focus()`); await enter(); };
+    await choose('GitHub');
+    await until(async () => (await text('[data-testid="automation-dialog"]')).includes('GitHub: issue opened, pull request opened'), 'GitHub starts with its usual events');
+    await press('[data-testid="automation-webhook-source"] button[value="workflow_run.failed"]');
+    await until(async () => (await text('[data-testid="automation-dialog"]')).includes('workflow failed'), 'an event is saved when ticked');
+    await shoot('dialog-webhook-github');
+    await choose('Slack');
+    await until(async () => (await text('[data-testid="automation-dialog"]')).includes('Nothing from Slack is accepted until this is saved.'), 'Slack asks for its secret');
+    await shoot('dialog-webhook-slack');
+    await choose('Anything that sends JSON');
+    await until(() => exists('[data-testid="automation-webhook-curl"]'), 'back to a plain webhook');
     const call = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ issue: 4521 }) });
     assert.equal(call.status, 202, 'the URL shown starts a run');
     await pressText('[data-testid="automation-dialog"]', 'Done');

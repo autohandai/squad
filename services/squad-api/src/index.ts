@@ -13,6 +13,7 @@ import { availableOwners } from "./owners.js";
 import { backupJsonSchema } from "@autohand/squad-portable";
 import { mobileRelayRoutes, publicMobileRelay } from "./mobile-relay.js";
 import { cleanAgentMail, mailboxRoutes, receiveAgentMail } from "./mailboxes.js";
+import { cleanHookEvents, hookRoutes, publicHookRoutes } from "./hooks.js";
 import { cleanMarketplace, isPublicMarketplaceRead, isSiteReport, publicMarketplaceRoutes, publisherMarketplaceRoutes } from "./marketplace.js";
 export { MobileRelay } from "./mobile-relay.js";
 
@@ -22,6 +23,7 @@ async function route(request: Request, env: Env, url: URL, ctx: ExecutionContext
   const release = await releaseRoutes(request, env, url); if (release) return release;
   if (url.pathname === "/v1/auth/exchange" && request.method === "POST") return exchangeIdentity(request, env);
   const phone = await publicMobileRelay(request, env, url, ctx); if (phone) return phone;
+  const hook = await publicHookRoutes(request, env, url); if (hook) return hook;
   const marketplace = await publicMarketplaceRoutes(request, env, url); if (marketplace) return marketplace;
   const account = await accountMemberRoutes(request, env, url); if (account) return account;
   const user = await authenticate(request, env);
@@ -29,6 +31,7 @@ async function route(request: Request, env: Env, url: URL, ctx: ExecutionContext
   const relay = await mobileRelayRoutes(request, env, user, url, ctx); if (relay) return relay;
   if (url.pathname === "/v1/owners" && request.method === "GET") return ok({ owners: await availableOwners(request, env, user) });
   const mail = await mailboxRoutes(request, env, user, url); if (mail) return mail;
+  const hooks = await hookRoutes(request, env, user, url); if (hooks) return hooks;
   const profiles = await profileRoutes(request, env, user, url); if (profiles) return profiles;
   const agents = await agentRoutes(request, env, user, url); if (agents) return agents;
   if (url.pathname === "/v1/me" && request.method === "GET") return ok({ id: user.id, issuer:user.issuer,subject:user.subject,email: user.email, displayName: user.displayName });
@@ -103,6 +106,7 @@ export default {
     ]);
     await cleanMarketplace(env);
     await cleanAgentMail(env);
+    await cleanHookEvents(env);
   },
   // Email Routing for the agent mail domain (ADR-0262): keep it for the member,
   // or bounce it with a reason.
