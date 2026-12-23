@@ -2690,6 +2690,7 @@ const DEFAULT_CHAT_SETTINGS = {
   squadSuggestions: true,
   workDetails: "collapsed",
   threadedReplies: false,
+  threadCopies: true,
 };
 
 function normalizeChatSettings(settings) {
@@ -2701,6 +2702,8 @@ function normalizeChatSettings(settings) {
     workDetails: WORK_DETAIL_MODES.includes(source.workDetails) ? source.workDetails : "collapsed",
     // Replies in groups and channels read in order unless threads are chosen.
     threadedReplies: source.threadedReplies === true,
+    // Reply threads work in their own copy of the project (ADR-0346).
+    threadCopies: source.threadCopies !== false,
   };
 }
 
@@ -14873,7 +14876,7 @@ function Conversation({
   const [workspace, setWorkspace] = useState(defaultWorkspace);
   const [replyRoot, setReplyRoot] = useState(null);
   const replyThreads = useMemberThreadSummaries(api, agent.id);
-  const replySheet = <MemberReplyThread api={api} member={agent} root={replyRoot} onClose={() => setReplyRoot(null)} workspace={workspace} renderBody={text => <MarkdownBlocks reply text={text} />} />;
+  const replySheet = <MemberReplyThread api={api} member={agent} root={replyRoot} onClose={() => setReplyRoot(null)} workspace={workspace} ownCopy={chatSettings.threadCopies !== false} renderBody={text => <MarkdownBlocks reply text={text} />} />;
   const mode = "prompt";
   const [policy, setPolicy] = useState(defaultLaunch.policy);
   const [model, setModel] = useState(defaultLaunch.model || "");
@@ -16839,7 +16842,7 @@ function LaunchPermissionWarnings({ warnings = [] }) {
 
 const SquadMessage = memo(function SquadMessage({ agent, message, onDraft, thread, onReply, computerEvidence = [], compact = false, copy = getLocaleCopy(DEFAULT_LOCALE), chatSettings = DEFAULT_CHAT_SETTINGS, onRetry, onEditResend, onFolderAccess, onScheduleOffer, onPermissionDecision, onQuestionAnswer, onTeamProposal, memberBusy = false }) {
   const isUser = message.role === "user";
-  const replyAction = onReply && message.status !== "loading" && message.body ? <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5 text-xs text-muted-foreground" aria-label="Reply in thread" onClick={() => onReply(thread ? {threadId:thread.id} : message)}>{thread?.replyCount ? `${thread.replyCount} ${thread.replyCount === 1 ? "reply" : "replies"}` : "Reply"}{thread?.working ? " · working" : ""}</Button> : null;
+  const replyAction = onReply && message.status !== "loading" && message.body ? <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5 text-xs text-muted-foreground" aria-label="Reply in thread" onClick={() => onReply(thread ? {threadId:thread.id} : message)}>{thread?.replyCount ? `${thread.replyCount} ${thread.replyCount === 1 ? "reply" : "replies"}` : "Reply"}{thread?.working ? " · working" : thread?.folder?.changes ? " · changes to review" : ""}</Button> : null;
   if (!isUser) return <AgentResponseMessage onDraft={onDraft} replyAction={replyAction} compact={compact} agent={agent} message={message} computerEvidence={computerEvidence} chatSettings={chatSettings} copy={copy} onRetry={onRetry} onEditResend={onEditResend} onFolderAccess={onFolderAccess} onScheduleOffer={onScheduleOffer} onPermissionDecision={onPermissionDecision} onQuestionAnswer={onQuestionAnswer} onTeamProposal={onTeamProposal} memberBusy={memberBusy} />;
 
   return (
@@ -26707,6 +26710,18 @@ function SettingsPage({
               onCheckedChange={(checked) => updateChatSetting("threadedReplies", checked)}
               aria-label={copy.threadedReplies || "Reply in threads"}
               data-testid="threaded-replies-switch"
+            />
+          </Field>
+          <Field orientation="horizontal" className="items-center justify-between gap-6 py-4">
+            <FieldContent className="gap-1">
+              <FieldTitle>{copy.threadCopies || "Separate copy for each thread"}</FieldTitle>
+              <FieldDescription>{copy.threadCopiesDetail || "In direct messages, a member replying in a thread edits its own copy of a Git project. You accept the changes into your folder. Off lets threads edit your folder directly."}</FieldDescription>
+            </FieldContent>
+            <Switch
+              checked={normalizedChatSettings.threadCopies}
+              onCheckedChange={(checked) => updateChatSetting("threadCopies", checked)}
+              aria-label={copy.threadCopies || "Separate copy for each thread"}
+              data-testid="thread-copies-switch"
             />
           </Field>
         </div>

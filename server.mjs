@@ -85,6 +85,8 @@ import { listLocalSkillPackages, localSkillRootDescriptors, ensureSkillWorkspace
 import { canonicalWorkspaceRoot } from "./server/workspace-root.mjs";
 import { SKILL_DISCOVERY_CONTRACT, prepareSkillContext, acknowledgeSkillContext, coalesceSkillReceipts, validateSkillReferences, observeSkillAttachment, nativeSkillAttachmentEvent } from "./server/skills/runtime.mjs";
 import { startTracking } from "./server/workspace-git.mjs";
+import { pathInCopy } from "./server/thread-folders.mjs";
+import { findExecutable } from "./server/harness/discovery.mjs";
 import { defaultWorkspaceSetup, createDefaultWorkspace } from "./server/default-workspace.mjs";
 import { channelError, createChannelsStore } from "./server/channels-store.mjs";
 import { createAgentChannelActions } from "./server/agent-channel-actions.mjs";
@@ -3846,7 +3848,7 @@ function runtimeMemberInstructions(agentRuntime) {
     memberReplyVoice(agent),
     memory.trim() ? `Durable memory (MEMORY.md):\n${newestMemoryText(memory, 4000)}` : "",
     ...brainCardFieldDefinitions.map(field => `${field.label}: ${String(brain[field.id] || "").slice(0, 1500)}`),
-    `Selected workspace: ${agentRuntime.workspace}`,
+    `Selected workspace: ${agentRuntime.turnWorkspace || agentRuntime.workspace}`,
     "Git is optional. Never initialize a repository merely to start a conversation or file work. Initialize Git only when the person explicitly chooses it. If a task needs a new repository and that choice is missing, ask the person with squad_ask (or a follow-up question when they are not watching).",
     "The .autohand/ folder inside a workspace is the engine's own memory and tools, not project code: ignore it when reviewing the project and never report it as something to fix.",
     `Profile map: ${agentRuntime.profileDocs?.agentsPath || ""}`,
@@ -3904,12 +3906,27 @@ function canvasDirFor(input) {
   return resolved;
 }
 
+// A reply thread's engine runs in the thread's own copy of the project
+// (ADR-0346). The member is prepared for its saved folder first, because
+// ensureAgentRuntime writes that folder into the member's profile and config
+// and its permissions are kept per folder; the copy only replaces where the
+// engine starts, what it is told and which folders it may also use.
+function inThreadCopy(input, workspace, agentRuntime) {
+  const copy = input._threadFolder;
+  if (!copy?.path) return { workspace, agentRuntime };
+  const turnWorkspace = pathInCopy(copy, workspace);
+  if (turnWorkspace === workspace || !existsSync(turnWorkspace)) throw new Error("This thread's copy of the project is missing. Send the message again to make a new one.");
+  const projects = Array.isArray(agentRuntime.agent?.projects) ? agentRuntime.agent.projects : [];
+  const agent = { ...agentRuntime.agent, projects: projects.map(project => typeof project === "string" ? pathInCopy(copy, project) : { ...project, path: pathInCopy(copy, project?.path) }) };
+  return { workspace: turnWorkspace, agentRuntime: { ...agentRuntime, agent, turnWorkspace } };
+}
+
 async function autohandArgs(input) {
   const mode = input.mode || "prompt";
-  const workspace = await cleanWorkspace(input.workspace);
+  const savedWorkspace = await cleanWorkspace(input.workspace);
   const prompt = attachmentPrompt(String(input.prompt || "").trim(), input._messageAttachments);
   let profile = String(input.profile || "").trim().slice(0, 12000);
-  const agentRuntime = await ensureAgentRuntime(input, workspace);
+  const { workspace, agentRuntime } = inThreadCopy(input, savedWorkspace, await ensureAgentRuntime(input, savedWorkspace));
   profile = [runtimeProfilePrompt(profile, agentRuntime), computerUseInstructions(agentRuntime), connectorInstructions(agentRuntime.connectorServers), vaultInstructions(agentRuntime), teamInstructionsFor(agentRuntime), recallInstructions(input), workPlanInstructions(input), memberShapingInstructions(input), skillTurnInstructions(agentRuntime)].filter(Boolean).join("\n\n");
   const permissions = normalizeAgentPermissions(agentRuntime.agent);
   const associatedProjects = normalizeAgentProjects(agentRuntime.agent);
@@ -7718,10 +7735,10 @@ function isAbortError(error) {
 // ---------------------------------------------------------------------------
 
 async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
-  const workspace = await cleanWorkspace(payload.workspace);
+  const savedWorkspace = await cleanWorkspace(payload.workspace);
   const prompt = attachmentPrompt(String(payload.prompt || "").trim(), payload._messageAttachments);
   let profile = String(payload.profile || "").trim().slice(0, 12000);
-  const agentRuntime = await ensureAgentRuntime(payload, workspace);
+  const { workspace, agentRuntime } = inThreadCopy(payload, savedWorkspace, await ensureAgentRuntime(payload, savedWorkspace));
   const assignment = payload._routeTarget?.harness || harnessAssignmentFromAgent(agentRuntime.agent);
   const adapter = getAdapter(assignment);
   // Stable instructions and the turn's own context are kept apart so Codex,
@@ -8606,6 +8623,9 @@ function retryLaunch(payload) {
   if (channelContextFromPayload(payload)) return null;
   if (/^(queue|goal|routine|observer)-/.test(String(payload.requestId || ""))) return null;
   if (payload.collaboration) return null;
+  // A retry goes through the member's queue, which would run a thread's work
+  // in the project folder instead of its copy. A follow-up retries it there.
+  if (payload._threadFolder) return null;
   return privateLaunch({ ...payload, model: payload.model || "", effort: payload.effort || "", access: payload.access || "" });
 }
 
@@ -8927,6 +8947,9 @@ function prepareAssignedRunContext(run, payload, agentRuntime, workspace) {
 /** The folders a member's turn may write in: where its new files are looked for afterwards. */
 function memberFileRoots(payload) {
   const agent = payload?.agent || {};
+  // Files in a thread's copy are recorded when they are accepted (ADR-0346).
+  const copy = payload?._threadFolder;
+  if (copy) return (Array.isArray(agent.projects) ? agent.projects.map(project => project?.path) : []).filter(path => typeof path === "string" && path && pathInCopy(copy, path) === path);
   return [agent.workspace, payload?.workspace, ...(Array.isArray(agent.projects) ? agent.projects.map(project => project?.path) : [])].filter(value => typeof value === "string" && value);
 }
 
@@ -9108,6 +9131,9 @@ function routeContext() {
     }),
     announcements,
     rootDir,
+    // Zit (getzit.org) makes reply threads' copies; it doesn't run on Windows (ADR-0346).
+    zitPath: () => process.platform === "win32" ? "" : findExecutable("zit", { explicitPath: process.env.ZIT_BIN || "" }),
+    recordMemberFiles: (turn) => memberFiles.recordTurn(turn),
     squadStateDir,
     appStateDir,
     ownedBrokerOrigin: privateOwnerContext.publicUrl,

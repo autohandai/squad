@@ -4,6 +4,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { AttachmentButton, AttachmentList, useAttachments } from "@/components/chat/Attachments";
 import { attachmentOnlyPrompt } from "@/lib/attachments";
+import { ThreadChanges } from "@/components/chat/ThreadChanges";
 import { fallbackLabel } from "@/lib/model-routing";
 
 export function useMemberThreadSummaries(api, memberId) {
@@ -25,7 +26,7 @@ export function useMemberThreadSummaries(api, memberId) {
 }
 
 /** A plain side conversation. Closing it never cancels its independent run. */
-export function MemberReplyThread({ api, member, root, onClose, workspace, renderBody }) {
+export function MemberReplyThread({ api, member, root, onClose, workspace, ownCopy = true, renderBody }) {
   const [thread, setThread] = useState(null);
   const [choices, setChoices] = useState([]);
   const [selectedId, setSelectedId] = useState('');
@@ -60,6 +61,11 @@ export function MemberReplyThread({ api, member, root, onClose, workspace, rende
     return () => { cancelled = true; clearTimeout(timer); };
   }, [api, prefix, root, selectedId]);
 
+  /** Send a message the sheet wrote itself, leaving the person's draft alone. */
+  async function sendText(body) {
+    try { setThread(await api(`${prefix}/${encodeURIComponent(thread.id)}/messages`, { method: 'POST', body: JSON.stringify({ text: body, requestId: crypto.randomUUID(), workspace, ownCopy }) })); setError(''); }
+    catch (problem) { setError(problem.message); }
+  }
   async function submit(event) {
     event.preventDefault();
     const prompt = text.trim() || (attachments.ready.length ? attachmentOnlyPrompt(attachments.ready) : "");
@@ -67,7 +73,7 @@ export function MemberReplyThread({ api, member, root, onClose, workspace, rende
     const request = retry?.text === prompt && JSON.stringify(retry.attachments) === JSON.stringify(attachments.ready) ? retry : { text: prompt, attachments: attachments.ready, requestId: crypto.randomUUID() };
     setSending(true); setError(''); setRetry(request);
     try {
-      const saved = await api(`${prefix}/${encodeURIComponent(thread.id)}/messages`, { method: 'POST', body: JSON.stringify({ ...request, workspace }) });
+      const saved = await api(`${prefix}/${encodeURIComponent(thread.id)}/messages`, { method: 'POST', body: JSON.stringify({ ...request, workspace, ownCopy }) });
       setThread(saved); setText(''); setRetry(null); attachments.clear();
     } catch (problem) { setError(problem.message); }
     finally { setSending(false); }
@@ -80,7 +86,7 @@ export function MemberReplyThread({ api, member, root, onClose, workspace, rende
     <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-xl" aria-label="Reply thread" {...attachments.bind}>
       <SheetHeader className="border-b px-5 py-4 pr-12">
         <SheetTitle className="text-base">{member.name} · Thread</SheetTitle>
-        <SheetDescription>Independent work. Other conversations can continue while this thread runs.</SheetDescription>
+        <SheetDescription>Independent work. Other conversations can continue while this thread runs.{thread?.folder ? ` ${member.name} works in a separate copy of ${thread.folder.project}.` : thread?.shared ? ` ${member.name} works in the project folder itself because ${thread.shared}.` : ''}</SheetDescription>
       </SheetHeader>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4" data-testid="member-reply-thread">
         {error ? <p role="alert" className="mb-3 text-sm text-destructive">{error}</p> : null}
@@ -94,8 +100,9 @@ export function MemberReplyThread({ api, member, root, onClose, workspace, rende
             </article>)}
             {!thread.messages.length ? <p className="text-sm text-muted-foreground">Reply to start independent work on this message.</p> : null}
           </div>
-        </> : choices.length ? <div className="divide-y">{choices.map(choice => <button key={choice.id} className="block w-full py-3 text-left text-sm" onClick={() => setSelectedId(choice.id)}><span className="line-clamp-2">{choice.root.body}</span><span className="mt-1 block text-xs text-muted-foreground">{choice.replyCount} {choice.replyCount === 1 ? 'reply' : 'replies'}{choice.working ? ' · working' : ''}</span></button>)}</div> : <p className="text-sm text-muted-foreground">{root?.id ? 'Opening thread…' : 'Reply to a message to start a thread.'}</p>}
+        </> : choices.length ? <div className="divide-y">{choices.map(choice => <button key={choice.id} className="block w-full py-3 text-left text-sm" onClick={() => setSelectedId(choice.id)}><span className="line-clamp-2">{choice.root.body}</span><span className="mt-1 block text-xs text-muted-foreground">{choice.replyCount} {choice.replyCount === 1 ? 'reply' : 'replies'}{choice.working ? ' · working' : choice.folder?.changes ? ' · changes to review' : ''}</span></button>)}</div> : <p className="text-sm text-muted-foreground">{root?.id ? 'Opening thread…' : 'Reply to a message to start a thread.'}</p>}
       </div>
+      {thread ? <ThreadChanges api={api} path={`${prefix}/${encodeURIComponent(thread.id)}`} thread={thread} member={member} onThread={setThread} onResolve={sendText} /> : null}
       {thread ? <form onSubmit={submit} className="border-t p-4">
         <AttachmentList files={attachments.entries} onRemove={attachments.remove} onRetry={attachments.retry} className="mb-2" />
         <Textarea value={text} onChange={event => setText(event.target.value)} placeholder={`Reply to ${member.name} in this thread…`} aria-label="Thread reply" className="min-h-20 resize-none" onKeyDown={event => {if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.form.requestSubmit();}}} />

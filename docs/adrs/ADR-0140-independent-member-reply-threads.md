@@ -64,6 +64,7 @@ After restart, unresolved work is visibly interrupted, never silently retried.
 - Fresh engine sessions cost a cold start and use explicit, bounded context:
   the original message and the last 24 thread messages. Shared files remain
   shared; this does not create isolated Git worktrees automatically.
+  (Changed by ADR-0346: a thread now works in its own copy of a Git project.)
 - Threads are durable in a separate bridge record, not inferred from message
   time or browser-local state. Deleted/archived main conversations do not
   erase independently running work.
