@@ -20,6 +20,7 @@ list to the section for that version.
 
 ### Fixed
 
+- Squad starts again on a Mac with its usual settings. In 0.1.28 its web service could be sent to a port Squad already used, so the window never became ready or nothing could be saved.
 - After an update on a Mac, Squad opens with your own squad again, not an empty setup screen. If 0.1.28 or earlier left you on that screen, this version finds your agents, channels and chats where they were.
 - An update no longer gives up when Squad needs more than 10 seconds to stop running work.
 - **Sign in** under Runs with works again for Claude Code and Codex.

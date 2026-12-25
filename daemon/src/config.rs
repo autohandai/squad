@@ -172,9 +172,12 @@ pub fn resolve_config(paths: &StatePaths, cli: ConfigOverrides) -> Result<SquadC
     }
 
     config.apply(env_config());
+    // The desktop app tells its daemon where the web app is. That address is
+    // the default one, but the daemon's own port is not (ADR-0353).
+    let told_where = non_empty(cli.open_url.clone()).is_some();
     config.apply(cli);
 
-    if config.open_url == SquadConfig::defaults().open_url {
+    if !told_where && config.open_url == SquadConfig::defaults().open_url {
         config.open_url = config.base_url();
     }
 
@@ -541,6 +544,32 @@ mod tests {
 
         env::remove_var("AUTOHAND_SQUAD_ADMIN_CONFIG");
         env::remove_var("AUTOHAND_SQUAD_PORT");
+        let _ = fs::remove_dir_all(temp);
+    }
+
+    /// The app starts its daemon with exactly these two (ADR-0353). Taking the
+    /// default address for "none given" put the web app on the daemon's port.
+    #[test]
+    fn a_daemon_beside_the_default_web_address_keeps_that_address() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        env::remove_var("AUTOHAND_SQUAD_ADMIN_CONFIG");
+        env::remove_var("AUTOHAND_SQUAD_PORT");
+        let temp = temp_root();
+        let paths = StatePaths::from_root(temp.join("state"));
+        paths.ensure().unwrap();
+        let resolve = |open_url: Option<String>| {
+            let cli = PartialSquadConfig {
+                port: Some(DEFAULT_PORT + 1),
+                open_url,
+                ..PartialSquadConfig::default()
+            };
+            resolve_config(&paths, cli).unwrap()
+        };
+        let told = resolve(Some(SquadConfig::defaults().open_url));
+        assert_eq!(told.port, DEFAULT_PORT + 1);
+        assert_eq!(crate::cli::web_port_for(&told), DEFAULT_PORT);
+        // Without an address, it still follows the port.
+        assert_eq!(crate::cli::web_port_for(&resolve(None)), DEFAULT_PORT + 1);
         let _ = fs::remove_dir_all(temp);
     }
 
