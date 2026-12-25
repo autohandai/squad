@@ -92,6 +92,20 @@ try {
   await until(() => browser.evaluate("!!document.querySelector('[aria-label=\"Hidden channels\"] [data-channel-row=menu-room]')"), 'external preference update reaches the existing owned stream');
   await bridge.api(`/api/notifications/channels/${room.id}`, 'PATCH', { hidden: false });
   await until(() => browser.evaluate("!!document.querySelector('button[aria-label=\"Channel actions: Final review room\"]') && !document.querySelector('[aria-label=\"Hidden channels\"] [data-channel-row=menu-room]')"), 'external unhide reaches this window');
+  // A change made after the page read its settings but before its live updates
+  // connect must still show. The stream is held back so this happens every time.
+  const paused = [];
+  browser.on('Fetch.requestPaused', params => { paused.push(params.requestId); });
+  await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/owned/events*', requestStage: 'Request' }] });
+  await browser.navigate(bridge.origin + '/channels/' + room.id);
+  await until(() => browser.evaluate("!!document.querySelector('[data-channel-row=menu-room]')"), 'channel shown before live updates connect');
+  await until(() => paused.length > 0, 'live updates held back');
+  await until(() => browser.evaluate("performance.getEntriesByType('resource').some(entry => entry.name.includes('/api/notifications/settings') && entry.responseEnd > 0)"), 'settings read before live updates connect');
+  await bridge.api(`/api/notifications/channels/${room.id}`, 'PATCH', { hidden: true });
+  await browser.send('Fetch.disable');
+  await until(() => browser.evaluate("!!document.querySelector('[aria-label=\"Hidden channels\"] [data-channel-row=menu-room]')"), 'a change made while live updates were connecting is shown');
+  await bridge.api(`/api/notifications/channels/${room.id}`, 'PATCH', { hidden: false });
+  await until(() => browser.evaluate("!!document.querySelector('button[aria-label=\"Channel actions: Final review room\"]') && !document.querySelector('[aria-label=\"Hidden channels\"] [data-channel-row=menu-room]')"), 'channel is back after the late connection');
   await pointer('[data-channel-row="menu-room"]', 'right');
   await until(() => browser.evaluate("!!document.querySelector('[data-slot=context-menu-content]')"), 'deletion context menu');
   await pointer('[role=menuitem]', 'left', 'Delete channel');

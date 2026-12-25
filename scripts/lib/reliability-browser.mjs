@@ -144,12 +144,14 @@ export async function startBrowser({ disableBackForwardCache = false } = {}) {
   const pending = new Map();
   const errors = [];
   const requests = new Map();
+  const eventListeners = new Map();
   ws.addEventListener('message', event => {
     const message = JSON.parse(String(event.data));
     if (message.method === 'Network.requestWillBeSent') requests.set(message.params.requestId, { url: message.params.request.url, status: 'pending' });
     if (message.method === 'Network.responseReceived' && requests.has(message.params.requestId)) Object.assign(requests.get(message.params.requestId), { status: message.params.response.status });
     if (message.method === 'Network.loadingFailed' && requests.has(message.params.requestId)) Object.assign(requests.get(message.params.requestId), { status: message.params.errorText });
     if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+    for (const listener of eventListeners.get(message.method) || []) listener(message.params);
     const entry = pending.get(message.id);
     if (!entry) return;
     pending.delete(message.id); clearTimeout(entry.timer);
@@ -181,6 +183,8 @@ export async function startBrowser({ disableBackForwardCache = false } = {}) {
   const throttle = Number(process.env.AUTOHAND_CHECK_CPU_THROTTLE);
   if (throttle > 1) await send('Emulation.setCPUThrottlingRate', { rate: throttle });
   return { send, evaluate, errors, requests, debugOrigin,
+    // DevTools events by name, for a check that holds back or watches a request.
+    on: (method, listener) => { eventListeners.set(method, [...(eventListeners.get(method) || []), listener]); },
     // A navigation on a loaded machine (another suite at full CPU) took more
     // than the fifteen-second default; the page itself was fine.
     navigate: url => send('Page.navigate', { url }, 60000),

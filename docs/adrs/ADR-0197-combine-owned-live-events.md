@@ -42,3 +42,13 @@ broker/worker: one page saves a current conversation, the stale page must fail
 export on CAS conflict, and reloading retains its earlier draft while exporting
 the canonical saved conversation. This exercises actual browser connection
 behavior and the data boundary without a provider prompt or real account.
+
+Correction, 2026-12-26: a new stream repeated the channel, vault and phone
+signals, but not `notifications.settings.changed`. A channel hidden or muted
+after the page read its settings and before the stream connected, or while the
+stream was down, stayed wrong in that window until a reload. The stream now
+sends that signal on connect too, at the cost of one small read each time.
+CI on `f2df46a5` showed it as a 30-second timeout in
+`check:channel-actions:browser`. It looked like a slow runner, and four local
+runs passed. The check now holds the stream back, makes the change and lets it
+connect: without the fix it failed, with it 3 of 3 runs passed.

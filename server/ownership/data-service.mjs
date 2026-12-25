@@ -41,7 +41,8 @@ export function createOwnedDataService({ context, assertCurrent, readBody, json,
       // Anything else that changed: the window refreshes what it polls (ADR-0322).
       const unsubscribe=subscribeChanges(topics=>{try{assertCurrent();stream.send('state.changed',{topics});}catch{stream.end();}});
       res.once('close',()=>{unsubscribe();for(const [name,listener]of listeners)events.off(name,listener);});
-      stream.send('channels.changed');stream.send('vault.changed');stream.send('mobile.decisions');
+      // What changed before this stream connected, or while it was down, was announced to nobody.
+      stream.send('notifications.settings.changed');stream.send('channels.changed');stream.send('vault.changed');stream.send('mobile.decisions');
       return true;
     }
     if (url.pathname === '/api/owned/members' && req.method === 'GET') { reply(res, { members: await repository.list(), ownership: context.owner }); return true; }
