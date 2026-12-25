@@ -219,6 +219,7 @@ jobs:
         run: |
           bun run check:harness-usage
           bun run check:engine-accounts:browser
+          bun run check:telemetry:browser
           bun run check:webhook-sources
           bun run check:rewind
           bun run check:teach-task

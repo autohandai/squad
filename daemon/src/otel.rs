@@ -449,6 +449,218 @@ fn exporter() -> &'static Exporter {
     })
 }
 
+/// One finished run the daemon started itself (`squad run`), without its
+/// prompt or output. The bridge records every other turn the same way (ADR-0354).
+pub struct AgentRun<'a> {
+    pub id: &'a str,
+    pub agent_id: &'a str,
+    pub harness: &'a str,
+    pub status: &'a str,
+    pub exit_code: Option<i32>,
+    pub channel_id: &'a str,
+    pub thread_id: &'a str,
+    pub started: SystemTime,
+}
+
+const MAX_TRACE_FILE_BYTES: u64 = 20 * 1024 * 1024;
+
+fn hex_digest(seed: &str, bytes: usize) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(seed.as_bytes())
+        .iter()
+        .take(bytes)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn run_payloads(run: &AgentRun) -> (Value, Value) {
+    let nanos = |time: SystemTime| {
+        time.duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    };
+    let start = nanos(run.started);
+    let end = nanos(SystemTime::now()).max(start);
+    let failed = run.status == "failed";
+    let mut attrs = vec![
+        ("gen_ai.operation.name", json!("invoke_agent")),
+        (
+            "gen_ai.provider.name",
+            json!(match run.harness {
+                "claude" => "anthropic",
+                "codex" => "openai",
+                other => other,
+            }),
+        ),
+        ("autohand.harness", json!(run.harness)),
+        ("autohand.run.id", json!(run.id)),
+        ("autohand.run.kind", json!("daemon")),
+        ("autohand.run.status", json!(run.status)),
+    ];
+    for (key, value) in [
+        ("gen_ai.agent.id", run.agent_id),
+        ("autohand.member.id", run.agent_id),
+        ("autohand.channel.id", run.channel_id),
+        ("autohand.thread.id", run.thread_id),
+    ] {
+        if !value.is_empty() {
+            attrs.push((key, json!(value)));
+        }
+    }
+    if let Some(code) = run.exit_code {
+        attrs.push(("process.exit_code", json!(code)));
+    }
+    if failed {
+        attrs.push(("error.type", json!("_OTHER")));
+    }
+    let trace_id = hex_digest(run.id, 16);
+    let span_id = hex_digest(&format!("span:{}", run.id), 8);
+    let service = resource("autohand-squad-daemon");
+    let scope = json!({ "name": "autohand.squad.daemon", "version": VERSION });
+    let traces = json!({ "resourceSpans": [{ "resource": { "attributes": service }, "scopeSpans": [{ "scope": scope, "spans": [{
+        "traceId": trace_id, "spanId": span_id, "name": "invoke_agent", "kind": 1,
+        "startTimeUnixNano": start.to_string(), "endTimeUnixNano": end.to_string(),
+        "attributes": attributes(&attrs),
+        "status": if failed { json!({ "code": 2 }) } else { json!({}) }
+    }] }] }] });
+    attrs.push(("event.name", json!("agent.turn.finished")));
+    let severity = if failed {
+        Severity::Error
+    } else {
+        Severity::Info
+    };
+    let mut record = log_record(severity, &format!("agent turn {}", run.status), &attrs);
+    record["traceId"] = json!(trace_id);
+    record["spanId"] = json!(span_id);
+    let logs = json!({ "resourceLogs": [{ "resource": { "attributes": service }, "scopeLogs": [{ "scope": scope, "logRecords": [record] }] }] });
+    (traces, logs)
+}
+
+/// Settings → OpenTelemetry of the owner this run belongs to, unless the
+/// standard variables are set: those win here as they do in the bridge.
+fn saved_export(paths: &StatePaths) -> Option<(String, Vec<(String, String)>)> {
+    let saved: Value =
+        serde_json::from_str(&fs::read_to_string(paths.root.join("telemetry-export.json")).ok()?)
+            .ok()?;
+    if saved["enabled"] != json!(true) {
+        return None;
+    }
+    let endpoint = saved["endpoint"]
+        .as_str()?
+        .trim_end_matches('/')
+        .to_string();
+    let headers = saved["headers"]
+        .as_object()
+        .map(|headers| {
+            headers
+                .iter()
+                .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    (!endpoint.is_empty()).then_some((endpoint, headers))
+}
+
+struct Target {
+    url: String,
+    headers: Vec<(String, String)>,
+    timeout: Duration,
+}
+
+fn run_target(paths: &StatePaths, signal: &str) -> Option<Target> {
+    let var = |name: &str| std::env::var(name).unwrap_or_default().trim().to_string();
+    let upper = signal.to_ascii_uppercase();
+    let base = var("OTEL_EXPORTER_OTLP_ENDPOINT");
+    let managed = !base.is_empty()
+        || ["LOGS", "TRACES", "METRICS"]
+            .iter()
+            .any(|name| !var(&format!("OTEL_EXPORTER_OTLP_{name}_ENDPOINT")).is_empty());
+    let timeout = var("OTEL_EXPORTER_OTLP_TIMEOUT")
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value > 0)
+        .map_or(Duration::from_secs(10), Duration::from_millis);
+    if var("OTEL_SDK_DISABLED").eq_ignore_ascii_case("true") {
+        return None;
+    }
+    if managed {
+        if var(&format!("OTEL_{upper}_EXPORTER")).eq_ignore_ascii_case("none") {
+            return None;
+        }
+        let own = var(&format!("OTEL_EXPORTER_OTLP_{upper}_ENDPOINT"));
+        let url = if !own.is_empty() {
+            own
+        } else if !base.is_empty() {
+            format!("{}/v1/{signal}", base.trim_end_matches('/'))
+        } else {
+            return None;
+        };
+        let mut headers = parse_key_values(&var("OTEL_EXPORTER_OTLP_HEADERS"));
+        headers.extend(parse_key_values(&var(&format!(
+            "OTEL_EXPORTER_OTLP_{upper}_HEADERS"
+        ))));
+        return Some(Target {
+            url,
+            headers,
+            timeout,
+        });
+    }
+    let (endpoint, headers) = saved_export(paths)?;
+    Some(Target {
+        url: format!("{endpoint}/v1/{signal}"),
+        headers,
+        timeout,
+    })
+}
+
+/// Best effort: three tries, on its own thread, never following a redirect.
+fn post(target: &Target, payload: &Value) {
+    let Ok(client) = reqwest::blocking::Client::builder()
+        .timeout(target.timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    else {
+        return;
+    };
+    for attempt in 0..3u64 {
+        std::thread::sleep(Duration::from_secs(attempt * 2));
+        let mut request = client.post(&target.url).json(payload);
+        for (key, value) in &target.headers {
+            request = request.header(key.as_str(), value.as_str());
+        }
+        match request.send() {
+            Ok(answer) if !matches!(answer.status().as_u16(), 429 | 502 | 503 | 504) => return,
+            _ => {}
+        }
+    }
+}
+
+/// Record a finished daemon run on disk and send it where telemetry goes.
+pub fn agent_run(paths: &StatePaths, run: &AgentRun) {
+    let (traces, logs) = run_payloads(run);
+    let file = paths.root.join("logs").join("traces.otlp.jsonl");
+    if let Some(parent) = file.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::metadata(&file).is_ok_and(|info| info.len() > MAX_TRACE_FILE_BYTES) {
+        let _ = fs::rename(&file, file.with_extension("jsonl.1"));
+    }
+    if let Ok(mut handle) = fs::OpenOptions::new().create(true).append(true).open(&file) {
+        let _ = writeln!(handle, "{traces}");
+    }
+    let sends: Vec<(Target, Value)> = [("traces", traces), ("logs", logs)]
+        .into_iter()
+        .filter_map(|(signal, payload)| Some((run_target(paths, signal)?, payload)))
+        .collect();
+    if !sends.is_empty() {
+        std::thread::spawn(move || {
+            for (target, payload) in &sends {
+                post(target, payload);
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,6 +732,69 @@ mod tests {
             Some(&json!("r1"))
         );
         let _ = fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_finished_run_reaches_the_saved_collector_without_its_prompt() {
+        use std::io::{Read, Write};
+        let root = temp_file("state");
+        fs::create_dir_all(&root).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        fs::write(
+            root.join("telemetry-export.json"),
+            json!({ "enabled": true, "endpoint": format!("http://{address}"), "headers": { "x-api-key": "k" } }).to_string(),
+        )
+        .unwrap();
+        let paths = StatePaths::from_root(root.clone());
+        agent_run(
+            &paths,
+            &AgentRun {
+                id: "run_1",
+                agent_id: "eva",
+                harness: "codex",
+                status: "failed",
+                exit_code: Some(1),
+                channel_id: "",
+                thread_id: "",
+                started: SystemTime::now(),
+            },
+        );
+        let mut requests = Vec::new();
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut text = String::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let size = stream.read(&mut buffer).unwrap();
+                text.push_str(&String::from_utf8_lossy(&buffer[..size]));
+                let length = text
+                    .to_ascii_lowercase()
+                    .split("content-length: ")
+                    .nth(1)
+                    .and_then(|rest| rest.split("\r\n").next()?.parse::<usize>().ok());
+                let body = text.split("\r\n\r\n").nth(1).map(str::len);
+                if size == 0 || (length.is_some() && body >= length) {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")
+                .unwrap();
+            requests.push(text);
+        }
+        assert!(requests[0].starts_with("POST /v1/traces"));
+        assert!(requests[1].starts_with("POST /v1/logs"));
+        assert!(requests.iter().all(|text| text.contains("x-api-key: k")));
+        let body: Value =
+            serde_json::from_str(requests[0].split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(span["name"], "invoke_agent");
+        assert_eq!(span["status"]["code"], 2);
+        assert_eq!(span["traceId"].as_str().unwrap().len(), 32);
+        assert_eq!(span["spanId"].as_str().unwrap().len(), 16);
+        assert!(root.join("logs").join("traces.otlp.jsonl").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -36,7 +36,7 @@ async function teamMessageRun() {
   let payload;
   const runs = new Map();
   const stand = {
-    typedByOwner, attachmentReferences,
+    agentTelemetry: { start() {} }, typedByOwner, attachmentReferences,
     readChannelsState: async () => ({ agentChannelAccess: { eva: { agent: { id: 'eva', name: 'Eva', workspace: '/fixture' } } } }),
     memberAvailability: { assertCanWork: async () => {} }, normalizeAgentProjects: () => [], mutateChannelsState: async () => {},
     chatOnce: async (input) => { payload = input; return { reply: 'TEXT_team' }; }, teamMessagePrompt, emitBridgeEvent: () => {},

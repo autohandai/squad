@@ -1,6 +1,8 @@
 import { createHarnessUsage } from './server/harness/usage.mjs';
 import { createServer } from "node:http";
 import { hostname, arch, homedir, platform as osPlatform, release as osRelease, tmpdir } from "node:os";
+import { AgentTelemetry } from "./server/telemetry/agent-turns.mjs";
+import { createTelemetrySettings } from "./server/telemetry/settings.mjs";
 import { OtelLogger, SEVERITY, parseLogEnvelope, resourceFromEnv, traceIdFor, spanIdFor } from "./server/otel-logs.mjs";
 import { SdkSessionPool } from "./server/sdk-sessions.mjs";
 import { PermissionApprovalError, PermissionApprovals } from "./server/permission-approvals.mjs";
@@ -195,6 +197,7 @@ delete process.env.AUTOHAND_SQUAD_NATIVE_GRANT_TOKEN;
 // then "close", and the SDK/harness paths have a completion and a catch
 // branch; each of them calls this after setting run.status.
 function emitRunFinished(run) {
+  if (run) agentTelemetry.finish(run);
   if (!run || run.finishedEventAt) return null;
   run.finishedEventAt = run.finishedAt || new Date().toISOString();
   runHistory.persist();
@@ -492,7 +495,7 @@ function openUrlInBrowser(target) {
 // fail, run lifecycle, telemetry mirrors). Never throws.
 function logEvent(severityNumber, body, attributes = {}, { traceId = "", spanId = "" } = {}) {
   try {
-    otel.record({ file: webOtelLogPath, body, severityNumber, attributes, traceId, spanId });
+    otel.record({ file: webOtelLogPath, maxFileBytes: MAX_OTEL_FILE_BYTES, body, severityNumber, attributes, traceId, spanId });
   } catch {
     // Logging must never take the bridge down.
   }
@@ -523,6 +526,8 @@ const otelLogsDir = process.env.AUTOHAND_SQUAD_LOGS_DIR
   ? resolve(process.env.AUTOHAND_SQUAD_LOGS_DIR)
   : join(appStateDir, "logs");
 const webOtelLogPath = join(otelLogsDir, "web.otlp.jsonl");
+// Past this a log becomes `<name>.1`; the one before that is dropped.
+const MAX_OTEL_FILE_BYTES = 20 * 1024 * 1024;
 const providerSettingsPath = join(appStateDir, "provider-settings.json");
 let desktopInstallLocked = false;
 let desktopDaemonUpdateToken = "";
@@ -545,6 +550,13 @@ const autohandHomeDir = process.env.AUTOHAND_HOME
 const squadStateDir = process.env.AUTOHAND_SQUAD_HOME
   ? resolve(process.env.AUTOHAND_SQUAD_HOME)
   : join(autohandStateRoot, "squad");
+// A trace, two log records and metrics for every agent turn (ADR-0354).
+const agentTelemetry = new AgentTelemetry({
+  logger: otel, logFile: webOtelLogPath, traceFile: join(otelLogsDir, "traces.otlp.jsonl"), maxFileBytes: MAX_OTEL_FILE_BYTES,
+  classify: (message) => routingFailure(message)?.kind || "",
+  ...(Number(process.env.OTEL_METRIC_EXPORT_INTERVAL) > 0 ? { metricIntervalMs: Number(process.env.OTEL_METRIC_EXPORT_INTERVAL) } : {}),
+});
+const telemetrySettings = createTelemetrySettings({ stateDir: squadStateDir, logger: otel, agents: agentTelemetry });
 const squadServiceDir = privateOwnerContext.serviceRoot;
 const defaultWorkspaceOwnership = { stateDir: squadStateDir, ownerKey: privateOwnerContext.owner ? verifiedOwnerKey(privateOwnerContext.owner) : '' };
 const squadConfigPath = join(squadServiceDir, "config.json");
@@ -1156,11 +1168,14 @@ const observerRunStarts = new Map();
 let observerAccountTransition = false;
 // The observer's isolated answer-only runtime, reused for dreams (ADR-0293).
 // Not in plan mode: Claude Code moves a Haiku member to Sonnet there. Tools and MCP servers are empty either way.
-const dreamReview = createProjectObserverReview({ contextFor: harnessContextFor, prepareAutohandRuntime: prepareProjectObserverRuntime, timeoutMs: 120_000, planMode: false });
+// Dreaming and project reviews run a member's engine without a run of their own (ADR-0354).
+const observedReview = (kind, review) => (input) => agentTelemetry.around({ id: randomUUID(), kind, harness: harnessAssignmentFromAgent(input.member).id, agentId: input.member?.id || "",
+  effectiveModel: { model: harnessAssignmentFromAgent(input.member).model || "" } }, input.member?.name, () => review(input), input.signal);
+const dreamReview = observedReview("dreaming", createProjectObserverReview({ contextFor: harnessContextFor, prepareAutohandRuntime: prepareProjectObserverRuntime, timeoutMs: 120_000, planMode: false }));
 const projectObserver = new ProjectObserver({
   squadStateDir,
   getRuntimeState: projectObserverRuntimeState,
-  review: createProjectObserverReview({ contextFor: harnessContextFor, prepareAutohandRuntime: prepareProjectObserverRuntime }),
+  review: observedReview("project-review", createProjectObserverReview({ contextFor: harnessContextFor, prepareAutohandRuntime: prepareProjectObserverRuntime })),
   emit: emitBridgeEvent,
 });
 bridgeEvents.on("handoff.pending", event => {
@@ -5074,7 +5089,7 @@ function shutdownServer() {
   if (dreamTimer) clearInterval(dreamTimer);
   logEvent(SEVERITY.INFO, "bridge shutting down");
   void runHistory.flush();
-  void otel.close();
+  void agentTelemetry.close().finally(() => otel.close());
   setTimeout(() => {
     const exit = () => {void drainOwnedEngines().then(()=>process.exit(0),()=>process.exit(1));};
     if (server) {
@@ -5092,7 +5107,7 @@ function runLogSeverity(source, line) {
   return SEVERITY.INFO;
 }
 
-function appendLog(run, source, chunk) {
+function appendLog(run, source, chunk, tool = null) {
   const lines = String(chunk)
     .replace(/\u001b\[[0-9;]*m/g, "")
     .split(/\r?\n/)
@@ -5109,8 +5124,9 @@ function appendLog(run, source, chunk) {
         severityNumber: runLogSeverity(source, line),
         timestamp: Date.parse(at),
         traceId: traceIdFor(run.id),
-        spanId: spanIdFor(run.id),
+        spanId: tool?.spanId || spanIdFor(run.id),
         attributes: {
+          ...tool?.attributes,
           "log.source": source,
           "autohand.run.id": run.id,
           "autohand.run.kind": run.kind || "",
@@ -6975,6 +6991,7 @@ function sdkEventTimestamp(event) {
 
 function appendSdkEventLog(run, event) {
   if (!event || typeof event !== "object") return;
+  const tool = agentTelemetry.event(run, event);
   const timestamp = sdkEventTimestamp(event);
   if (event.type === 'skill_attachment') { appendLog(run, 'skill', JSON.stringify(event.receipt)); return; }
   if (event.type === "message_update" && event.delta) {
@@ -6986,17 +7003,17 @@ function appendSdkEventLog(run, event) {
     return;
   }
   if (event.type === "tool_start") {
-    appendLog(run, "tool", `started ${event.toolName || "tool"} ${compactJson(event.args || {}, 4000)}`);
+    appendLog(run, "tool", `started ${event.toolName || "tool"} ${compactJson(event.args || {}, 4000)}`, tool);
     return;
   }
   if (event.type === "tool_update") {
-    appendLog(run, event.stream === "stderr" ? "stderr" : "stdout", event.output || "");
+    appendLog(run, event.stream === "stderr" ? "stderr" : "stdout", event.output || "", tool);
     return;
   }
   if (event.type === "tool_end") {
-    appendLog(run, "tool", `${event.toolName || "tool"} ${event.success ? "completed" : "failed"} at ${timestamp}`);
-    if (event.output) appendLog(run, "stdout", event.output);
-    if (event.error) appendLog(run, "stderr", event.error);
+    appendLog(run, "tool", `${event.toolName || "tool"} ${event.success ? "completed" : "failed"} at ${timestamp}`, tool);
+    if (event.output) appendLog(run, "stdout", event.output, tool);
+    if (event.error) appendLog(run, "stderr", event.error, tool);
     return;
   }
   if (event.type === "permission_request") {
@@ -7912,6 +7929,8 @@ async function prepareExternalHarness(payload, { mode = "prompt" } = {}) {
       ...accountEnvironment,
       AUTOHAND_SQUAD_MEMBER: agentRuntime.agentId,
       AUTOHAND_SQUAD_HARNESS: adapter.id,
+      // An engine with its own OpenTelemetry joins this turn's trace (ADR-0354).
+      ...(agentTelemetry.exportEnabled && payload._computerUseWorkId ? { TRACEPARENT: agentTelemetry.traceparent(payload._computerUseWorkId) } : {}),
       AUTOHAND_SQUAD_NATIVE_GRANT_TOKEN: "",
     },
   };
@@ -8005,6 +8024,7 @@ function externalHarnessResult(prepared, output, { startedAt, payload }) {
   const completedAt = Date.now();
   const usageEvent = [...output.events].reverse().find((event) => event.type === "usage");
   if (usageEvent?.usage) trace.usage = usageEvent.usage;
+  if (Number(usageEvent?.costUsd) > 0) trace.costUsd = Number(usageEvent.costUsd);
   trace.command = output.command;
   trace.exitCode = output.exitCode;
   trace.transport = adapter.id;
@@ -8153,6 +8173,7 @@ async function startExternalHarnessRun(payload) {
     abortController: new AbortController(),
   };
   runs.set(id, run);
+  agentTelemetry.start(run, { agentName: payload.agent?.name });
   appendLog(run, "system", `started ${adapter.label} ${prepared.readiness.version || ""} transport ${run.command}`.replace("  ", " "));
   if (channelContext) {
     appendLog(run, "channel", `Channel dispatch ${channelContext.channelName || channelContext.channelId}${channelContext.threadId ? ` thread ${channelContext.threadId}` : ""}.`);
@@ -8302,6 +8323,7 @@ async function startPreparedRun(payload) {
     abortController: new AbortController(),
   };
   runs.set(id, run);
+  agentTelemetry.start(run, { agentName: payload.agent?.name });
 
   // Goal 08: name the context pack in the launch transcript so the run timeline
   // records exactly which pack the agent started from.
@@ -8668,6 +8690,7 @@ function beginChatRun(payload, workId, startedAt) {
     launch: retryLaunch(payload),
   };
   runs.set(workId, run);
+  agentTelemetry.start(run, { agentName: payload.agent?.name });
   runHistory.persist();
   return run;
 }
@@ -8695,13 +8718,14 @@ function chatRunStream(run, stream) {
         if (data.harness) { run.harness = String(data.harness); run.transport = String(data.harness); }
       } else if (event === "sdk" && data && typeof data === "object") {
         appendChatRunEvent(run, data);
-      }
+      } else if (event === "fallback") agentTelemetry.fallback(run, data);
       stream.send(event, data);
     },
   };
 }
 
 function appendChatRunEvent(run, event) {
+  const tool = agentTelemetry.event(run, event);
   if (run.logs.length >= 4000) return;
   switch (event.type) {
     case 'skill_attachment':
@@ -8711,14 +8735,14 @@ function appendChatRunEvent(run, event) {
       if (event.content) appendLog(run, "stdout", event.content);
       return;
     case "tool_start":
-      appendLog(run, "tool", `started ${event.tool?.name || "tool"} ${compactJson(event.tool?.args || {}, 4000)}`);
+      appendLog(run, "tool", `started ${event.tool?.name || "tool"} ${compactJson(event.tool?.args || {}, 4000)}`, tool);
       return;
     case "tool_update":
-      if (event.output) appendLog(run, event.stream === "stderr" ? "stderr" : "stdout", event.output);
+      if (event.output) appendLog(run, event.stream === "stderr" ? "stderr" : "stdout", event.output, tool);
       return;
     case "tool_end":
-      appendLog(run, "tool", `${event.toolName || "tool"} ${event.success === false ? "failed" : "completed"} at ${event.timestamp || new Date().toISOString()}`);
-      if (event.output) appendLog(run, event.stream === "stderr" ? "stderr" : "stdout", event.output);
+      appendLog(run, "tool", `${event.toolName || "tool"} ${event.success === false ? "failed" : "completed"} at ${event.timestamp || new Date().toISOString()}`, tool);
+      if (event.output) appendLog(run, event.stream === "stderr" ? "stderr" : "stdout", event.output, tool);
       return;
     case "permission_request":
       appendLog(run, "permission", `${event.title || "Permission requested"}${event.content ? `: ${event.content}` : ""}`);
@@ -8790,7 +8814,7 @@ function finishChatRun(run, { result = null, error = null, aborted = false } = {
   }
   if (!stoppedAlready || !run.finishedAt) run.finishedAt = finishedAt;
   if (run.kind === "run") emitRunFinished(run);
-  else run.finishedEventAt = finishedAt; // chat.finished already reaches the audit trail
+  else { run.finishedEventAt = finishedAt; agentTelemetry.finish(run); } // chat.finished already reaches the audit trail
   appendLog(run, "system", `${run.harness || "member"} reply ${run.status}`);
   run.abortController = null;
   // A failed direct turn keeps its launch so the Runs tab can retry it, and is
@@ -9301,6 +9325,9 @@ function routeContext() {
     memberHarnesses: () => listHarnesses({ contextFor: harnessContextFor }),
     harnessUsage,
     engineAccounts,
+    telemetrySettings,
+    agentTelemetry,
+    exportActivity: (record) => otel.exportRecord(record, { name: "autohand.squad.activity", version: packageMetadata.version || "" }),
     harnessLogins,
     detectEngine: (id, account, options = {}) => detectHarness(id, { ...options, context: harnessContextFor(id, account) }),
     cleanWorkspace,

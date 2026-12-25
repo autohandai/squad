@@ -169,7 +169,7 @@ export async function init(ctx) {
       return;
     }
     if (!record) return;
-    appendRecord(ctx.squadStateDir, record).catch((error) => {
+    appendRecord(ctx.squadStateDir, record).then((stored) => ctx.exportActivity?.(stored)).catch((error) => {
       ctx.logEvent?.(ctx.SEVERITY?.WARN || 13, `audit: append failed for ${event?.name}: ${error?.message || error}`, {
         "event.name": "audit.append_failed",
         "autohand.member.id": event?.memberId || "",
@@ -230,7 +230,8 @@ export async function handle(req, res, url, ctx) {
       return true;
     }
     try {
-      await appendRecord(ctx.squadStateDir, record);
+      const stored = await appendRecord(ctx.squadStateDir, record);
+      ctx.exportActivity?.(stored);
       ctx.json(res, 200, { success: true, data: { memberId, id: record.id } });
     } catch (error) {
       ctx.json(res, 500, { success: false, error: error?.message || "could not append activity" });

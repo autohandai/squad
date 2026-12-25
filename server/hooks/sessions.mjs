@@ -62,7 +62,7 @@ async function readTail(path, bytes = 256 * 1024) {
  * payload)` reaches the event bus. Returns { runId } or null when the event
  * opened or touched nothing.
  */
-export function createExternalSessions({ runs, persist = () => {}, emit = () => {}, now = () => new Date().toISOString() }) {
+export function createExternalSessions({ runs, persist = () => {}, emit = () => {}, telemetry = null, now = () => new Date().toISOString() }) {
   const current = new Map(); // `${engine}:${sessionId}` → run id of the open prompt
   const counts = new Map();
 
@@ -105,6 +105,7 @@ export function createExternalSessions({ runs, persist = () => {}, emit = () => 
     log(run, "system", `${engine === "codex" ? "Codex" : "Claude Code"} session ${body.sessionId.slice(0, 8)} in ${body.cwd || "an unknown folder"}`);
     runs.set(id, run);
     current.set(key, id);
+    telemetry?.start(run);
     return run;
   }
 
@@ -118,6 +119,7 @@ export function createExternalSessions({ runs, persist = () => {}, emit = () => 
     run.durationMs = Date.parse(run.finishedAt) - Date.parse(run.startedAt);
     if (note) log(run, "system", note);
     current.delete(key);
+    telemetry?.finish(run);
     persist();
     emit("chat.finished", { memberId: "", status, preview: String(run.reply || "").slice(0, 140), external: engine });
     return run;
@@ -131,6 +133,7 @@ export function createExternalSessions({ runs, persist = () => {}, emit = () => 
         return { runId: open(engine, body).id };
       case "PostToolUse": {
         const run = runs.get(current.get(key)) || open(engine, { ...body, prompt: "" });
+        telemetry?.event(run, { type: "tool_end", toolName: body.toolName || "tool", success: !body.toolError });
         log(run, "tool", `${body.toolName || "tool"} ${body.toolError ? "failed" : "completed"}${body.toolInput ? ` ${body.toolInput}` : ""}`);
         if (body.toolError) log(run, "stderr", body.toolError);
         return { runId: run.id };

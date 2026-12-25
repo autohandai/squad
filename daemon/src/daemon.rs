@@ -2612,6 +2612,7 @@ fn spawn_run_worker(
         }
         record.status = "running".to_string();
         record.started_at = Some(now_string());
+        let started = std::time::SystemTime::now();
         let _ = write_run_record(&paths, &record);
         append_server_log(&paths, &format!("run {} started", record.id));
         if telemetry_enabled {
@@ -2736,6 +2737,19 @@ fn spawn_run_worker(
         record.completed_at = Some(now_string());
         let _ = write_run_record(&paths, &record);
         append_server_log(&paths, &format!("run {} {}", record.id, record.status));
+        crate::otel::agent_run(
+            &paths,
+            &crate::otel::AgentRun {
+                id: &record.id,
+                agent_id: record.agent_id.as_deref().unwrap_or(""),
+                harness: &record.harness,
+                status: &record.status,
+                exit_code: record.exit_code,
+                channel_id: record.channel_id.as_deref().unwrap_or(""),
+                thread_id: record.thread_id.as_deref().unwrap_or(""),
+                started,
+            },
+        );
         if telemetry_enabled {
             let event = if record.status == "completed" {
                 "queue.completed"

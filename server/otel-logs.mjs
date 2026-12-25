@@ -18,9 +18,11 @@
 //   OTEL_LOG_LEVEL                       minimum severity to write/export (default INFO)
 
 import { randomBytes } from "node:crypto";
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import process from "node:process";
+import { OtlpQueue, exportersFromEnv, parseKeyValueList } from "./telemetry/otlp.mjs";
+import { withoutContent } from "./telemetry/privacy.mjs";
 
 export const SEVERITY = Object.freeze({
   TRACE: 1,
@@ -59,23 +61,6 @@ export function severityText(number) {
   if (number >= 9) return "INFO";
   if (number >= 5) return "DEBUG";
   return "TRACE";
-}
-
-function parseKeyValueList(value) {
-  const entries = {};
-  for (const pair of String(value || "").split(",")) {
-    const index = pair.indexOf("=");
-    if (index <= 0) continue;
-    const key = pair.slice(0, index).trim();
-    const raw = pair.slice(index + 1).trim();
-    if (!key) continue;
-    try {
-      entries[key] = decodeURIComponent(raw);
-    } catch {
-      entries[key] = raw;
-    }
-  }
-  return entries;
 }
 
 /** Encode a JS value as an OTLP AnyValue. */
@@ -130,7 +115,9 @@ export function traceIdFor(seed) {
   const text = String(seed || "");
   if (!text) return randomBytes(16).toString("hex");
   const hex = text.replace(/[^0-9a-f]/gi, "").toLowerCase();
-  if (hex.length >= 32) return hex.slice(0, 32);
+  // Only an id that is a UUID is used as it is. A longer id with a UUID inside
+  // ("external-claude-<session>-2") would give every prompt of a session one trace.
+  if (hex.length === 32 && /^[0-9a-f-]+$/i.test(text)) return hex;
   let hash = 0xcbf29ce484222325n;
   for (const char of text) {
     hash ^= BigInt(char.codePointAt(0));
@@ -223,15 +210,7 @@ export function parseLogEnvelope(input) {
 }
 
 export function exporterConfigFromEnv(env = process.env) {
-  const logsEndpoint = String(env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT || "").trim();
-  const baseEndpoint = String(env.OTEL_EXPORTER_OTLP_ENDPOINT || "").trim();
-  const endpoint = logsEndpoint || (baseEndpoint ? `${baseEndpoint.replace(/\/+$/, "")}/v1/logs` : "");
-  const headers = {
-    ...parseKeyValueList(env.OTEL_EXPORTER_OTLP_HEADERS),
-    ...parseKeyValueList(env.OTEL_EXPORTER_OTLP_LOGS_HEADERS),
-  };
-  const timeoutMs = Number(env.OTEL_EXPORTER_OTLP_TIMEOUT) > 0 ? Number(env.OTEL_EXPORTER_OTLP_TIMEOUT) : 10000;
-  return { endpoint, headers, timeoutMs };
+  return exportersFromEnv(env).logs;
 }
 
 export function resourceFromEnv({ serviceName, serviceVersion, instanceId, extra = {}, env = process.env } = {}) {
@@ -250,29 +229,41 @@ export function resourceFromEnv({ serviceName, serviceVersion, instanceId, extra
 /**
  * A logger that appends OTLP/JSON lines to a file and, when configured,
  * exports batches over OTLP/HTTP. File writes are serialized per path so
- * concurrent chunks never interleave; export failures are retried on the
- * next flush and never block the caller.
+ * concurrent chunks never interleave; export never blocks the caller.
+ * `includeContent` decides what is exported, never what the files keep.
  */
 export class OtelLogger {
-  constructor({ resource, scope, minimumSeverity, exporter, flushIntervalMs = 2000, maxBatch = 200 } = {}) {
+  constructor({ resource, scope, minimumSeverity, exporter, includeContent = true, flushIntervalMs = 2000, maxBatch = 200 } = {}) {
     this.resource = resource || resourceFromEnv();
     this.scope = scope || { name: "autohand.squad", version: this.resource["service.version"] || "" };
     this.minimumSeverity = minimumSeverity ?? severityFromText(process.env.OTEL_LOG_LEVEL, SEVERITY.INFO);
-    this.exporter = exporter || exporterConfigFromEnv();
-    this.flushIntervalMs = flushIntervalMs;
-    this.maxBatch = maxBatch;
-    this.pending = [];
+    this.includeContent = includeContent;
+    this.queue = new OtlpQueue({ build: (items) => this.payload(items), exporter: exporter || exporterConfigFromEnv(), flushIntervalMs, maxBatch });
     this.writeChains = new Map();
-    this.timer = null;
-    this.exportFailures = 0;
-    this.lastExportError = "";
+    this.fileSizes = new Map();
   }
 
-  get exportEnabled() {
-    return Boolean(this.exporter?.endpoint);
+  get exporter() { return this.queue.exporter; }
+  get exportEnabled() { return this.queue.enabled; }
+  get exportFailures() { return this.queue.failures; }
+  get lastExportError() { return this.queue.lastError; }
+
+  /** Send somewhere else from now on. */
+  configure({ exporter, includeContent }) {
+    this.includeContent = includeContent;
+    this.queue.configure(exporter);
   }
 
-  record({ file, body, severityNumber = SEVERITY.INFO, attributes = {}, timestamp, traceId, spanId, scope }) {
+  payload(items) {
+    const scopes = new Map();
+    for (const { scope, record } of items) {
+      const row = scopes.get(scope.name) || { scope, logRecords: [] };
+      row.logRecords.push(record); scopes.set(scope.name, row);
+    }
+    return { resourceLogs: [{ resource: { attributes: attributesFromObject(this.resource) }, scopeLogs: [...scopes.values()] }] };
+  }
+
+  record({ file, body, severityNumber = SEVERITY.INFO, attributes = {}, timestamp, traceId, spanId, scope, maxFileBytes = 0 }) {
     if (severityNumber < this.minimumSeverity) return null;
     const envelope = buildLogEnvelope({
       body,
@@ -284,74 +275,45 @@ export class OtelLogger {
       traceId,
       spanId,
     });
-    if (file) this.appendLine(file, `${JSON.stringify(envelope)}\n`);
-    if (this.exportEnabled) {
-      this.pending.push(envelope.resourceLogs[0].scopeLogs[0].logRecords[0]);
-      if (this.pending.length >= this.maxBatch) void this.flush();
-      else this.schedule();
-    }
+    if (file) this.appendLine(file, `${JSON.stringify(envelope)}\n`, maxFileBytes);
+    this.exportRecord(envelope.resourceLogs[0].scopeLogs[0].logRecords[0], scope);
     return envelope;
   }
 
-  appendLine(file, line) {
+  /** Export a record another part of Squad already stored (the activity trail). */
+  exportRecord(record, scope = this.scope) {
+    if (!this.exportEnabled || Number(record.severityNumber) < this.minimumSeverity) return;
+    const { id: _id, ...sendable } = record;
+    const kept = this.includeContent ? sendable : withoutContent(sendable);
+    if (kept) this.queue.push({ scope, record: kept });
+  }
+
+  /** `maxFileBytes`: past it the file becomes `<file>.1`, replacing the last one. */
+  appendLine(file, line, maxFileBytes = 0) {
     const previous = this.writeChains.get(file) || Promise.resolve();
     const next = previous
       .then(() => mkdir(dirname(file), { recursive: true }))
+      .then(async () => {
+        if (!maxFileBytes) return;
+        const size = this.fileSizes.get(file) ?? await stat(file).then((info) => info.size, () => 0);
+        const full = size > 0 && size + line.length > maxFileBytes;
+        if (full) await rename(file, `${file}.1`);
+        this.fileSizes.set(file, (full ? 0 : size) + Buffer.byteLength(line));
+      })
       .then(() => appendFile(file, line, "utf8"))
-      .catch(() => {});
+      .catch(() => { this.fileSizes.delete(file); });
     this.writeChains.set(file, next);
+    // A finished run's file is never written again; don't remember it forever.
+    void next.then(() => { if (this.writeChains.get(file) === next) this.writeChains.delete(file); });
     return next;
   }
 
-  schedule() {
-    if (this.timer) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.flush();
-    }, this.flushIntervalMs);
-    this.timer.unref?.();
-  }
-
-  async flush() {
-    if (!this.exportEnabled || !this.pending.length) return;
-    const batch = this.pending.splice(0, this.maxBatch);
-    const payload = {
-      resourceLogs: [
-        {
-          resource: { attributes: attributesFromObject(this.resource) },
-          scopeLogs: [{ scope: this.scope, logRecords: batch }],
-        },
-      ],
-    };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.exporter.timeoutMs);
-    try {
-      const response = await fetch(this.exporter.endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...this.exporter.headers },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error(`OTLP logs export failed: ${response.status} ${response.statusText}`);
-      this.exportFailures = 0;
-      this.lastExportError = "";
-    } catch (error) {
-      this.exportFailures += 1;
-      this.lastExportError = error?.message || String(error);
-      // Keep the batch for one retry; drop after repeated failures so memory stays bounded.
-      if (this.exportFailures <= 3) this.pending.unshift(...batch);
-    } finally {
-      clearTimeout(timer);
-    }
-    if (this.pending.length) this.schedule();
-  }
+  flush() { return this.queue.flush(); }
 
   async close() {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    await this.flush();
-    await Promise.all(Array.from(this.writeChains.values()));
+    const writes = Promise.all(this.writeChains.values());
+    await this.queue.close();
+    await writes;
+    await Promise.all(this.writeChains.values());
   }
 }

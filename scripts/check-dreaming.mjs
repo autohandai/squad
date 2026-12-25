@@ -609,7 +609,7 @@ try {
   const { QueueStore } = await import('../server/queues/store.mjs');
   const ownerTurn = await import('../server/memory/owner-turn.mjs');
   const saved = new Map(); let sent;
-  const stand = { attachmentReferences: (await import('../src/lib/attachments.js')).attachmentReferences, assertTaskNotDeleted() {}, ownerTaskId: () => '', harnessAssignmentFromAgent: () => ({ id: 'claude' }), isExternalHarness: () => true, runLogsDir: '/fixture', join, retryLaunch: () => null, runs: saved, runHistory: { persist() {} }, OWNER_TURN, typedByOwner: ownerTurn.typedByOwner,
+  const stand = { agentTelemetry: { start() {} }, attachmentReferences: (await import('../src/lib/attachments.js')).attachmentReferences, assertTaskNotDeleted() {}, ownerTaskId: () => '', harnessAssignmentFromAgent: () => ({ id: 'claude' }), isExternalHarness: () => true, runLogsDir: '/fixture', join, retryLaunch: () => null, runs: saved, runHistory: { persist() {} }, OWNER_TURN, typedByOwner: ownerTurn.typedByOwner,
     readChannelsState: async () => ({ agentChannelAccess: { eva: { agent: { id: 'eva', name: 'Eva', workspace: '/fixture' } } } }), memberAvailability: { assertCanWork: async () => {} }, normalizeAgentProjects: () => [], mutateChannelsState: async () => {}, teamMessagePrompt, emitBridgeEvent() {}, chatOnce: async payload => { sent = payload; return { reply: 'ok' }; } };
   const api = new Function(...Object.keys(stand), `${['beginChatRun', 'boundedPasted', 'isPersonTurn', 'channelContextFromPayload', 'normalizeChannelVisibility', 'normalizeChannelMemberIds', 'deliverTeamMessage'].map(take).join('\n')}\nreturn { beginChatRun, deliverTeamMessage, isPersonTurn };`)(...Object.values(stand));
   let n = 0;

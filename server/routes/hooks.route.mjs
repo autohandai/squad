@@ -17,7 +17,7 @@ const ACTION = /^\/api\/hooks\/(claude|codex)\/(install|uninstall)$/;
 let sessions = null;
 
 export async function init(ctx) {
-  sessions = createExternalSessions({ runs: ctx.runs, persist: () => ctx.persistRuns?.(), emit: (name, payload) => ctx.emit?.(name, payload) });
+  sessions = createExternalSessions({ runs: ctx.runs, telemetry: ctx.agentTelemetry, persist: () => ctx.persistRuns?.(), emit: (name, payload) => ctx.emit?.(name, payload) });
 }
 
 function fail(ctx, res, error) {

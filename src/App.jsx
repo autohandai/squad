@@ -445,6 +445,7 @@ import { UpdateConsentNotice } from "@/components/account/UpdateConsentNotice";
 import { LegacyImportNotice } from "@/components/account/LegacyImportNotice";
 import { OwnerAccessNotice } from "@/components/account/OwnerAccessNotice";
 import { EngineAccountsSettings } from "@/components/settings/EngineAccountsSettings";
+import { TelemetrySettings } from "@/components/settings/TelemetrySettings";
 import { AccessSettings } from "@/components/settings/AccessSettings";
 import { SquadAnnouncements } from "@/components/account/SquadAnnouncements";
 import { UpdatesSettings } from "@/components/settings/UpdatesSettings";
@@ -26507,6 +26508,7 @@ function SettingsPage({
     { id: "connectors", label: copy.connectors || "Connectors" },
     { id: "memory", label: "Memory" },
     { id: "analytics", label: copy.analytics || "Analytics" },
+    { id: "telemetry", label: "OpenTelemetry" },
     { id: "cloud", label: "Cloud sync" },
     { id: "backups", label: "Backups" },
     { id: "updates", label: "Updates" },
@@ -27079,6 +27081,7 @@ function SettingsPage({
         />
       </>
     ),
+    "telemetry": () => (<><SettingsSectionHeader title="OpenTelemetry" description="Send what your members do to Grafana, Datadog, Honeycomb or any other OpenTelemetry collector." /><TelemetrySettings api={api} /></>),
     "agent-accounts": () => (<><SettingsSectionHeader title="Agent accounts" description="Sign in to Claude Code or Codex more than once, and choose which account each member runs with." /><EngineAccountsSettings api={api} /></>),
     connectors: () => (
       <>
