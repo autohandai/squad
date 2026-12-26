@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **What's new** is in the account menu.
 - Pick a time zone by city or offset (“auckland”, “+13”) when scheduling work.
 - The chat list says when a member needs your OK or asked you a question.
 - **Find in chat**: ⌘F (Ctrl F) finds words in the open chat or channel. The desktop app had no find.

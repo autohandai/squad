@@ -14460,6 +14460,7 @@ function AccountMenuButton({
           <DropdownMenuSeparator />
           {openAppInfo ? <AccountMenuItem icon={BookOpen} label={copy.about || "About"} onClick={() => choose(() => openAppInfo("about"))} /> : null}
           {openAppInfo ? <AccountMenuItem icon={FileText} label={copy.licensesAndAgreements || "Licenses and agreements"} onClick={() => choose(() => openAppInfo("licenses"))} /> : null}
+          {openAppInfo ? <AccountMenuItem icon={Sparkles} label={copy.whatsNew || "What’s new"} onClick={() => choose(() => openAppInfo("changelog"))} /> : null}
           <AccountMenuItem icon={Keyboard} label="Keyboard shortcuts" onClick={() => choose(openKeyboardShortcuts)} />
           {openFeedback ? (
             <>
