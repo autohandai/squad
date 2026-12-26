@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { File, FileImage, FileSpreadsheet, FileText, Paperclip, RotateCcw, Type, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ImagePreview } from "@/components/chat/ImagePreview";
 import { ATTACHMENT_COUNT_LIMIT, ATTACHMENT_LIMIT_BYTES, attachmentLabel, attachmentMime, attachmentReferences, attachmentSize, transferHasFiles } from "@/lib/attachments";
 import { cn } from "@/lib/utils";
 import { ownershipUrl } from '@/lib/ownership-client';
@@ -118,6 +119,8 @@ export function useAttachments(owner, api) {
   };
 }
 
+const isImageFile = file => file.kind === "image" || attachmentMime(file.name, file.mime).startsWith("image/");
+
 function FileThumbnail({ file }) {
   const mime = attachmentMime(file.name, file.mime);
   const isImage = file.kind === "image" || mime.startsWith("image/");
@@ -134,7 +137,7 @@ export function AttachmentList({ files = [], onRemove, onRetry, className }) {
       const pending = file.status === "uploading", error = file.status === "error";
       const content = <><FileThumbnail file={file} /><span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{file.name}</span><span className={cn("mt-0.5 block text-[11px]", error ? "text-destructive" : "text-muted-foreground")}>{pending ? "Uploading…" : error ? file.error : `${attachmentLabel(file)} · ${attachmentSize(file.size)}`}</span></span></>;
       return <div key={file.clientId || file.id} data-attachment-id={file.id} data-attachment-status={file.status || "ready"} className="flex min-w-0 max-w-full items-center gap-2 rounded-md border border-border/70 px-2 py-1.5 sm:max-w-72">
-        {onRemove || pending || error ? <div className="flex min-w-0 flex-1 items-center gap-2">{content}</div> : <a className="flex min-w-0 flex-1 items-center gap-2" href={ownershipUrl(file.url || `/api/attachments/${file.id}`)} download={file.name} target="_blank" rel="noreferrer">{content}</a>}
+        {onRemove || pending || error ? <div className="flex min-w-0 flex-1 items-center gap-2">{content}</div> : isImageFile(file) ? <ImagePreview url={ownershipUrl(file.previewUrl || file.url || `/api/attachments/${file.id}`)} name={file.name} /> : <a className="flex min-w-0 flex-1 items-center gap-2" href={ownershipUrl(file.url || `/api/attachments/${file.id}`)} download={file.name} target="_blank" rel="noreferrer">{content}</a>}
         {pending ? <Spinner className="size-3.5 text-muted-foreground" aria-label={`Uploading ${file.name}`} /> : null}
         {error && onRetry ? <Button type="button" variant="ghost" size="icon-sm" aria-label={`Retry ${file.name}`} onClick={() => onRetry(file.clientId)}><RotateCcw className="size-3.5" /></Button> : null}
         {onRemove ? <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${file.name}`} onClick={() => onRemove(file.clientId)}><X className="size-3.5" /></Button> : null}

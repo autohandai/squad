@@ -169,6 +169,8 @@ import {
   Store,
   Plug,
   ListPlus,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { Eye as EyeIcon, Pencil as PencilIcon, Volume2 as SpeakerIcon } from "lucide-react";
 import {

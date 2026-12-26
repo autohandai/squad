@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- Click an attached image to see it large, copy it or download it. One that didn't load can be tried again.
 - A long message gets a button that makes the message box taller.
 - ⌘L (Ctrl L) goes to the message box, or quotes what is highlighted.
 - Highlight something in a chat and choose **Quote** to ask about it.
