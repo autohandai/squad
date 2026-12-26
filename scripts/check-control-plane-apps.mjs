@@ -1,7 +1,8 @@
 // What a connected app can do beyond asking and reading (ADR-0359), against a
 // real bridge with offline fixture engines. No model is called.
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBridgeClient, createTools } from '../server/control-plane/runtime.mjs';
@@ -61,6 +62,20 @@ try {
     await refused(tools.get_usage({ member_id: 'nobody' }), /not found/);
     const fake = createTools({ get: async (path) => (path.startsWith('/api/harnesses/usage') ? { harnesses: [{ id: 'codex', label: 'Codex', status: 'available', windows: [{ label: 'Weekly', usedPercent: 91, resetsAt: 'soon' }] }] } : path === '/api/analytics' ? { usage: { byMember: [{ key: 'a', totalTokens: 12, runs: 2 }] } } : { agentChannelAccess: { a: { agent: { id: 'a', name: 'A', harness: { id: 'codex' } } }, b: { agent: { id: 'b', name: 'B', harness: { id: 'pi' } } } } }) });
     assert.deepEqual((await fake.get_usage()).members.map((row) => [row.near_limit, row.tokens]), [[true, 12], [null, 0]]);
+  });
+  await check('changes: a reviewer reads the diff of a member’s folder, without its secrets', async () => {
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Check', '-c', 'user.email=check@localhost', '-c', 'commit.gpgsign=false', ...args], { cwd: folder });
+    await refused(tools.get_changes({ member_id: ana }), /not a Git project/);
+    git('init', '-q'); await writeFile(join(folder, 'app.js'), 'one\ntwo\n'); await writeFile(join(folder, 'old.txt'), 'bye\n'); git('add', '-A'); git('commit', '-qm', 'start');
+    const before = execFileSync('git', ['status', '--porcelain'], { cwd: folder }).toString();
+    await writeFile(join(folder, 'app.js'), 'one\nthree\n'); await writeFile(join(folder, 'new file.js'), 'fresh\n'); await writeFile(join(folder, '.env'), 'TOKEN=hidden-value\n'); await rm(join(folder, 'old.txt'));
+    const found = await tools.get_changes({ member_id: ana });
+    assert.deepEqual(found.files.map((row) => [row.path, row.status]).sort(), [['.env', 'new'], ['app.js', 'changed'], ['new file.js', 'new'], ['old.txt', 'changed']]);
+    assert.match(found.patch, /-two\n\+three/); assert.match(found.patch, /\+fresh/); assert.ok(!found.patch.includes('hidden-value'), 'a secrets file is not shown'); assert.ok(found.files.find((row) => row.path === '.env').withheld);
+    assert.equal(before, ''); assert.equal(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: folder }).toString(), '', 'the index is untouched');
+    const one = await tools.get_changes({ member_id: ana, file: 'app.js' }); assert.deepEqual(one.files.map((row) => row.path), ['app.js']);
+    await refused(tools.get_changes({ member_id: ana, folder: '/etc' }), /one of the member's folders/);
+    await refused(tools.get_changes({ member_id: ana, thread_id: 'none' }), /./);
   });
   // MORE
 } finally { await bridge.close(); }

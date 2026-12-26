@@ -1,6 +1,7 @@
 // Git as a first-class object in channels (ADR-0022).
 //
 //   GET    /api/git/status?workspace=&branch=&remote=&fetch=1
+//   GET    /api/git/changes?workspace=&file=   → uncommitted files and patch
 //   GET    /api/git/watch                 → all bindings
 //   GET    /api/git/watch/:channelId      → binding, last status, events
 //   POST   /api/git/watch                 { channelId, repoPath, remote?, branch? }
@@ -23,6 +24,7 @@
 import { join } from "node:path";
 
 import { ciStatus, gitStatus, ghAvailable, listPullRequests, createPullRequest, recentCommits, DEFAULT_REMOTE, RECENT_COMMIT_LIMIT as INITIAL_COMMIT_ROWS } from "../git/status.mjs";
+import { folderChanges } from "../git/changes.mjs";
 import { diffSnapshots, mergeEvents } from "../git/events.mjs";
 
 export const name = "git";
@@ -316,6 +318,16 @@ export async function handle(req, res, url, ctx) {
         success: true,
         data: { ...status, pullRequests: listed.pullRequests, gh: { available: gh, error: listed.error || "" } },
       });
+    } catch (error) {
+      return fail(ctx, res, error);
+    }
+    return true;
+  }
+
+  if (pathname === "/api/git/changes" && req.method === "GET") {
+    try {
+      const workspace = await ctx.cleanWorkspace(String(url.searchParams.get("workspace") || ""));
+      ctx.json(res, 200, { success: true, data: await folderChanges(workspace, { file: String(url.searchParams.get("file") || "").slice(0, 1000) }) });
     } catch (error) {
       return fail(ctx, res, error);
     }

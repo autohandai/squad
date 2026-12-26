@@ -44,6 +44,16 @@ that hides usage in chats does not apply, because it exists to stop Squad
 reading usage on its own; here somebody asked. Only Claude Code and Codex
 report limits, so other engines answer `null`, not "fine".
 
+### Review file changes
+
+`get_changes` returns files and a diff. A reply thread works in its own copy
+(ADR-0346), so there the diff is exactly that member's work. Everywhere else
+members edit the project folder itself, and Git can't say who typed a line; the
+answer says "uncommitted changes, whoever made them" and doesn't pretend. Only
+the member's own saved folders can be asked for. Files that usually hold
+secrets (`.env`, keys, credentials) are named and their contents left out, on
+top of the redaction every answer gets.
+
 ## Consequences
 
 - Files a member changed before being stopped stay changed.
@@ -51,3 +61,5 @@ report limits, so other engines answer `null`, not "fine".
   mark, and the person's delete button, are the only guards.
 - `get_usage` starts the engine's own program to read its limits, at most once a
   minute.
+- A direct chat's changes are not told apart from the person's own edits in the
+  same folder. Changes already committed are not listed.

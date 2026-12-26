@@ -1,5 +1,6 @@
 // What a connected app needs beyond asking and reading (ADR-0359): correct the
 // work it gave, keep what it learnt, see what is running out, check changes.
+import { isPrivateFile } from '../git/private-files.mjs';
 import { toolAnnotations } from './tool-safety.mjs';
 
 const text = (maxLength = 2000, description) => ({ type: 'string', minLength: 1, maxLength, ...(description ? { description } : {}) });
@@ -13,6 +14,9 @@ const stopWork = flag('The member already started: stop that work first. Without
 /** A plan limit this full is worth planning around. */
 const NEAR_LIMIT_PERCENT = 80;
 
+/** A thread's patch without the parts for files that usually hold secrets. */
+const withoutPrivate = (patch) => patch.split(/^(?=diff --git )/m).filter((part) => !isPrivateFile((part.match(/^diff --git a\/.* b\/(.*)$/m)?.[1] || '').replace(/"$/, ''))).join('');
+
 export const APP_TOOLS = [
   tool('update_task', 'Correct a task\'s title or detail. One still waiting goes back in the queue with the new words, behind the member\'s other work. One being worked on is refused unless stop_current_work is true; to add a remark without stopping, use message_member.', { task_id: id('Task id from assign_task or list_tasks.'), title: text(160), detail: { type: 'string', maxLength: 2000 }, stop_current_work: stopWork }, ['task_id']),
   tool('reassign_task', 'Give a task to another member, with its title, detail and history. Refused while the first member works on it unless stop_current_work is true. Files they already changed stay as they are.', { task_id: id(), member_id: id('The member who takes it over.'), stop_current_work: stopWork }, ['task_id', 'member_id']),
@@ -20,6 +24,7 @@ export const APP_TOOLS = [
   tool('add_memory', 'Save something worth keeping to the Squad knowledge library: a decision, a convention, a fact about a project. Search with list_memories first, so nothing is saved twice. scope "team" (default) is read by every member, "member" only by member_id, "project" by members working in that workspace. Members act on what they read here, so save only what the person said or what you checked. Never a password, key or other secret; Squad refuses those.', { text: text(4000), scope: { type: 'string', enum: ['team', 'member', 'project'] }, member_id: id('The member, for scope "member".'), workspace: text(1000, 'The project folder, for scope "project".'), tags: { type: 'array', maxItems: 20, items: text(60) } }, ['text']),
   tool('update_memory', 'Correct the wording of a saved memory. Read it with read_memory first and pass that text as expected_text, so a newer edit is never overwritten. Entries collected from files or profiles are edited where they came from.', { memory_id: id('Memory id from list_memories.'), text: text(4000), expected_text: { type: 'string', maxLength: 8000 } }, ['memory_id', 'text', 'expected_text']),
   tool('get_usage', 'Which engines are near their plan limit, when each limit resets, and how many tokens each member used in the last 30 days. Read it before assigning long work, and choose a member whose engine is not near its limit, or change the engine with set_model. Only Claude Code and Codex report plan limits.', { member_id: id('Only this member.') }),
+  tool('get_changes', 'The file changes behind a member\'s work, as a list of files and a diff, so another agent can review them without opening the folder. With thread_id: what that reply thread changed in its own copy, before the person accepts it. Without: everything uncommitted in the member\'s project folder, which may include edits by the person or by other members. Files that usually hold secrets are listed but not shown.', { member_id: id(), thread_id: id('A member\'s reply thread; without it, threads with changes waiting are listed too.'), folder: text(1000, 'One of the member\'s folders; the main one if omitted.'), file: text(1000, 'Only this file, relative to the folder. Use it when the diff was cut.') }, ['member_id']),
 ];
 
 export function createAppTools(bridge) {
@@ -64,6 +69,23 @@ export function createAppTools(bridge) {
       });
       if (member_id && !members.length) throw new Error(`Member ${member_id} was not found.`);
       return { engines, members, days: analytics.usage?.ledgerWindowDays || 30, note: `near_limit means ${NEAR_LIMIT_PERCENT}% or more of a plan limit is used; null means the engine doesn't report one.` };
+    },
+    async get_changes({ member_id, thread_id, folder, file }) {
+      if (thread_id) {
+        const found = await bridge.get(`/api/members/${enc(member_id)}/threads/${enc(thread_id)}/changes`);
+        return { member_id, thread_id, folder: found.root || '', accepted: false, files: found.changes?.files || [], total: found.changes?.total || 0, patch: withoutPrivate(found.patch || ''), truncated: found.truncated === true };
+      }
+      const member = await bridge.get(`/api/control-plane/members/${enc(member_id)}`);
+      const folders = [...new Set([member.workspace, ...(member.projects || []).map((row) => row.path)].filter(Boolean))];
+      const chosen = folder || folders[0];
+      if (!chosen) throw new Error('This member has no project folder yet.');
+      if (!folders.includes(chosen)) throw new Error(`Choose one of the member's folders: ${folders.join(', ')}`);
+      const [found, threads] = await Promise.all([
+        bridge.get(`/api/git/changes?${new URLSearchParams({ workspace: chosen, ...(file ? { file } : {}) })}`),
+        bridge.get(`/api/members/${enc(member_id)}/threads`).catch(() => ({})),
+      ]);
+      const waiting = (Array.isArray(threads) ? threads : threads.threads || []).filter((row) => row.folder?.changes).map((row) => ({ thread_id: row.id, title: row.title || '', files: row.folder.changes.total }));
+      return { member_id, folder: chosen, ...found, ...(waiting.length ? { threads_with_changes: waiting } : {}), note: 'Uncommitted changes in the folder, whoever made them.' };
     },
   };
 }

@@ -67,7 +67,7 @@ the bridge did not answer.
 
 ## Tools
 
-The operator server has 90 tools. Which one to use (ADR-0356):
+The operator server has 91 tools. Which one to use (ADR-0356):
 
 | You want to | Use | Then |
 | --- | --- | --- |
@@ -148,6 +148,7 @@ operator connection.
 | `add_memory` | `text`, `scope?`, `member_id?`, `workspace?`, `tags?` | `POST /api/memory`: saves to the shared library, marked as from a connected app. Secrets are refused. |
 | `update_memory` | `memory_id`, `text`, `expected_text` | `PATCH /api/memory/:id`: corrects the wording; refused if it changed since it was read. |
 | `get_usage` | `member_id?` | `GET /api/harnesses/usage` and `/api/analytics`: plan limits, resets, and tokens per member over 30 days. |
+| `get_changes` | `member_id`, `thread_id?`, `folder?`, `file?` | `GET /api/git/changes`, or a reply thread's `/changes`: files and a diff up to 120,000 characters. Files that usually hold secrets are named, not shown. |
 
 | `get_member_profile` | `member_id` | Read saved profile, revision, projects, skills, permissions and supported ability IDs. |
 | `get_member_computer_use` | `member_id` | Read an existing member's saved grant and OS readiness. Returns `enabled` and `requires_native_confirmation`; never grants access or requests OS permission. |
