@@ -280,7 +280,7 @@ export const TOOLS = [
   },
   {
     name: 'list_memories',
-    description: 'Search the Squad knowledge library, optionally by member. This operator connection reads memories visible to the person; it is never supplied to a managed Squad member. Returns 20 at a time, long ones shortened; read_memory reads one in full. detail:"full" adds the library\'s members, groups, links, sources and settings.',
+    description: 'Search the Squad knowledge library, optionally by member. This operator connection reads memories visible to the person; it is never supplied to a managed Squad member. Returns 20 at a time. A small answer comes whole; a large one has long entries shortened, and says so; read_memory reads one in full. detail:"full" always adds the library\'s members, groups, links, sources and settings, "summary" never does.',
     inputSchema: { type: 'object', properties: { member_id: id('Filter by owner.'), query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: { type: 'integer', minimum: 0, maximum: 100000 }, detail: { type: 'string', enum: ['summary', 'full'] } }, additionalProperties: false },
   },
   {

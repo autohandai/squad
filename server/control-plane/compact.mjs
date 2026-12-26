@@ -7,6 +7,15 @@ const clip = (value, limit) => { const text = String(value ?? '').trim(); return
 /** The row without fields that say nothing: "", null, undefined, []. */
 export const filled = (row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== '' && value !== null && value !== undefined && !(Array.isArray(value) && !value.length)));
 
+/**
+ * A list as it always was while that is small, short rows once it isn't.
+ * Apps written for the full lists keep working without asking for them, and
+ * nobody loads a large library by accident (ADR-0356).
+ */
+export const FULL_LIST_CHARS = 20_000;
+export const fitsWhole = (value) => JSON.stringify(value).length <= FULL_LIST_CHARS;
+export const SHORTENED = 'Shortened because the full list is large. Pass detail:"full" for every field.';
+
 export function memoryRow(entry = {}) {
   const text = clip(entry.text, 400), title = clip(entry.title, 120);
   return filled({

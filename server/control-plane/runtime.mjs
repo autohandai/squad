@@ -11,7 +11,7 @@
 // computer lifecycle are never exposed; see docs/integration/control-plane.md.
 
 import { randomUUID } from 'node:crypto';
-import { artifactRow, memoryRow, taskRow } from './compact.mjs';
+import { SHORTENED, fitsWhole, artifactRow, memoryRow, taskRow } from './compact.mjs';
 import { createManagementTools } from './management.mjs';
 import { createOwnershipTools } from './ownership-tools.mjs';
 
@@ -556,10 +556,10 @@ export function createTools(bridge) {
 
     async get_artifact({ artifact_id } = {}) { return bridge.get(`/api/artifacts/${encodeURIComponent(artifact_id)}`); },
 
-    async list_memories({ member_id, query = '', limit = 20, offset = 0, detail = 'summary' } = {}) {
+    async list_memories({ member_id, query = '', limit = 20, offset = 0, detail } = {}) {
       const data = await bridge.get(`/api/memory?${new URLSearchParams({ owner: member_id || '', query, limit: String(limit), offset: String(offset) })}`);
-      if (detail === 'full') return data;
-      return { records: (data.records || []).map(memoryRow), total: data.total, offset: data.offset, hasMore: data.hasMore, ...(data.warnings?.length ? { warnings: data.warnings } : {}) };
+      if (detail === 'full' || (!detail && fitsWhole(data))) return data;
+      return { records: (data.records || []).map(memoryRow), total: data.total, offset: data.offset, hasMore: data.hasMore, ...(data.warnings?.length ? { warnings: data.warnings } : {}), ...(detail ? {} : { shortened: SHORTENED }) };
     },
 
     async read_memory({ memory_id } = {}) { return bridge.get(`/api/memory/${encodeURIComponent(memory_id)}`); },

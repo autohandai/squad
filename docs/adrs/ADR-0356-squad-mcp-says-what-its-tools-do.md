@@ -45,8 +45,11 @@ A review of the Squad MCP server from a connected client's side found:
 
 ## Consequences
 
-- A client that read `text`, `members` or `runs` in full from `list_memories` or
-  `list_routines` without asking must now pass `detail: "full"`, and
+- A client that reads `text`, `members` or `runs` in full from `list_memories` or
+  `list_routines` still gets them while the answer is under 20,000 characters
+  (changed 2026-12-27; it first had to pass `detail: "full"`). Above that it gets
+  short rows and a note saying how to ask, so a very large library still breaks
+  an app that never asks. Also,
   `ownership` moved from each member row to the top of `list_members`. The
   copy inside the Autohand CLI keeps its older shape until it is refreshed.
 - Annotations are hints. A client may ignore them; Squad's own rules still

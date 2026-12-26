@@ -1,7 +1,7 @@
 import { INSTRUCTIONS_INPUT_LIMIT, INSTRUCTIONS_LIMIT, fitInstructions, isContinuation, memoriesWith, replaceContinuations } from './instruction-blocks.mjs';
 import { randomUUID } from 'node:crypto';
 import { toolAnnotations } from './tool-safety.mjs';
-import { routineRow } from './compact.mjs';
+import { SHORTENED, fitsWhole, routineRow } from './compact.mjs';
 import { CHANNEL_NOTIFICATION_MODES } from '../../src/lib/channel-notifications.js';
 import { GROUP_CHAT_MAX_MEMBERS, isGroupChat } from '../../src/lib/group-chats.js';
 import { detectRecurringWork } from '../../src/lib/work-plans.js';
@@ -68,7 +68,7 @@ export const MANAGEMENT_TOOLS = [
   tool('convert_group_chat', 'Convert a group into an explicitly public or private channel. Retains its ID, members, messages and threads. Optional name renames it; request_id makes conversion replay safe without overwriting later edits.', { group_id: id(), visibility: { type: 'string', enum: ['public', 'private'] }, name: text(80), request_id: text(128) }, ['group_id', 'visibility']),
   tool('delete_group_chat', 'Delete a group chat and its messages/threads from this Squad. Refuses if it has already been converted to a channel. Existing member profiles and their direct conversations are preserved.', { group_id: id() }, ['group_id']),
   tool('send_channel_message', 'Post into a channel/group thread and optionally dispatch the explicitly named channel members. Omit member_ids to publish only. Replies persist in the thread even if this MCP client disconnects. Returns one run_id per member; read each answer with wait_for_reply or in the thread.', { channel_id: id(), thread_id: id(), text: text(20000), member_ids: ids() }, ['channel_id', 'text']),
-  tool('list_routines', 'Read saved automations (routines): trigger, schedule in words, pause/enabled state, next occurrence, webhook and last run; optionally one member\'s. Newest page of 20 by default, instructions shortened; get_routine reads one in full with its run history. detail:"full" returns every field of every row.', { member_id: id(), limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: { type: 'integer', minimum: 0, maximum: 100000 }, detail: { type: 'string', enum: ['summary', 'full'] } }),
+  tool('list_routines', 'Read saved automations (routines): trigger, schedule in words, pause/enabled state, next occurrence, webhook and last run; optionally one member\'s. A small list comes whole; a large one 20 at a time with instructions shortened, and says so. get_routine reads one in full with its run history. detail:"full" returns every field of every row, "summary" always the short rows.', { member_id: id(), limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: { type: 'integer', minimum: 0, maximum: 100000 }, detail: { type: 'string', enum: ['summary', 'full'] } }),
   tool('get_routine', 'Read one automation (routine), its webhook URL when it has one, and its run history.', { routine_id: id() }, ['routine_id']),
   tool('preview_routine', 'Check a schedule (explicit, or `when` in the person\'s words) and show it in words with its next three occurrences, without saving or running it. Omitted timeZone means this computer\'s.', { schedule, when }, []),
   tool('create_routine', 'Save an automation (routine) for an existing member. A request such as "remind me every day at 9am to stretch" or "every Monday, summarise open PRs" is a routine: pass `when` (or `schedule`), instructions written as what the member does each run, and enabled:true, because the person\'s direct request authorizes it. Without enabled:true it is saved paused. Times use this computer\'s timezone unless schedule.timeZone says otherwise. trigger "webhook" instead creates a secret URL that starts it; the receipt carries webhook.url. Uses the member workspace unless overridden. Never runs it immediately. Confirm back in plain words: what, when (the receipt\'s description and timezone) and the next run.', { member_id: id(), ...routineFields }, ['member_id', 'title', 'instructions']),
@@ -250,11 +250,14 @@ export function createManagementTools(bridge, legacy) {
       }));
       return { channel_id, thread_id: threadId, message_id: messageId, deliveries, note: recipients.length ? 'Dispatched only the requested members. Check each run receipt; retrying this send creates a new message.' : 'Published without dispatching any member.' };
     },
-    async list_routines({ member_id, limit = 20, offset = 0, detail = 'summary' } = {}) {
+    async list_routines({ member_id, limit, offset = 0, detail } = {}) {
       const data = await bridge.get(`/api/routines${member_id ? `?memberId=${encodeURIComponent(member_id)}` : ''}`);
       const all = data.routines || [];
-      const page = all.slice(offset, offset + limit);
-      return { routines: detail === 'full' ? page : page.map(routineRow), total: all.length, offset, hasMore: offset + page.length < all.length, now: data.now };
+      // Not asked for a page or a shape: the whole list, as before, while it is small.
+      const whole = !detail && !limit && !offset && fitsWhole(all);
+      const page = whole ? all : all.slice(offset, offset + (limit || 20));
+      const full = whole || detail === 'full' || (!detail && fitsWhole(page));
+      return { routines: full ? page : page.map(routineRow), total: all.length, offset, hasMore: offset + page.length < all.length, now: data.now, ...(full || detail ? {} : { shortened: SHORTENED }) };
     },
     get_routine: ({ routine_id }) => bridge.get(`/api/routines/${encodeURIComponent(routine_id)}`),
     preview_routine: (args = {}) => {

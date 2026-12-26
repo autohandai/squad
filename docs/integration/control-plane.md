@@ -85,8 +85,9 @@ Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
 client can stop asking before a read and keep asking before a deletion. An
 unlisted tool is announced as destructive and fails the checks.
 
-Lists return short rows with `total` and `hasMore`; `list_memories` and
-`list_routines` take `detail: "full"` for every field.
+Lists return `total` and `hasMore`. `list_memories` and `list_routines` answer in
+full while that is under 20,000 characters, and with short rows and a `shortened`
+note above it. `detail: "full"` or `"summary"` always gives that one.
 
 `wait_for_reply` waits 45 seconds unless told otherwise, because many clients
 drop a call at 60. A client that sends `_meta.progressToken` gets

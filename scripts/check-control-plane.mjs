@@ -89,14 +89,20 @@ for (const [name, readOnly, destructive] of [['list_tasks', true, false], ['mess
     '/api/artifacts': { artifacts: Array.from({ length: 25 }, (_, index) => ({ id: `a${index}`, title: 't', html: long })) },
     '/api/routines': { now: 'n', routines: [{ id: 'r1', title: 'Daily', instructions: long, runs: [{ reply: long }], lastRun: { id: 'x', status: 'completed', reply: long } }] } };
   const lists = createTools({ get: async (path) => wire[path.split('?')[0]] });
-  const memories = await lists.list_memories({});
+  const memories = await lists.list_memories({ detail: 'summary' });
   ok(JSON.stringify(memories).length < 700, 'a memory row is short'); eq(memories.records[0].truncated, true, 'and says it was cut'); eq(memories.total, 41, 'the total is kept'); eq(memories.hasMore, true, 'more is announced');
   eq((await lists.list_memories({ detail: 'full' })).records[0].text.length, 3000, 'detail full keeps the old answer');
   const artifacts = await lists.list_artifacts({ offset: 20 });
   eq(artifacts.artifacts.length, 5, 'artifacts page'); eq(artifacts.total, 25, 'artifact total'); eq(artifacts.hasMore, false, 'last artifact page');
-  const routines = await lists.list_routines({});
+  const routines = await lists.list_routines({ detail: 'summary' });
   ok(JSON.stringify(routines).length < 800, 'a routine row leaves its run history to get_routine'); eq(routines.routines[0].lastRun.status, 'completed', 'the last run is still there');
   eq((await lists.list_routines({ detail: 'full' })).routines[0].runs.length, 1, 'detail full keeps the runs');
+  // An app that never heard of detail gets what it always got, until that is large.
+  ok((await lists.list_memories({})).sources, 'a small library answers whole'); eq((await lists.list_routines({})).routines[0].runs.length, 1, 'and so do few routines');
+  wire['/api/memory'].records = Array.from({ length: 20 }, () => wire['/api/memory'].records[0]);
+  wire['/api/routines'].routines = Array.from({ length: 30 }, () => wire['/api/routines'].routines[0]);
+  const large = [await lists.list_memories({}), await lists.list_routines({})];
+  ok(large.every((answer) => /detail:"full"/.test(answer.shortened) && JSON.stringify(answer).length < 20_000), 'a large one is short and says so'); eq(large[1].routines.length, 20, 'one page');
 }
 {
   const waiting = createTools({ get: async (path) => (path === '/api/workflows' ? { channels: { general: [{ id: 'w', name: 'Release', steps: [{ id: 's1', memberId: 'kai', title: 'Publish' }], runs: [{ id: 'run-1', status: 'waiting_approval', pendingApproval: { stepId: 's1', requestedAt: 'now' } }, { id: 'run-0', status: 'completed' }] }] } } : {}) });
