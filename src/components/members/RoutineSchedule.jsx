@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { DAY_LABELS, MONTH_LABELS, ROUTINE_KINDS, ROUTINE_PRESETS, RUN_LIMIT_OPTIONS, applyRoutinePreset, formatInZone, matchingRoutinePreset, scheduleFromDraft, timeZoneChoices } from "@/lib/routines";
+import { DAY_LABELS, MONTH_LABELS, ROUTINE_KINDS, ROUTINE_PRESETS, RUN_LIMIT_OPTIONS, applyRoutinePreset, formatInZone, matchingRoutinePreset, scheduleFromDraft } from "@/lib/routines";
+import { TimeZonePicker } from "@/components/members/TimeZonePicker";
 import { cn } from "@/lib/utils";
 
 // The Schedule section of the Automations editor (ADR-0110). Divider rows,
@@ -38,8 +39,6 @@ function TimeField({ value, onChange, label = "Time" }) {
 export function RoutineSchedule({ value, onChange, preview, locale, copy = {}, className }) {
   const draft = value;
   const [next, setNext] = useState({ description: "", labels: [], problems: [], error: "", loading: false });
-  const zones = useRef(null);
-  if (!zones.current) zones.current = timeZoneChoices();
   const schedule = scheduleFromDraft(draft);
   const scheduleKey = JSON.stringify(schedule);
 
@@ -259,21 +258,7 @@ export function RoutineSchedule({ value, onChange, preview, locale, copy = {}, c
       {draft.kind !== "manual" ? (
         <>
           <Row label={copy.routineTimeZone || "Time zone"}>
-            <Select value={draft.timeZone} onValueChange={(timeZone) => update({ timeZone })}>
-              <SelectTrigger className="h-9 w-full text-sm sm:w-72" aria-label="Time zone">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectLabel>Time zone</SelectLabel>
-                  {zones.current.map((zone) => (
-                    <SelectItem key={zone} value={zone}>
-                      {zone}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+            <TimeZonePicker value={draft.timeZone} onChange={(timeZone) => update({ timeZone })} />
           </Row>
           <Row label={copy.routineRunLimit || "Run limit"} hint="Stops a stuck run">
             <Select value={String(draft.maxRunMinutes || 0)} onValueChange={(minutes) => update({ maxRunMinutes: Number(minutes) || 0 })}>

@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- Pick a time zone by city or offset (“auckland”, “+13”) when scheduling work.
 - The chat list says when a member needs your OK or asked you a question.
 - **Find in chat**: ⌘F (Ctrl F) finds words in the open chat or channel. The desktop app had no find.
 - Click an attached image to see it large, copy it or download it. One that didn't load can be tried again.

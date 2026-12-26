@@ -40,6 +40,13 @@ export function browserTimeZone() {
   }
 }
 
+/** "GMT+13" for a zone today, daylight saving included; "" for an unknown one. */
+export function timeZoneOffset(timeZone, now = new Date()) {
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone, timeZoneName: "shortOffset" }).formatToParts(now).find((part) => part.type === "timeZoneName")?.value || "";
+  } catch { return ""; }
+}
+
 export function timeZoneChoices() {
   try {
     const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
