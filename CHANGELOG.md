@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- Highlight part of a reply and Copy takes just that part.
 - Wrap long lines in a code block; Squad remembers the choice.
 - **Interactive answers** keep what you ticked and typed, follow light and dark as you switch, open larger, and work in reply threads and channels as well as direct messages.
 - **Folders where you chat.** The folder list in the composer now removes folders as well as adding them, and offers Documents, Desktop and Downloads by name. Onboarding offers them too. A member can have 12 folders instead of 5.

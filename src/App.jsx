@@ -12188,7 +12188,7 @@ function ChannelsPage({
           return (
             <>
               {agentMessage ? <ReadAloudButton compact text={message.body} message={message} memberId={message.agentId || ""} copy={copy} /> : null}
-              <CopyButton text={message.role === "user" ? message.body || "" : withoutRecoveryNotices(message.body || "")} label="Copy message" />
+              <CopyButton text={message.role === "user" ? message.body || "" : withoutRecoveryNotices(message.body || "")} label="Copy message" within="[data-message-id]" />
             </>
           );
         }}
@@ -17093,7 +17093,7 @@ function AgentResponseMessage({ agent, message, onDraft, replyAction, computerEv
           {fallbackLabel(message.routing) ? <span className="truncate text-muted-foreground">· {fallbackLabel(message.routing, { model: false })}</span> : null}
           {message.status === "stopped" ? <span>· Stopped</span> : null}
           {hasVisibleAnswer && !isError ? <ReadAloudButton text={view.answer} message={message} memberId={agent.id} auto={Boolean(agent.readAloud)} compact={compact} copy={copy} /> : null}
-          {hasVisibleAnswer && !isError && !isLoading ? <CopyButton text={view.answer} label="Copy reply" className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" /> : null}
+          {hasVisibleAnswer && !isError && !isLoading ? <CopyButton text={view.answer} label="Copy reply" within="[data-message-id]" className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" /> : null}
           {replyAction}
         </div>
 
