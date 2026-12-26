@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {startBridge,startBrowser,until} from './lib/reliability-browser.mjs';
+import {delay,startBridge,startBrowser,until} from './lib/reliability-browser.mjs';
 import {prepareModelRoutingFixture} from './lib/model-routing-fixtures.mjs';
 import {seedOwnedBrowserFixture} from './lib/owned-bridge-fixture.mjs';
 
@@ -32,10 +32,14 @@ try{
     await until(()=>browser.evaluate("Boolean(document.querySelector('[data-testid=chat-engine-label]'))"),'chat header',60000);
     // A real pointer click at the chip: a hidden chip (it used to be hidden
     // below 640px) has no box to click and fails here.
-    const [x,y]=JSON.parse(await browser.evaluate("JSON.stringify((()=>{const r=document.querySelector('[data-testid=chat-engine-label]').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,r.width];})())"));
+    // One click, no retry: a second try would hide a menu that closes itself.
+    const box=()=>browser.evaluate("JSON.stringify((()=>{const r=document.querySelector('[data-testid=chat-engine-label]').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,r.width];})())");
+    let still='';await until(async()=>{const now=await box();await delay(250);still=await box();return still===now;},'chat header at rest');
+    const [x,y]=JSON.parse(still);
+    await browser.evaluate("window.__clicked='nothing';document.addEventListener('click',event=>{window.__clicked=event.target.closest?.('button')?.outerHTML.slice(0,200)||event.target.tagName;},{capture:true,once:true})");
     assert.ok(x>0&&y>0,'the engine chip is visible in the header');
     for(const type of ['mousePressed','mouseReleased'])await browser.send('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1});
-    await until(()=>browser.evaluate("Boolean(document.querySelector('[data-slot=popover-content] [data-testid=primary-engine]'))"),'engine menu open');
+    await until(()=>browser.evaluate("Boolean(document.querySelector('[data-slot=popover-content] [data-testid=primary-engine]'))"),'engine menu open').catch(async error=>{throw new Error(`${error.message}; clicked ${x},${y}: ${await browser.evaluate('window.__clicked')}; chip now ${await box()}`);});
   };
   const turns=async engine=>(await readFile(join(bridge.directory,'model-calls.jsonl'),'utf8').catch(()=>'')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(row=>row.engine===engine&&row.kind==='turn');
   const closeMenu=async()=>{await key('Escape','Escape',27);await until(()=>browser.evaluate("!document.querySelector('[data-slot=popover-content]')"),'menu closed');};
