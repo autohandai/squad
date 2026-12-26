@@ -186,8 +186,12 @@ try {
     await browser.evaluate(`document.querySelector('[role="option"]').click()`);
     const project = await until(async () => (await bridge.api('/api/channels')).data.channels.find(item => item.id === channel.id)?.projects?.find(item => !existingProjects.includes(item.path)), 'confirmed new project from normal UI');
     assert.ok((await bridge.api('/api/workspaces')).data.some(workspace => workspace.path === project.path) || (await bridge.api('/api/runtime')).data.defaultWorkspace === project.path, 'UI project must be a real offered folder');
+    // The bridge has it before the window has drawn it (CI, 2026-12-27).
+    const removeButton = `!!document.querySelector('button[aria-label=${JSON.stringify('Remove ' + project.name)}]')`;
+    await until(() => browser.evaluate(removeButton), 'new project in the window');
     await browser.click('Remove ' + project.name);
     await until(async () => !(await bridge.api('/api/channels')).data.channels.find(item => item.id === channel.id).projects.some(item => item.path === project.path), 'confirmed project removal');
+    await until(() => browser.evaluate(`!(${removeButton})`), 'removed project gone from the window');
     await browser.evaluate(`[...document.querySelectorAll('button[role="combobox"]')].find(button => button.textContent.includes('Add a known folder')).click()`);
     await until(() => browser.evaluate(`!!document.querySelector('[role="option"]')`), 'project restoration options');
     await browser.evaluate(`document.querySelector('[role="option"]').click()`);
