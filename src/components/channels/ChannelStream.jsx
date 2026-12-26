@@ -12,6 +12,7 @@ import { QUICK_REACTIONS, reactionName, searchReactions } from "@/lib/reactions"
 import { isNoTextReply, withoutRecoveryNotices } from "@/lib/chat-recovery";
 import { channelMessageTime, channelReplyIndex, channelThreadSummary, isChannelPlaceholder, normalizeChannelReplyMode } from "@/lib/channel-replies";
 import { targetChipMemberIds } from "@/lib/channel-mentions";
+import { FindInChat } from "@/components/chat/FindInChat";
 import { JumpToLatest } from "@/components/chat/JumpToLatest";
 import { cn } from "@/lib/utils";
 import { fallbackLabel } from "@/lib/model-routing";
@@ -512,6 +513,7 @@ export function ChannelStream({
         );
       })}
       <div ref={endRef} />
+      {!threadView ? <FindInChat anchorRef={endRef} watch={ordered.length} /> : null}
       {!threadView ? <JumpToLatest anchorRef={endRef} watch={ordered.length} /> : null}
     </div>
   );

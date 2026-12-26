@@ -1044,3 +1044,7 @@ html[data-skin="grove"] .chat-agent-answer { line-height: 1.7; }
 html[data-skin="ember"] :is(.chat-writing-surface, .quick-chat-composer-card) { border-radius: var(--radius); border-bottom: 2px solid var(--primary); }
 html[data-skin="ember"] .chat-agent-answer :is(h2, h3) { color: var(--primary); }
 html[data-skin="soft"] :is(.chat-writing-surface, .quick-chat-composer-card) { box-shadow: var(--skin-elevation-strong); }
+
+/* Find in chat (ADR-0364) */
+::highlight(squad-find) { background-color: color-mix(in srgb, #f5c542 38%, transparent); }
+::highlight(squad-find-current) { background-color: #f5c542; color: #1c1a15; }

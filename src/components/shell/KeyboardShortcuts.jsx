@@ -28,6 +28,7 @@ const GROUPS = [
       ["Enter", "Send"],
       ["Shift Enter", "New line"],
       [`${MOD} Enter`, "Send now, interrupting the running reply"],
+      [`${MOD} F`, "Find in this chat"],
       [`${MOD} L`, "Go to the message box, or quote what is highlighted"],
       ["↑", "In an empty composer, bring back your last message"],
       ["@", "Mention a file or skill"],

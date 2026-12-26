@@ -402,6 +402,7 @@ import { channelSlug } from "@/lib/channel-name";
 import { copyText } from "@/lib/copy-text";
 import { CodeBlock } from "@/components/chat/CodeBlock";
 import { CopyButton } from "@/components/chat/CopyButton";
+import { FindInChat } from "@/components/chat/FindInChat";
 import { SelectionQuote } from "@/components/chat/SelectionQuote";
 import { JumpToLatest } from "@/components/chat/JumpToLatest";
 import { KeyboardShortcuts, openKeyboardShortcuts } from "@/components/shell/KeyboardShortcuts";
@@ -16507,6 +16508,7 @@ function Conversation({
                   <ConnectorOffer messages={visibleMessages} /><FolderOffer messages={visibleMessages} />
                   <div ref={messagesEndRef} aria-hidden="true" />
                   <JumpToLatest anchorRef={messagesEndRef} watch={localizedMessages.length} />
+                  <FindInChat anchorRef={messagesEndRef} watch={localizedMessages.length} />
                   <SelectionQuote anchorRef={messagesEndRef} onQuote={quoteInReply} onFocus={() => promptRef.current?.focus()} />
                 </div>
               </>
