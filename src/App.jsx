@@ -15795,6 +15795,10 @@ function Conversation({
   };
 
   // Put text in the composer with the caret at the end, ready to change.
+  const [tallComposer, setTallComposer] = useState(false);
+  // Back to its own size once the message is sent or cleared.
+  useEffect(() => { if (!prompt) setTallComposer(false); }, [prompt]);
+
   function editPrompt(text) {
     const value = String(text || "");
     updatePrompt(value);
@@ -16560,8 +16564,13 @@ function Conversation({
                   onPasteText={notePaste}
                   onKeyDown={handlePromptKeyDown}
                   placeholder={formatCopy(copy.talkToPlaceholder, { name: agent.name })}
-                  className="peer max-h-64 min-h-[3.25rem] resize-none border-0 bg-transparent px-3.5 py-3 text-base leading-6 shadow-none focus-visible:ring-0 md:text-[15px]"
+                  className={cn(tallComposer ? "peer h-[50vh] max-h-[50vh]" : "peer max-h-64", "min-h-[3.25rem] resize-none border-0 bg-transparent px-3.5 py-3 text-base leading-6 shadow-none focus-visible:ring-0 md:text-[15px]")}
                 />
+                {tallComposer || prompt.length > 320 || prompt.split("\n").length > 6 ? (
+                  <Button type="button" variant="ghost" size="icon-sm" className="absolute right-1 top-1 size-7 bg-card text-muted-foreground" aria-pressed={tallComposer} aria-label={tallComposer ? "Make the message box smaller" : "Make the message box taller"} title={tallComposer ? "Smaller" : "Taller"} onClick={() => { setTallComposer(!tallComposer); promptRef.current?.focus(); }}>
+                    {tallComposer ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                  </Button>
+                ) : null}
                 {/* Only while the composer is focused and empty: the keys that
                     are not on any button. */}
                 <p className="pointer-events-none hidden px-3.5 pb-1 text-[11px] text-muted-foreground peer-placeholder-shown:peer-focus:block" aria-hidden="true">
