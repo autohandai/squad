@@ -303,7 +303,7 @@
     "check:quick-chat:browser": "node scripts/check-quick-chat-layout.mjs",
     "check:pair-phone-menu:browser": "node scripts/check-pair-phone-menu-browser.mjs",
     "check:stop-isolation": "node scripts/check-stop-isolation.mjs",
-    "check:task-assignments": "node scripts/check-task-assignments.mjs && node scripts/check-routine-task-delete-race.mjs && node scripts/check-work-task-delete-race.mjs",
+    "check:task-assignments": "node scripts/check-task-assignments.mjs && node scripts/hermetic-run.mjs scripts/check-routine-task-delete-race.mjs && node scripts/hermetic-run.mjs scripts/check-work-task-delete-race.mjs",
     "check:conversation-history": "node scripts/check-conversation-history.mjs && node scripts/hermetic-run.mjs scripts/check-thread-history-races.mjs && node scripts/hermetic-run.mjs scripts/check-chat-history-admission.mjs && node scripts/check-conversation-queue-race.mjs && node scripts/hermetic-run.mjs scripts/check-conversation-goal-race.mjs",
     "check:conversation-history:browser": "node scripts/check-conversation-history-browser.mjs",
     "check:optional-git-engine": "node scripts/check-optional-git-engine.mjs",
