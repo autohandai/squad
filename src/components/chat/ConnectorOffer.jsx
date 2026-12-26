@@ -79,11 +79,13 @@ function Offer({ app, reason, request, chat, onDone, asked = false }) {
     finally { setBusy(false); }
   }
   const wants = app.asked ? `${app.asked} works through ${app.name}` : `${member.name} can ${app.what}`;
+  const after = chat.purpose === "routine" ? (allowed ? "" : `${member.name} will be able to use your connectors.`)
+    : allowed ? `${member.name} then goes on with this.` : `${member.name} will be able to use your connectors, and then goes on with this.`;
   const [title, detail, action, run] = gap === "allow"
     ? [`Let ${member.name} use ${app.name}?`, `${app.name} is connected, but ${member.name} can’t use your connectors yet. This lets them use all of them.`, "Allow", allow]
     : gap === "fix"
       ? [`${app.name} needs a look`, item.enabled ? item.health?.message || "It isn’t answering." : "It’s connected but switched off.", fixable ? "Turn on" : "Open Connectors", fixable ? turnOn : () => window.location.assign("/settings/connectors")]
-      : [`Connect ${app.name}?`, `${reason || `${wants} once it’s connected.`} ${allowed ? "" : `${member.name} will be able to use your connectors, and`} ${allowed ? `${member.name} then goes` : "then goes"} on with this.`.replace(/\s+/g, " "), "Connect", () => setDialog(true)];
+      : [`Connect ${app.name}?`, `${reason || `${wants} once it’s connected.`} ${after}`.replace(/\s+/g, " "), "Connect", () => setDialog(true)];
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/70 pt-3 text-sm" data-testid="connector-offer" data-app={app.id} data-gap={gap} role="group" aria-label={title}>
       <ConnectorLogo logo={{ "google-drive": "googledrive", "google-calendar": "googlecalendar", composio: "" }[app.id] ?? app.id} name={app.name} size={24} />

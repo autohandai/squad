@@ -214,6 +214,7 @@ jobs:
           bun run check:rich-replies
           bun run check:connector-offers
           bun run check:folder-access
+          bun run check:chat-comforts
           bun run check:member-threads:browser
           bun run check:chat-preload:browser
 

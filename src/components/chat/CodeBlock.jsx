@@ -7,7 +7,7 @@ import { ownedLocalStorage } from "@/lib/owned-storage";
 import { cn } from "@/lib/utils";
 
 const KEY = "autohandSquad.v1.wrapCode";
-const quiet = "size-6 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/code:opacity-100 focus-visible:opacity-100";
+const quiet = "size-6 text-muted-foreground hover:text-foreground";
 // Longer than this may not fit the message column, so wrapping is offered.
 const LONG_LINE = 80;
 
@@ -29,7 +29,7 @@ export function CodeBlock({ code, language }) {
       </pre>
       {/* The fence's language, so a reader knows a shell command from a config file. */}
       {language ? <span className="pointer-events-none absolute right-9 top-2 font-mono text-[10px] uppercase tracking-wide text-muted-foreground/70 transition-opacity group-focus-within/code:opacity-0 group-hover/code:opacity-0">{language}</span> : null}
-      <span className="absolute right-1.5 top-1.5 flex gap-0.5 rounded bg-background">
+      <span className="absolute right-1.5 top-1.5 flex gap-0.5 rounded bg-background opacity-0 transition-opacity focus-within:opacity-100 group-hover/code:opacity-100">
         {long ? <Button type="button" variant="ghost" size="icon-sm" className={quiet} aria-pressed={wrap} aria-label="Wrap long lines" title={wrap ? "Don’t wrap long lines" : "Wrap long lines"} onClick={toggle}><WrapText className="size-3.5" /></Button> : null}
         <CopyButton text={code} label="Copy code" className={quiet} />
       </span>

@@ -29,7 +29,7 @@ export function SecretCheck({ check, draft, onSend, onReplace, className }) {
   if (!check.held || check.held.text !== String(draft || "").trim()) return null;
   return (
     <div role="alert" data-testid="secret-check" className={cn("flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs leading-5 text-muted-foreground", className)}>
-      <p className="min-w-48 flex-1">This looks like it has a {check.held.kind} in it. Sent messages are saved in the chat and go to the model.</p>
+      <p className="min-w-48 flex-1">This looks like it has {/^[AU]/.test(check.held.kind) ? "an" : "a"} {check.held.kind} in it. Sent messages are saved in the chat and go to the model.</p>
       <span className="flex shrink-0 gap-1">
         <Button type="button" size="sm" variant="outline" className="h-7" onClick={() => { const { text } = redactSecrets(check.held.text); check.clear(); onReplace(text); }}>Take it out</Button>
         <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => { check.pass(); onSend(); }}>Send anyway</Button>

@@ -159,6 +159,7 @@
     "check:setup-guide:browser": "playwright test --config playwright.setup-guide.config.mjs",
     "check:titlebar:browser": "playwright test --config playwright.titlebar.config.mjs",
     "check:shell-settings:browser": "playwright test --config playwright.shell-settings.config.mjs",
+    "check:chat-comforts": "node scripts/check-chat-comforts-browser.mjs",
     "check:folder-access": "node scripts/check-folder-access-browser.mjs",
     "check:connector-offers": "node scripts/check-connector-offers.mjs && node scripts/check-connector-offers-browser.mjs",
     "check:settings:browser": "node scripts/check-access-settings-browser.mjs && node scripts/check-settings-browser.mjs && node scripts/check-settings-notices-browser.mjs",

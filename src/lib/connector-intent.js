@@ -43,7 +43,7 @@ export function appsNamed(query) {
 /** The app a request needs that a connector could reach, or null. */
 export function connectorForRequest(text) {
   // Quoted, fenced and linked text is material, not the request.
-  const request = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/`[^`]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/^>.*$/gm, ' ').slice(0, 600);
+  const request = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/`[^`]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/\S+@\S+\.\w+/g, ' ').replace(/^>.*$/gm, ' ').slice(0, 600);
   // "@gmail" is as plain as it gets, whatever the rest of the sentence says.
   const mentioned = /(?:^|\s)@([a-z][a-z-]*)/gi;
   for (const [, id] of request.matchAll(mentioned)) { const app = CONNECTOR_APPS.find((item) => item.id === id.toLowerCase().replace(/-+$/, '')); if (app) return app; }

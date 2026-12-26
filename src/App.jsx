@@ -23409,10 +23409,10 @@ function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, wo
                 ) : null}
               </>
             )}
-            {/* Now, rather than in a run nobody watches. A form inside this one must not save it. */}
-            {showDetails && !created ? <div onSubmit={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><ConnectorChatContext.Provider value={routineConnector}><ConnectorOffer messages={routineRequest} className="mt-5" /></ConnectorChatContext.Provider></div> : null}
           </div>
 
+          {/* Now, rather than in a run nobody watches. A form inside this one must not save it. */}
+          {showDetails && !created ? <div onSubmit={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><ConnectorChatContext.Provider value={routineConnector}><ConnectorOffer messages={routineRequest} className="px-5 pb-3 sm:px-6" /></ConnectorChatContext.Provider></div> : null}
           <DialogFooter className="flex-row items-center justify-between gap-3 border-t px-5 py-3 sm:justify-between sm:px-6">
             <p className="min-w-0 truncate text-xs text-muted-foreground" aria-live="polite">
               {created ? "You can copy it again from Automations." : showDetails ? (isValid ? (isNew ? "Nothing runs until you save." : "") : `Add ${missing.join(", ")}.`) : ""}

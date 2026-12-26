@@ -502,3 +502,4 @@ The chat permission menu governs ordinary commands from every paired interface. 
 - When a request needs something the member doesn't have (an app, a folder), the chat offers it where the person is reading: one line, the single missing step, Not now. It never holds the message back, says everything a yes allows, and the member goes on by itself afterwards (ADR-0360).
 - A list of what a member may use (folders, connectors) adds and removes in place. The last working folder can't be removed; giving one never changes where the member works (ADR-0362).
 - An interactive answer keeps what the person chose, follows the theme while open, and runs one copy at a time (ADR-0363).
+- Controls that show on hover must not cover content while hidden. A question that blocks sending sits directly above the message box, with the safe choice first (ADR-0364).
