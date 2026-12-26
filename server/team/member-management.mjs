@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { createManagementTools, MANAGED_MANAGEMENT_NAMES } from '../control-plane/management.mjs';
 import { toolAnnotations } from '../control-plane/tool-safety.mjs';
-import { MEMBER_LEVELS, managesTeam, memberLevel, teamToolPolicy, usesConnectors } from '../../src/lib/permission-policy.js';
+import { MEMBER_LEVELS, managesTeam, memberLevel, teamToolPolicy, toolsHeldBack, usesConnectors } from '../../src/lib/permission-policy.js';
 
 const refused = message => Object.assign(new Error(message), { status: 403 });
 
@@ -10,6 +10,8 @@ export function grantsBeyond(own = {}, args = {}) {
   const asked = MEMBER_LEVELS.find(level => level.id === args.level);
   const beyond = [];
   if (asked && asked.rank > memberLevel(own).rank) beyond.push(`“${asked.label}”`);
+  // Raising a level turns tools on; a member without them can't hand them out.
+  else if (asked && asked.id !== 'play_it_safe' && toolsHeldBack(own)) beyond.push('tools you don’t have yourself');
   if (args.manage_team === true && !managesTeam(own)) beyond.push('Manage the team');
   if (args.connectors === true && !usesConnectors(own)) beyond.push('connectors');
   return beyond.join(', ');

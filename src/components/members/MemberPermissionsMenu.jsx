@@ -3,6 +3,8 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { MemberQuickSettings } from "@/components/members/MemberQuickSettings";
+import { permissionsAtLevel, toolsHeldBack } from "@/lib/permission-policy";
+import { HeldBackTools } from "@/components/members/HeldBackTools";
 import { cn } from "@/lib/utils";
 
 // How the member acts, in the person's words (ADR-0274). Same modes as
@@ -16,11 +18,13 @@ export const QUICK_PERMISSION_MODES = [
 /** The shield beside a member's menu: its permissions in one quick menu. */
 export function MemberPermissionsMenu({ agent, api, updateAgent, navigate }) {
   const mode = QUICK_PERMISSION_MODES.some((item) => item.id === agent.permissions?.permissionMode) ? agent.permissions.permissionMode : "interactive";
+  // Made to answer or suggest, then told to act: its tools were still off (ADR-0361).
+  const held = toolsHeldBack(agent.permissions);
   function choose(item) {
-    if (!updateAgent || item.id === mode) return;
+    if (!updateAgent || (item.id === mode && !held)) return;
     updateAgent(agent.id, {
       launch: { ...agent.launch, policy: item.policy },
-      permissions: { ...agent.permissions, permissionMode: item.id },
+      permissions: permissionsAtLevel(agent.permissions, item.id),
       updatedAt: new Date().toISOString(),
     });
   }
@@ -55,6 +59,7 @@ export function MemberPermissionsMenu({ agent, api, updateAgent, navigate }) {
             );
           })}
         </div>
+        <HeldBackTools agent={agent} updateAgent={updateAgent} className="mx-4 mb-2 border-t border-border/70 pt-2" />
         <div className="px-4 pb-1 [&_[data-testid=member-quick-settings]]:border-b-0">
           <MemberQuickSettings agent={agent} api={api} updateAgent={updateAgent} navigate={navigate} />
         </div>

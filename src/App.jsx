@@ -338,6 +338,7 @@ import { runsForMember } from "@/lib/external-sessions";
 import { FolderAccessCard } from "@/components/chat/FolderAccessCard";
 import { PermissionApprovalCard } from "@/components/chat/PermissionApprovalCard";
 import { QuestionCard } from "@/components/chat/QuestionCard";
+import { HeldBackTools } from "@/components/members/HeldBackTools";
 import { ConnectorChatContext, ConnectorOffer } from "@/components/chat/ConnectorOffer";
 import { ScheduleOffer } from "@/components/chat/ScheduleOffer";
 import { TeamProposalCard } from "@/components/chat/TeamProposalCard";
@@ -401,7 +402,7 @@ import { JumpToLatest } from "@/components/chat/JumpToLatest";
 import { KeyboardShortcuts, openKeyboardShortcuts } from "@/components/shell/KeyboardShortcuts";
 import { isHiddenStopped, useHiddenStopped } from "@/lib/hidden-stopped";
 import { LEGACY_SQUAD_MEMBER_ID_PREFIXES, SQUAD_MEMBER_ID_PREFIX, createSquadMemberId, normalizeSquadMemberId, rememberRemovedAgent, removedIdSet, memberIdFromRoute, mergeSeedAgents } from "@/lib/member-roster";
-import { capabilityModesForRank, DEFAULT_SENSITIVE_PATHS, BUILT_IN_TOOL_POLICY_GROUPS, DEFAULT_BUILT_IN_TOOL_POLICIES, MERGE_BLOCKED_TOOLS, SQUAD_UNREACHABLE_TOOLS, builtInPoliciesForRank, managedToolPolicies, withConnectors, withTeamManagement } from "@/lib/permission-policy";
+import { permissionsAtLevel, capabilityModesForRank, DEFAULT_SENSITIVE_PATHS, BUILT_IN_TOOL_POLICY_GROUPS, DEFAULT_BUILT_IN_TOOL_POLICIES, MERGE_BLOCKED_TOOLS, SQUAD_UNREACHABLE_TOOLS, builtInPoliciesForRank, managedToolPolicies, withConnectors, withTeamManagement } from "@/lib/permission-policy";
 import { looksLikeCredential } from "@/lib/secret-scan";
 import { suggestionsFor } from "@/lib/member-suggestions";
 import { introductionFor } from "@/lib/member-introduction";
@@ -16213,6 +16214,7 @@ function Conversation({
           <FollowUpQueue compact queue={queue} copy={copy} busy={queueActionBusy} error={queueActionError} onEdit={(id, text) => runQueueAction("edit", { id, text })} onMove={(id, delta) => runQueueAction("move", { id, delta })} onCancel={(id) => runQueueAction("cancel", { id })} onSendHeld={() => runQueueAction("sendHeld")} onPause={() => runQueueAction("pause")} onResume={() => runQueueAction("resume")} />
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mb-2" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mb-2" />
+          {agent.permissions?.permissionMode === "unrestricted" ? <HeldBackTools agent={agent} updateAgent={updateAgent} className="mb-2" /> : null}
           {blockedWorkspace ? <p className="mb-2 text-xs text-destructive">Choose a project folder for {agent.name} in Squad before sending work.</p> : null}
           {launchWarnings.length ? <p className="mb-2 text-xs text-muted-foreground">{launchWarnings.map((warning) => warning.detail).join(" ")}</p> : null}
           {/* The main window's composer, sized for Quick Chat (ADR-0258): the
@@ -16493,6 +16495,7 @@ function Conversation({
           ) : null}
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
+          {agent.permissions?.permissionMode === "unrestricted" ? <HeldBackTools agent={agent} updateAgent={updateAgent} className="mx-auto mb-2 w-full max-w-3xl px-1" /> : null}
           <RewindNotice key={agent.id} rewound={rewound} onUndo={() => onUndoRewind(agent.id)} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           {teaching ? <TeachTaskDialog api={api} memberName={agent.name} onSaved={addTaughtSkill} onTry={tryTaughtSkill} onClose={() => setTeaching(false)} /> : null}
           {rewindChoice ? <RewindDialog api={api} memberId={agent.id} memberName={agent.name} plan={rewindChoice} onRewind={confirmRewind} onClose={() => setRewindTo("")} /> : null}
@@ -24575,7 +24578,7 @@ function AgentPermissionsPage({ agent, runtime, workspaces = [], navigate, openT
   function updatePermissionMode(permissionMode) {
     if (!updateAgent) return;
     const launchPolicy = permissionMode === "restricted" ? "restricted" : permissionMode === "unrestricted" ? "yes" : "ask";
-    const nextPermissions = normalizePermissionState({ ...permissions, permissionMode }, { includeWorkspaceOverrides: false });
+    const nextPermissions = normalizePermissionState(permissionsAtLevel(permissions, permissionMode), { includeWorkspaceOverrides: false });
     updateAgent(agent.id, {
       launch: { ...agent.launch, policy: launchPolicy },
       permissions: permissionOverrideForWorkspace(agent.permissions, selectedWorkspace || defaultPermissionWorkspace, nextPermissions),

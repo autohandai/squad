@@ -7,7 +7,7 @@ import { registryFor } from './remote.route.mjs';
 import { memberWithWorkspaces } from '../member-workspaces.mjs';
 import { MEMBER_PROFILE_FIELDS, memberProfileRevision, validateProfileAction } from '../../src/lib/member-shaping.js';
 import { KALE_VOICES, defaultVoiceFor, voiceById } from '../../src/lib/member-voice.js';
-import { capabilityModesForRank, DEFAULT_SENSITIVE_PATHS, BUILT_IN_TOOL_POLICY_GROUPS, MEMBER_LEVELS, builtInPoliciesForRank, managesTeam, memberLevel, usesConnectors, withConnectors, withTeamManagement } from '../../src/lib/permission-policy.js';
+import { capabilityModesForRank, DEFAULT_SENSITIVE_PATHS, BUILT_IN_TOOL_POLICY_GROUPS, MEMBER_LEVELS, builtInPoliciesForRank, permissionsAtLevel, managesTeam, memberLevel, usesConnectors, withConnectors, withTeamManagement } from '../../src/lib/permission-policy.js';
 import { cleanMemoryText } from '../team/store.mjs';
 import { projectsWithFolder } from '../../src/lib/folder-access.js';
 import { initialMemberExecution, normalizeModelRouting, runtimeRouting } from '../../src/lib/model-routing.js';
@@ -211,7 +211,7 @@ function permissionsPatch(agent, input) {
   if (input.level !== undefined && !level) throw fail(`Unknown level ${String(input.level).slice(0, 40)}. Choose ${MEMBER_LEVELS.map(item => item.id).join(', ')}.`);
   for (const field of ['manage_team', 'connectors']) if (input[field] !== undefined && typeof input[field] !== 'boolean') throw fail(`${field} must be true or false.`);
   let permissions = structuredClone(agent.permissions || {});
-  if (level) permissions.permissionMode = level.permissionMode;
+  if (level) permissions = permissionsAtLevel(permissions, level.permissionMode);
   if (input.manage_team !== undefined) permissions = withTeamManagement(permissions, input.manage_team);
   if (input.connectors !== undefined) permissions = withConnectors(permissions, input.connectors);
   return permissions;

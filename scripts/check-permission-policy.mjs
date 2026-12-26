@@ -20,6 +20,9 @@ import {
   SQUAD_TEAM_TOOLS,
   SQUAD_UNREACHABLE_TOOLS,
   VAULT_TOOLS,
+  capabilityModesForRank,
+  permissionsAtLevel,
+  toolsHeldBack,
   builtInPoliciesForRank,
   managedToolPolicies,
   mcpToolKind,
@@ -155,6 +158,25 @@ const MODES = new Set(["allow", "ask", "block"]);
   const legacy = new Map(managedToolPolicies({ read_file: "allow" }));
   assert.equal(legacy.get(mcpToolKind("autohand-squad", "squad_team")), "allow");
   assert.equal(legacy.get(mcpToolKind("autohand-squad", "squad_create_channel")), "allow");
+}
+
+// A member made to answer, then told to act, gets its tools (ADR-0361).
+{
+  const ids = ["shell.read", "shell.dev", "shell.package", "shell.git_write", "shell.destructive", "file.read", "search.text", "patch.apply", "workspace.outside", "browser.local", "web.fetch", "github.remote", "mcp.connectors"];
+  const made = (rank, extra = {}) => ({ permissionMode: "restricted", builtInPolicies: builtInPoliciesForRank(rank), modes: capabilityModesForRank(ids, rank), sensitivePaths: [".env"], ...extra });
+  for (const rank of [1, 2]) {
+    const start = made(rank);
+    assert.equal(toolsHeldBack(start), 0, "Play it safe holds nothing back");
+    assert.ok(toolsHeldBack({ ...start, permissionMode: "unrestricted" }) > 20, `rank ${rank}: the level alone left the tools off`);
+    const acting = permissionsAtLevel(start, "unrestricted");
+    assert.deepEqual([acting.permissionMode, acting.builtInPolicies.read_file, acting.builtInPolicies.run_command, acting.modes["workspace.outside"]], ["unrestricted", "allow", builtInPoliciesForRank(4).run_command, "ask"]);
+    assert.equal(toolsHeldBack(acting), 0); assert.deepEqual(acting.sensitivePaths, [".env"]); assert.equal(acting.modes["shell.destructive"], "block"); assert.equal(acting.builtInPolicies.git_push, builtInPoliciesForRank(4).git_push);
+  }
+  const chosen = made(4, { builtInPolicies: { ...builtInPoliciesForRank(4), run_command: "block", write_file: "allow" } });
+  assert.deepEqual(permissionsAtLevel(chosen, "unrestricted").builtInPolicies, chosen.builtInPolicies, "a working member's own choices stay");
+  const mixed = made(2); mixed.builtInPolicies.web_search = builtInPoliciesForRank(2).web_search === "allow" ? "ask" : "allow";
+  assert.equal(permissionsAtLevel(mixed, "interactive").builtInPolicies.web_search, mixed.builtInPolicies.web_search, "one choice stays while the rest move up");
+  assert.deepEqual(permissionsAtLevel(made(4), "restricted"), { ...made(4), permissionMode: "restricted" }, "lowering a level only lowers the level");
 }
 
 console.log("check-permission-policy: ok");

@@ -604,6 +604,43 @@ export function memberLevel(permissions = {}) {
   return MEMBER_LEVELS.find((level) => level.permissionMode === permissions?.permissionMode) || MEMBER_LEVELS[0];
 }
 
+// Tool rules a member starts with, by rank (builtInPoliciesForRank). Members
+// that were made to answer or suggest start low, with most tools blocked.
+const TOOL_RANKS = [1, 2, 3, 4, 5];
+const WORKING_RANK = 4; // "Edit files": what a new working member gets.
+const differences = (rules = {}, preset) => Object.keys(preset).reduce((count, key) => count + (key in rules && rules[key] !== preset[key] ? 1 : 0), 0);
+const startedAs = (rules, presets) => presets.reduce((best, preset) => (differences(rules, preset) < differences(rules, best) ? preset : best));
+
+/** One set of rules raised to a working member's: what nobody changed since it was made moves up, what someone chose stays. */
+function raisedRules(rules, presetFor) {
+  const started = startedAs(rules, TOOL_RANKS.map(presetFor)), working = presetFor(WORKING_RANK);
+  const order = { block: 0, ask: 1, allow: 2 };
+  return Object.fromEntries(Object.entries({ ...started, ...rules }).map(([key, mode]) => [key, mode === started[key] && order[working[key]] > order[mode] ? working[key] : mode]));
+}
+const raised = (rules) => ({
+  ...rules,
+  ...(rules.builtInPolicies ? { builtInPolicies: raisedRules(rules.builtInPolicies, builtInPoliciesForRank) } : {}),
+  ...(rules.modes ? { modes: raisedRules(rules.modes, (rank) => capabilityModesForRank(Object.keys(rules.modes), rank)) } : {}),
+});
+
+/**
+ * Tools still blocked only because of how the member was made, though its
+ * level says it works (ADR-0361). 0 for a member set to Play it safe.
+ */
+export function toolsHeldBack(permissions = {}) {
+  if (!permissions?.builtInPolicies || memberLevel(permissions).id === "play_it_safe" || permissions.builtInToolPolicyEnabled === false) return 0;
+  const next = raised(permissions).builtInPolicies;
+  const held = Object.keys(next).filter((tool) => permissions.builtInPolicies[tool] === "block" && next[tool] !== "block").length;
+  // A handful is someone's choice; a member that can neither read a file nor run a command isn't.
+  return permissions.builtInPolicies.read_file === "block" || permissions.builtInPolicies.run_command === "block" ? held : 0;
+}
+
+/** Permissions at a level, tools included: a member told to act needs something to act with. */
+export function permissionsAtLevel(permissions = {}, permissionMode) {
+  const next = { ...permissions, permissionMode };
+  return toolsHeldBack(next) ? { ...raised(next), ladderLevel: "edit-files" } : next;
+}
+
 // Connectors reach a member only when its "mcp.connectors" mode is allow
 // (ADR-0107, server/connectors/inject.mjs reads the base modes). One switch
 // sets it, in the base rules and every folder override (ADR-0269).

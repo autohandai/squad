@@ -38,6 +38,7 @@ list to the section for that version.
 
 ### Fixed
 
+- A member set to **Act on its own** could still say its shell and file tools were blocked, if it came from a template or a proposed team. Raising a member's level now turns its tools on. Members already affected show **Turn on** in their chat and Permissions menu.
 - The models of a member's fallbacks can be changed again from the **Runs with** menu. The list used to open below the edge of the window. When an agent's models can't be read, the menu says why, such as that you need to sign in, and still takes a model ID you type.
 - Waiting for a member from a connected app no longer runs into the app's own time limit, and long lists come back short enough to read.
 - Hiding or muting a channel in one window, or through a member, now always shows in your other windows. It could be missed while a window was opening or reconnecting, until you reloaded it.
