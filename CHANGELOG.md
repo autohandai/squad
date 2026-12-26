@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- Highlight something in a chat and choose **Quote** to ask about it.
 - Highlight part of a reply and Copy takes just that part.
 - Wrap long lines in a code block; Squad remembers the choice.
 - **Interactive answers** keep what you ticked and typed, follow light and dark as you switch, open larger, and work in reply threads and channels as well as direct messages.
