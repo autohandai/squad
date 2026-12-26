@@ -27,6 +27,8 @@ import { datasetState, decide, readMarker, scanLegacy, writeMarker } from './leg
 import { REMOTE_TRANSPORT_HEADER,REMOTE_TRANSPORT_VALUE } from '../remote/auth.mjs';
 import { createServer as createPortReservation } from 'node:net';
 import { CALLER_HEADER, callerConnection } from './caller-process.mjs';
+import { ACCESS, isLimited, needsBody, scopeRefusal } from './mcp-scope.mjs';
+import { TOOL_GROUPS } from '../control-plane/tool-groups.mjs';
 import { CALLER_KIND_HEADER, INTERNAL_HEADER, MCP_TOKEN_HEADER, createScopedTokens } from './scoped-tokens.mjs';
 import { GATE_HEADER, NATIVE_CONFIRMED_HEADER, NATIVE_HEADER, OWNER_COOKIE, OWNER_HEADER, bundleProblem, createPairings, gateMode, ownerRequired, readKeysFromStdin, sameSecret, servedPath, writeAllowed } from './owner-gate.mjs';
 
@@ -552,6 +554,24 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
     if (/^Bearer /i.test(String(req.headers.authorization || ''))) return 'remote';
     return 'local';
   }
+  /** Stop what the person did not allow this app (ADR-0359). Returns the body when it had to read it. */
+  async function admitScope(req, url) {
+    const token = String(req.headers[MCP_TOKEN_HEADER] || '');
+    const connection = token && !['GET', 'HEAD'].includes(req.method) && !readOnlyPosts.has(url.pathname) ? await scopedTokens.find('mcp', token) : null;
+    if (!connection || !isLimited(connection.scope)) return undefined;
+    // The same token beside the owner's key would be Squad's own window; an app never has both.
+    let body, parsed = {};
+    if (needsBody(connection.scope, req.method, url.pathname)) { parsed = await readBody(req, 1024 * 1024); body = Buffer.from(JSON.stringify(parsed)); }
+    const refusal = await scopeRefusal(connection.scope, { method: req.method, path: url.pathname, body: parsed, record: workerRecord });
+    if (refusal) throw fail(refusal, 403, 'connection_scope');
+    return body;
+  }
+  /** One record from the worker, read as the broker itself. */
+  async function workerRecord(path) {
+    const target = await ensureWorker();
+    const response = await fetch(`http://127.0.0.1:${target.port}${path}`, { headers: { 'x-squad-worker-token': target.token, 'x-squad-context': generation, [CALLER_KIND_HEADER]: 'internal', [GATE_HEADER]: mode }, signal: AbortSignal.timeout(10_000) });
+    return response.ok ? (await response.json()).data : null;
+  }
   function sameContext(req, url) {
     const fromHeader = req.headers[contextHeader];
     const fromUrl = req.method === 'GET' ? url.searchParams.get('context') : null;
@@ -640,6 +660,7 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
         json(res,200,{success:true,drained:true,brokerId,pid:process.pid,startedAt});return;
       }
       if (url.pathname.startsWith('/api/') && !writeAllowed({ mode, kind: await callerKind(req), path: url.pathname, method: req.method, exempt: Boolean(managedRequest(req, url.pathname)) || readOnlyPosts.has(url.pathname) })) throw ownerRequired(req, mode);
+      const scopedBody = url.pathname.startsWith('/api/') ? await admitScope(req, url) : undefined;
       if(url.pathname==='/api/system/reset'||url.pathname==='/api/system/reset/status')throw fail('This reset protocol was replaced by owner-scoped data operations. Reopen Settings → System in the updated Squad app.',410,'reset_protocol_replaced');
       if (local && !req.headers.authorization && req.method === 'GET' && url.pathname === '/api/runtime' && !req.headers[contextHeader] && !url.searchParams.has('context')) { json(res, 200, { success:true, data:{service:'autohand-squad-bridge', ownership:{state:phase,generation}} }); return; }
       if (url.pathname.startsWith('/api/ownership/')) {
@@ -763,9 +784,17 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
           if (result.session) res.setHeader('set-cookie', `${OWNER_COOKIE}=${result.session}; HttpOnly; SameSite=Strict; Path=/`);
           json(res, 200, { success: true, data: { state: result.state } }); return;
         }
+        // What the calling app may do, so its MCP server offers only that.
+        if (url.pathname === '/api/ownership/mcp-scope' && req.method === 'GET') {
+          const token = String(req.headers[MCP_TOKEN_HEADER] || '');
+          if (!token) { json(res, 200, { success: true, data: { access: 'full', memberIds: [], groups: [] } }); return; }
+          const connection = await scopedTokens.find('mcp', token);
+          if (!connection) throw fail('This connection was removed. Connect the app again in Squad Settings › Access.', 401, 'connection_removed');
+          json(res, 200, { success: true, data: { ...connection.scope, label: connection.label } }); return;
+        }
         if (url.pathname === '/api/ownership/tokens' && req.method === 'GET') { json(res, 200, { success: true, data: { tokens: await scopedTokens.list() } }); return; }
         if (url.pathname === '/api/ownership/tokens' && req.method === 'POST') {
-          const input = z.object({ kind: z.literal('mcp'), label: z.string().trim().min(1).max(80) }).strict().parse(await readBody(req, 4096));
+          const input = z.object({ kind: z.literal('mcp'), label: z.string().trim().min(1).max(80), access: z.enum(ACCESS).optional(), memberIds: z.array(z.string().min(1).max(200)).max(100).optional(), groups: z.array(z.enum(TOOL_GROUPS)).max(TOOL_GROUPS.length).optional() }).strict().parse(await readBody(req, 4096));
           json(res, 201, { success: true, data: await scopedTokens.mint(input) }); return;
         }
         const tokenMatch = url.pathname.match(/^\/api\/ownership\/tokens\/([a-f0-9-]{36})$/);
@@ -795,7 +824,7 @@ export function createOwnershipBroker({ rootDir, serviceRoot, configPath, host =
         throw fail('Ownership route not found.', 404, 'route_not_found');
       }
       const isApi = url.pathname.startsWith('/api/');
-      let body;
+      let body = scopedBody;
       const publicRead = local && req.method === 'GET' && publicGet.has(url.pathname) && (url.pathname !== '/api/harnesses/login' || url.searchParams.get('id') === 'autohand');
       if (publicRead && (req.headers[contextHeader] || url.searchParams.has('context')) && !sameContext(req, url)) throw fail('The account changed before this request started.');
       const login = local && ((url.pathname === '/api/harnesses/login' && ['POST', 'DELETE'].includes(req.method)) || (url.pathname === '/api/harnesses/login/open' && req.method === 'POST'));

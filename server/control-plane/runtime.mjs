@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { SHORTENED, fitsWhole, artifactRow, memoryRow, taskRow } from './compact.mjs';
 import { createManagementTools } from './management.mjs';
 import { createAppTools } from './app-tools.mjs';
+import { allowedTools } from './tool-groups.mjs';
 import { RESOURCE_TEMPLATES, createSubscriptions } from './resources.mjs';
 import { createOwnershipTools } from './ownership-tools.mjs';
 
@@ -584,7 +585,7 @@ export function createTools(bridge) {
 const redacted = value => typeof value === 'string' ? redactSecrets(value) : Array.isArray(value) ? value.map(redacted) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redacted(entry)])) : value;
 const TOOL_BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
-export function createRpcHandler(tools, { bridgeUrl, resources = null } = {}) {
+export function createRpcHandler(tools, { bridgeUrl, resources = null, scope = async () => ({}) } = {}) {
   const subscriptions = resources ? createSubscriptions(tools) : null;
   const inflight = new Map();
   /**
@@ -647,7 +648,8 @@ export function createRpcHandler(tools, { bridgeUrl, resources = null } = {}) {
       } else if (method === 'ping') {
         result = {};
       } else if (method === 'tools/list') {
-        result = { tools: TOOLS };
+        // Unreachable: offer everything; the call itself then says what is wrong.
+        result = { tools: allowedTools(TOOLS, await scope().catch(() => ({}))) };
       } else if (method === 'tools/call') {
         result = await callTool(params, id, notify);
       } else if (resources && method === 'resources/list') {

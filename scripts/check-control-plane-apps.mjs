@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { fileToAttach } from '../server/control-plane/attach.mjs';
 import { createResources } from '../server/control-plane/resources.mjs';
 import { createBridgeClient, createRpcHandler, createTools } from '../server/control-plane/runtime.mjs';
+import { TOOLS } from '../server/control-plane/control-plane.mjs';
+import { allowedTools, scopedTools } from '../server/control-plane/tool-groups.mjs';
+import { normalizeScope } from '../server/ownership/mcp-scope.mjs';
 import { createEventFeed } from '../server/routes/squad-events.route.mjs';
 import { prepareModelRoutingFixture } from './lib/model-routing-fixtures.mjs';
 import { startBridge, until } from './lib/reliability-browser.mjs';
@@ -152,6 +155,41 @@ try {
     await until(() => sent.length > 0, 'an update'); assert.deepEqual(sent[0], { jsonrpc: '2.0', method: 'notifications/resources/updated', params: { uri: 'squad://tasks' } });
     await ask('resources/unsubscribe', { uri: 'squad://tasks' }); handle.close();
     await refused(ask('resources/subscribe', { uri: 'squad://members/x' }), /can be subscribed/);
+  });
+  await check('connections: read only, give work, and some members only, enforced by the bridge itself', async () => {
+    const connect = async (scope) => {
+      const minted = await client.post('/api/ownership/tokens', { kind: 'mcp', label: 'App', ...scope });
+      const own = createBridgeClient(bridge.origin, { headers: { 'x-squad-mcp-token': minted.token } });
+      const saved = await own.get('/api/ownership/mcp-scope');
+      return { minted, raw: own, saved, offered: allowedTools(TOOLS, saved).map((tool) => tool.name), tools: scopedTools(createTools(own), TOOLS, async () => saved) };
+    };
+    const reader = await connect({ access: 'read' });
+    assert.ok(reader.offered.includes('list_tasks') && !reader.offered.some((name) => ['message_member', 'delete_channel', 'reset_squad_data'].includes(name)));
+    assert.ok((await reader.tools.list_members()).total >= 2);
+    await refused(reader.tools.message_member({ member_id: ana, text: 'x' }), /may not use message_member/);
+    // Past its MCP server, straight at the bridge.
+    await refused(reader.raw.post(`/api/queues/${ana}/items`, { text: 'x', workspace: folder }), /may only read/);
+    await refused(reader.raw.put('/api/channels/sync', {}), /may only read/); await refused(reader.raw.post('/api/ownership/cloud/reconnect'), /may only read/);
+
+    const worker = await connect({ access: 'work' });
+    assert.ok(worker.offered.includes('assign_task') && !worker.offered.some((name) => ['create_member', 'set_model', 'delete_group_chat', 'update_memory'].includes(name)));
+    assert.equal((await worker.tools.message_member({ member_id: ana, text: 'Hello' })).member_id, ana);
+    await refused(worker.raw.patch(`/api/control-plane/members/${ana}`, {}), /not change or remove/); await refused(worker.raw.delete('/api/channels/x'), /not change or remove/);
+
+    const one = await connect({ access: 'work', memberIds: [ana] });
+    assert.deepEqual((await one.tools.list_members()).members.map((row) => row.id), [ana]);
+    assert.equal((await one.tools.message_member({ text: 'Only you' })).member_id, ana, 'a single member needs no naming');
+    await refused(one.tools.message_member({ member_id: ben, text: 'x' }), /may only work with/); await refused(one.tools.wait_for_reply({ run_id: 'any' }), /name the member/); assert.ok(!one.offered.includes('list_channels') && !one.offered.includes('send_message'));
+    for (const [path, body] of [[`/api/queues/${ben}/items`, { text: 'x', workspace: folder }], ['/api/runs', { agentId: ben, workspace: folder, prompt: 'x' }], ['/api/work/assign', { memberId: ben, title: 'x', requestId: 'n' }], ['/api/memory', { text: 'Everyone reads this', scope: 'team' }], ['/api/channels/x/workflows/y/run', {}]]) await refused(one.raw.post(path, body), /members the person chose/);
+    const bens = await tools.assign_task({ member_id: ben, title: 'Private to Ben', request_id: 'scope-1' }), anas = await one.tools.assign_task({ member_id: ana, title: 'For Ana', request_id: 'scope-2' });
+    await refused(one.tools.cancel_task({ task_id: bens.task_id }), /members the person chose/); await refused(one.tools.get_task({ task_id: bens.task_id }), /may only work with/);
+    await refused(one.raw.post(`/api/work/${anas.task_id}/reassign`, { memberId: ben }), /members the person chose/);
+    assert.equal((await one.tools.get_task({ task_id: anas.task_id })).title, 'For Ana', 'a request with a checked body arrives whole');
+
+    assert.deepEqual((await client.get('/api/ownership/tokens')).tokens.map((row) => row.scope.access), ['read', 'work', 'work']);
+    await client.delete(`/api/ownership/tokens/${one.minted.id}`);
+    await refused(one.raw.get('/api/ownership/mcp-scope'), /was removed/);
+    assert.equal(normalizeScope(undefined).access, 'full', 'a connection from before keeps what it had');
   });
   // MORE
 } finally { await bridge.close(); }

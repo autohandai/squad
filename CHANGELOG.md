@@ -24,6 +24,7 @@ list to the section for that version.
 - Connected apps can **pass files and screenshots** to a member with a message or a task.
 - Connected apps can **run workflows and recipes**. Steps that need approval still wait for you.
 - Connected apps can **wait for events**: a task finished, or something needs you. Before, they had to keep asking.
+- Choose **what each connected app may do**: everything, only give work, or only read; and for all members or the ones you pick. In **Settings → Access**. Apps you connected before keep the access they had.
 - **Attach a member, channel or artifact** from your app's own menu, and start common requests and saved recipes from its slash menu, in apps that support MCP resources and prompts.
 - **Requested changes wait in Inbox.** When a member asks to change your squad and you don't answer within 15 seconds, or it happens while you're away, the request now waits in **Inbox** for 7 days. Before, it was dropped.
 - **Teach a task** by doing it once. Choose it in a chat's launch options, do the work in the browser window Squad opens, check the steps and save. The member gets a new skill it can use when you ask or on a schedule. Sign-ins, passwords and card numbers are not recorded. Needs Chrome, Edge, Brave or Chromium.

@@ -93,6 +93,21 @@ slash menu. Prompts tell the model which tools to use; they do nothing alone.
 Approvals and tasks can be subscribed to. All subscriptions of a connection
 share one held call to the event feed, and it stops with the last of them.
 
+### Read-only and per-member connections
+
+Every connected app got every tool, deleting and resetting included. The
+person now chooses when connecting an app: everything, give work, or read
+only; and all members or some. The choice is stored with the token and the
+broker enforces it, whatever the app's MCP server says. The MCP server uses it
+to offer only the tools that would work, and shows a limited app only its
+members. A write that names no member, or reaches several, is refused to an app
+limited to some: posting in channels, running workflows, saving a memory
+everyone reads. Where only a record knows its member (a task, a run), the
+broker reads the record first.
+
+Connections made before this keep everything they had. Taking access away
+without telling the person would break their app with no visible reason.
+
 ## Consequences
 
 - Files a member changed before being stopped stay changed.
@@ -111,3 +126,9 @@ share one held call to the event feed, and it stops with the last of them.
   `list_tasks` and `list_pending_approvals`.
 - Which resources and prompts people see depends on their app; many show only
   tools.
+- **Reading is limited in the app, not on the computer.** Any program running as
+  the person can still read Squad's local API and files (ADR-0305). A per-member
+  connection stops an app from being shown others, and stops its writes; it is
+  not a wall against a hostile program. On Windows and Linux, which have no
+  owner key yet, such a program can also write by leaving its token out.
+- Access is chosen once. To change it, remove the connection and make another.

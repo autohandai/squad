@@ -85,6 +85,20 @@ Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
 client can stop asking before a read and keep asking before a deletion. An
 unlisted tool is announced as destructive and fails the checks.
 
+### What a connection may do
+
+Chosen in Settings › Access when the app is connected, stored with its token,
+enforced by the broker (`server/ownership/mcp-scope.mjs`):
+
+| Access | May |
+| --- | --- |
+| Everything | all the tools |
+| Give work | read, message members, assign and correct tasks, run automations, workflows and recipes, add memories |
+| Read only | read |
+
+A connection can also be limited to some members. `GET /api/ownership/mcp-scope`
+with the app's token answers with what it may do; `tools/list` offers only that.
+
 ### Resources and prompts
 
 People attach these from their app's own menu, without a tool call:

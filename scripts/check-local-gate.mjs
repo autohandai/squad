@@ -99,7 +99,7 @@ try {
     const { id, token } = minted.data;
     assert.match(token, /^ahm_[A-Za-z0-9_-]{43}$/);
     const listed = await raw('/api/ownership/tokens', { headers: { 'x-squad-context': generation } });
-    assert.deepEqual(listed.data.tokens.map(row => Object.keys(row).sort().join()), ['createdAt,id,kind,label']);
+    assert.deepEqual(listed.data.tokens.map(row => Object.keys(row).sort().join()), ['createdAt,id,kind,label,scope']);
     const file = await readFile(join(bridge.directory, 'squad', 'ownership-tokens.json'), 'utf8');
     assert.ok(!file.includes(token) && !file.includes(token.slice(4)), 'the clear token is on disk');
     assert.equal(await kind({ 'x-squad-mcp-token': token }), 'mcp');
