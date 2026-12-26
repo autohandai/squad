@@ -43,6 +43,16 @@ try {
     await refused(tools.update_task({ task_id: task.task_id }), /title or detail/);
     await client.post(`/api/queues/${ana}/resume`); await client.post(`/api/queues/${ben}/resume`);
   });
+  await check('memory: added, corrected against a stale copy, and never a secret', async () => {
+    const saved = await tools.add_memory({ text: 'Releases go out on Thursdays.', tags: ['release'] });
+    const found = await tools.read_memory({ memory_id: saved.memory_id });
+    assert.equal(found.text, 'Releases go out on Thursdays.'); assert.equal(found.authorName || saved.saved_by, 'A connected app', 'the library says where it came from');
+    await tools.update_memory({ memory_id: saved.memory_id, text: 'Releases go out on Fridays.', expected_text: found.text });
+    await refused(tools.update_memory({ memory_id: saved.memory_id, text: 'Never.', expected_text: found.text }), /./);
+    assert.equal((await tools.read_memory({ memory_id: saved.memory_id })).text, 'Releases go out on Fridays.');
+    await refused(tools.add_memory({ text: `The key is sk-live-${'A1b2'.repeat(10)}` }), /password or key|secret/i);
+    await refused(tools.add_memory({ text: 'Only for one', scope: 'member' }), /member_id/);
+  });
   // MORE
 } finally { await bridge.close(); }
 console.log(`${process.exitCode ? 'FAILED' : 'Connected app checks passed'} (${passed}).`);

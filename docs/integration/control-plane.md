@@ -67,7 +67,7 @@ the bridge did not answer.
 
 ## Tools
 
-The operator server has 87 tools. Which one to use (ADR-0356):
+The operator server has 89 tools. Which one to use (ADR-0356):
 
 | You want to | Use | Then |
 | --- | --- | --- |
@@ -145,6 +145,8 @@ operator connection.
 | `update_task` | `task_id`, `title?`, `detail?`, `stop_current_work?` | `POST /api/work/:id/revise`: corrects the task and queues it again. 409 while the member works on it, unless told to stop. |
 | `reassign_task` | `task_id`, `member_id`, `stop_current_work?` | `POST /api/work/:id/reassign`: moves the task to another member, history included. |
 | `cancel_task` | `task_id`, `reason?` | `POST /api/work/:id/cancel`: stops it and keeps it in the plan as blocked, with the reason. |
+| `add_memory` | `text`, `scope?`, `member_id?`, `workspace?`, `tags?` | `POST /api/memory`: saves to the shared library, marked as from a connected app. Secrets are refused. |
+| `update_memory` | `memory_id`, `text`, `expected_text` | `PATCH /api/memory/:id`: corrects the wording; refused if it changed since it was read. |
 
 | `get_member_profile` | `member_id` | Read saved profile, revision, projects, skills, permissions and supported ability IDs. |
 | `get_member_computer_use` | `member_id` | Read an existing member's saved grant and OS readiness. Returns `enabled` and `requires_native_confirmation`; never grants access or requests OS permission. |

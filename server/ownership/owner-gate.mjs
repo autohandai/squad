@@ -85,6 +85,7 @@ const MCP_ALLOWED = [
   ['POST', `/api/mail/members/${ID}`], ['PATCH', `/api/mail/members/${ID}`], ['DELETE', `/api/mail/members/${ID}`],
   ['POST', '/api/work/assign'], ['POST', `/api/work/${ID}/(revise|reassign|cancel)`], ['PUT', `/api/control-plane/members/${ID}/runtime`],
   ['POST', '/api/control-plane/members'], ['PATCH', `/api/control-plane/members/${ID}`], ['PATCH', `/api/control-plane/members/${ID}/workspace`], ['POST', `/api/control-plane/members/${ID}/directories`],
+  ['POST', '/api/memory'], ['PATCH', `/api/memory/(?!settings$)${ID}`],
   ['POST', '/api/routines'], ['POST', '/api/routines/preview'], ['PATCH', `/api/routines/${ID}`], ['DELETE', `/api/routines/${ID}`], ['POST', `/api/routines/${ID}/run`], ['POST', `/api/routines/${ID}/webhook/rotate`], ['DELETE', `/api/routines/${ID}/webhook`],
   ['PATCH', `/api/notifications/channels/${ID}`], ['PUT', '/api/notifications/settings'],
   ['POST', '/api/feedback/agent'], ['POST', '/api/backups'], ['DELETE', '/api/computer-use/grant'],

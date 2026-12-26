@@ -22,12 +22,12 @@ const OPERATOR = {
   add: words(`create_channel send_message message_member assign_task report_bug give_feedback create_member
     add_member_directory create_group_chat send_channel_message create_routine run_routine
     export_squad export_member prepare_squad_import prepare_legacy_recovery download_cloud_backup prepare_cloud_restore
-    reconnect_cloud_backups`),
+    reconnect_cloud_backups add_memory`),
   change: words(`interrupt set_model register_member_email remove_member_email revoke_member_computer_use update_member_profile
     set_member_memories set_member_abilities set_member_permissions set_member_workspace remove_member_directory
     set_member_skills update_channel delete_channel set_channel_notifications set_notification_defaults set_channel_members
     convert_group_chat delete_group_chat update_routine delete_routine rotate_routine_webhook revoke_routine_webhook
-    select_squad_owner restore_squad reset_squad_data restart_squad_data save_cloud_backup remove_cloud_backup update_task reassign_task cancel_task`),
+    select_squad_owner restore_squad reset_squad_data restart_squad_data save_cloud_backup remove_cloud_backup update_task reassign_task cancel_task update_memory`),
   reaches: words(`send_message message_member assign_task send_channel_message run_routine report_bug give_feedback
     save_cloud_backup remove_cloud_backup list_cloud_backups download_cloud_backup prepare_cloud_restore
     reconnect_cloud_backups register_member_email remove_member_email update_task reassign_task`),

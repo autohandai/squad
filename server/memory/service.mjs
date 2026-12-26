@@ -234,7 +234,7 @@ export function createMemoryService({ stateDir, rootDir, agentsDir, members, tea
     const workspace = actor ? actor.workspace : String(input.workspace || '');
     if (scope === 'project' && !workspace) throw error('A project memory needs the current project folder.');
     const owner = people.find(item => item.id === actor?.memberId);
-    const entry = await teamStore.remember({ text: cleanMemoryText(input.text), scope, memberId, workspace, authorId: actor?.memberId || '', authorName: owner?.name || 'You', source: actor ? 'member' : 'person', dream });
+    const entry = await teamStore.remember({ text: cleanMemoryText(input.text), scope, memberId, workspace, authorId: actor?.memberId || '', authorName: owner?.name || (input.from === 'app' ? 'A connected app' : 'You'), source: actor ? 'member' : input.from === 'app' ? 'app' : 'person', dream });
     collection = undefined;
     if (input.kind || input.groupId || input.tags) await curate(entry.id, { ...(input.kind ? { kind: input.kind } : {}), ...(input.groupId ? { groupId: input.groupId } : {}), ...(input.tags ? { tags: input.tags } : {}) }, actor);
     emit('team.memory.changed', { id: entry.id });

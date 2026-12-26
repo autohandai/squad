@@ -27,6 +27,16 @@ so a task queued again silently got its cancelled entry back. Cancelled
 entries no longer count. The late "finished" event of the old entry is ignored
 too; without that it marked the moved task blocked.
 
+### Add and correct memories
+
+`add_memory` and `update_memory`. What an app saves is marked "A connected
+app", not "You", so the person can tell which lines they wrote. Correcting one
+needs the text the app last read, and is refused if it changed since. The
+library's own rules stay: no secrets, and entries collected from files are
+edited in the file. Deleting and sharing are left to the person.
+
 ## Consequences
 
 - Files a member changed before being stopped stay changed.
+- Members act on the library, so a careless or misled app can mislead them. The
+  mark, and the person's delete button, are the only guards.
