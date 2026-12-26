@@ -99,6 +99,21 @@ enforced by the broker (`server/ownership/mcp-scope.mjs`):
 A connection can also be limited to some members. `GET /api/ownership/mcp-scope`
 with the app's token answers with what it may do; `tools/list` offers only that.
 
+### Load fewer tools
+
+All definitions together are about 71,000 characters, which some apps load on
+every turn. Choose groups when connecting the app, or name them in its config
+with `"env": { "AUTOHAND_SQUAD_MCP_TOOLS": "chat,tasks" }`:
+
+| Group | Tools | Characters |
+| --- | --- | --- |
+| `chat` | 22 | about 15,500 |
+| `tasks` | 22 | about 15,000 |
+| `admin` | 61 | about 46,000 |
+
+Some tools, such as `list_members` and `wait_for_reply`, are in more than one.
+The config can only narrow what the connection may load.
+
 ### Resources and prompts
 
 People attach these from their app's own menu, without a tool call:
@@ -352,7 +367,7 @@ pinned YAML/Zod dependencies. See [portable backups](backups.md).
 
 ## Member management contract v2
 
-Both MCP initialize responses report server version `2.5.0`. This versions the
+Both MCP initialize responses report server version `2.6.0`. This versions the
 tool contract independently of the app release and portable backup schema.
 Clients receive this value as `serverInfo.version` on every new connection;
 `protocolVersion` separately identifies the negotiated MCP wire protocol.

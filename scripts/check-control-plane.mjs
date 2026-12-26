@@ -367,7 +367,7 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   const client = mcpClient('newline');
   const init = await client.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'check', version: '1' } });
   eq(init.result?.protocolVersion, '2024-11-05', 'initialize echoes a supported protocol version');
-  eq(init.result?.serverInfo.version, '2.5.0', 'operator MCP reports the group lifecycle contract');
+  eq(init.result?.serverInfo.version, '2.6.0', 'operator MCP reports the group lifecycle contract');
   eq(init.result?.serverInfo?.name, 'autohand-squad-control-plane', 'server name');
   ok(client.framingMatches(), 'newline request gets a newline reply');
   client.notify('notifications/initialized', {});

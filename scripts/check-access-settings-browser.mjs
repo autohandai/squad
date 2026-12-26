@@ -22,13 +22,15 @@ try {
   await press('[aria-label="What it may do"]'); await until(() => evaluate(`!!document.querySelector('[role=option]')`), "the access choices"); await browser.screenshot(`${shots}/access.png`); await choose("Give work");
   await press('[aria-label^="Which members"]'); await choose("Ben"); await until(() => evaluate(`!!document.querySelector('[aria-label="Which members: Ben"]')`), "Ben is chosen"); await browser.screenshot(`${shots}/members.png`);
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  // GROUPS
+  await until(() => evaluate(`!document.querySelector('[role=menu]')`), "the members menu closes");
+  await press('[aria-label^="Which tools"]'); await choose("Tasks"); await until(() => evaluate(`!!document.querySelector('[aria-label="Which tools: Tasks"]')`), "Tasks is chosen"); await new Promise((done) => setTimeout(done, 300)); await browser.screenshot(`${shots}/tools.png`);
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await until(() => evaluate(`!document.querySelector('[role=menu]')`), "the menu closes");
   await evaluate(`([...document.querySelectorAll('button')].find(node => node.textContent === 'Connect a client').click(), true)`);
   await until(() => evaluate(`!!document.querySelector('[data-testid=mcp-token-created]')`), "the token");
   const saved = (await bridge.api("/api/ownership/tokens")).data.tokens[0];
-  assert.equal(saved.scope.access, "work"); assert.deepEqual(saved.scope.memberIds, ["ben"]);
-  await until(() => evaluate(`document.body.innerText.includes('Give work · Ben')`), "the row says what it may do");
+  assert.equal(saved.scope.access, "work"); assert.deepEqual(saved.scope.memberIds, ["ben"]); assert.deepEqual(saved.scope.groups, ["tasks"]);
+  await until(() => evaluate(`document.body.innerText.includes('Give work · Ben · Tasks')`), "the row says what it may do");
   await browser.screenshot(`${shots}/connected.png`);
   await browser.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), true, "nothing overflows on a narrow window");

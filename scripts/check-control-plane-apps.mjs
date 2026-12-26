@@ -1,7 +1,7 @@
 // What a connected app can do beyond asking and reading (ADR-0359), against a
 // real bridge with offline fixture engines. No model is called.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,7 @@ import { fileToAttach } from '../server/control-plane/attach.mjs';
 import { createResources } from '../server/control-plane/resources.mjs';
 import { createBridgeClient, createRpcHandler, createTools } from '../server/control-plane/runtime.mjs';
 import { TOOLS } from '../server/control-plane/control-plane.mjs';
-import { allowedTools, scopedTools } from '../server/control-plane/tool-groups.mjs';
+import { TOOL_GROUPS, allowedTools, scopedTools } from '../server/control-plane/tool-groups.mjs';
 import { normalizeScope } from '../server/ownership/mcp-scope.mjs';
 import { createEventFeed } from '../server/routes/squad-events.route.mjs';
 import { prepareModelRoutingFixture } from './lib/model-routing-fixtures.mjs';
@@ -190,6 +190,22 @@ try {
     await client.delete(`/api/ownership/tokens/${one.minted.id}`);
     await refused(one.raw.get('/api/ownership/mcp-scope'), /was removed/);
     assert.equal(normalizeScope(undefined).access, 'full', 'a connection from before keeps what it had');
+  });
+  await check('tool groups: an app loads only what it asked for, over the real stdio server', async () => {
+    const minted = await client.post('/api/ownership/tokens', { kind: 'mcp', label: 'Small', groups: ['chat', 'tasks'] });
+    const offered = (groups) => new Promise((done, failed) => {
+      const child = spawn(process.execPath, [fileURLToPath(new URL('../server/control-plane/mcp-server.mjs', import.meta.url)), '--bridge', bridge.origin], { env: { PATH: process.env.PATH, AUTOHAND_SQUAD_MCP_TOKEN: minted.token, AUTOHAND_SQUAD_MCP_TOOLS: groups }, stdio: ['pipe', 'pipe', 'pipe'] });
+      let out = '', err = ''; child.stdout.on('data', (data) => { out += data; if (out.includes('\n')) child.stdin.end(); }); child.stderr.on('data', (data) => { err += data; });
+      child.once('error', failed); child.once('exit', (code) => (code ? failed(new Error(err)) : done(JSON.parse(out).result.tools)));
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`);
+    });
+    const size = (tools) => JSON.stringify(tools).length;
+    const both = await offered(''), chat = await offered('chat');
+    assert.ok(chat.some((tool) => tool.name === 'message_member') && !chat.some((tool) => tool.name === 'assign_task')); assert.ok(both.some((tool) => tool.name === 'assign_task') && !both.some((tool) => tool.name === 'delete_channel'));
+    assert.ok(size(chat) < size(TOOLS) / 4, `${size(chat)} of ${size(TOOLS)}`);
+    await refused(offered('chat,nonsense'), /Unknown tool group nonsense/);
+    for (const { name } of TOOLS) assert.ok(TOOL_GROUPS.some((group) => allowedTools(TOOLS, { groups: [group] }).some((tool) => tool.name === name)), `${name} is in a group`);
+    await client.delete(`/api/ownership/tokens/${minted.id}`);
   });
   // MORE
 } finally { await bridge.close(); }

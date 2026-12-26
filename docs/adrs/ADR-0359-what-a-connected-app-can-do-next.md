@@ -108,6 +108,14 @@ broker reads the record first.
 Connections made before this keep everything they had. Taking access away
 without telling the person would break their app with no visible reason.
 
+### Tool groups
+
+98 definitions are 71,202 characters, and some apps load them on every turn. An
+app can now load `chat`, `tasks` or `admin`, chosen when connecting it or in
+its own config. Chat alone is 15,519 characters, tasks 14,991. Everything that
+isn't talking or working falls in `admin` by rule, so a new tool can't be in
+no group. The config can narrow the saved choice, never widen it.
+
 ## Consequences
 
 - Files a member changed before being stopped stay changed.
@@ -132,3 +140,5 @@ without telling the person would break their app with no visible reason.
   not a wall against a hostile program. On Windows and Linux, which have no
   owner key yet, such a program can also write by leaving its token out.
 - Access is chosen once. To change it, remove the connection and make another.
+- All tools stay the default, so an app that never chooses still loads 71,202
+  characters: 14 more tools than before, about 10,500 characters.
