@@ -374,7 +374,7 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   const list = await client.request('tools/list', {});
   assert.deepEqual(list.result.tools.map((tool) => tool.name), EXPECTED_TOOLS, 'exact tool set'); passed += 1;
   ok(list.result.tools.every((tool) => tool.inputSchema?.additionalProperties === false), 'every schema rejects unknown fields');
-  const unknown = await client.request('resources/list', {});
+  const unknown = await client.request('nope/nothing', {});
   eq(unknown.error?.code, -32601, 'unknown method is -32601');
   const invalid = await client.call('get_messages', { bogus: 1 });
   eq(invalid.rpcError?.code, -32602, 'unknown argument field is -32602');

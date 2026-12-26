@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { SHORTENED, fitsWhole, artifactRow, memoryRow, taskRow } from './compact.mjs';
 import { createManagementTools } from './management.mjs';
 import { createAppTools } from './app-tools.mjs';
+import { RESOURCE_TEMPLATES, createSubscriptions } from './resources.mjs';
 import { createOwnershipTools } from './ownership-tools.mjs';
 
 import {
@@ -32,7 +33,7 @@ export function createBridgeClient(origin, { fetchImpl = fetch, headers: extra =
   origin = parseBridgeUrl(origin);
   let binding;
   const changed = () => Object.assign(new Error('The signed-in account or selected Squad changed. Reconnect this MCP client.'), { status: 409, code: 'context_changed' });
-  async function raw(path, { method = 'GET', body, rawBody, contentType='application/json', headers: extraHeaders = {}, timeoutMs = HTTP_TIMEOUT_MS, signal, context } = {}) {
+  async function raw(path, { method = 'GET', body, rawBody, contentType='application/json', headers: extraHeaders = {}, timeoutMs = HTTP_TIMEOUT_MS, signal, context, as = 'json', limit = 200_000 } = {}) {
     const target = new URL(path, origin);
     if (target.origin !== origin || !target.pathname.startsWith('/api/')) throw new Error('Invalid Squad bridge path.');
     let response;
@@ -46,6 +47,7 @@ export function createBridgeClient(origin, { fetchImpl = fetch, headers: extra =
       signal?.throwIfAborted();
       throw new Error(`The Squad bridge did not answer at ${origin}. Open Squad, then reconnect this MCP client.`, {cause});
     }
+    if (as === 'text' && response.ok) return (await response.text()).slice(0, limit);
     let envelope;
     try { envelope = await response.json(); } catch { throw new Error('The Squad bridge returned an unreadable response.'); }
     if (path === '/api/ownership/context' && response.status === 404) throw Error('This bridge lacks account isolation. Update Autohand Squad, then reconnect this MCP client.');
@@ -70,6 +72,7 @@ export function createBridgeClient(origin, { fetchImpl = fetch, headers: extra =
   }
   return {
     get: (path, options) => call(path, options),
+    text: (path, options) => call(path, { ...options, as: 'text' }),
     post: (path, body = {}) => call(path, { method: 'POST', body }),
     put: (path, body = {}) => call(path, { method: 'PUT', body }),
     patch: (path, body = {}) => call(path, { method: 'PATCH', body }),
@@ -578,9 +581,11 @@ export function createTools(bridge) {
 
 // ---- JSON-RPC -------------------------------------------------------------
 
+const redacted = value => typeof value === 'string' ? redactSecrets(value) : Array.isArray(value) ? value.map(redacted) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redacted(entry)])) : value;
 const TOOL_BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
-export function createRpcHandler(tools, { bridgeUrl } = {}) {
+export function createRpcHandler(tools, { bridgeUrl, resources = null } = {}) {
+  const subscriptions = resources ? createSubscriptions(tools) : null;
   const inflight = new Map();
   /**
    * `notifications/progress` for a call whose client sent a progressToken
@@ -608,8 +613,7 @@ export function createRpcHandler(tools, { bridgeUrl } = {}) {
     const controller = new AbortController();
     if (id !== undefined && id !== null) inflight.set(id, controller);
     try {
-      const redact = value => typeof value === 'string' ? redactSecrets(value) : Array.isArray(value) ? value.map(redact) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redact(entry)])) : value;
-      const result = redact(await tools[name](args, { signal: controller.signal, progress: progressFor(params, notify) }));
+      const result = redacted(await tools[name](args, { signal: controller.signal, progress: progressFor(params, notify) }));
       return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: false };
     } catch (error) {
       const message = redactSecrets(`${name} failed: ${error?.message || error}`);
@@ -620,7 +624,7 @@ export function createRpcHandler(tools, { bridgeUrl } = {}) {
     }
   }
 
-  return async function handle(request, { notify } = {}) {
+  async function handle(request, { notify } = {}) {
     if (!request || typeof request !== 'object' || request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
       return { jsonrpc: '2.0', id: request?.id ?? null, error: { code: -32600, message: 'invalid request' } };
     }
@@ -636,7 +640,7 @@ export function createRpcHandler(tools, { bridgeUrl } = {}) {
       if (method === 'initialize') {
         result = {
           protocolVersion: negotiateProtocol(params?.protocolVersion),
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: false }, ...(resources ? { resources: { subscribe: true, listChanged: false }, prompts: { listChanged: false } } : {}) },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
           instructions: `Coordinates the Autohand Squad bridge at ${bridgeUrl}. Use list_members to select an agent, message_member to talk to them, assign_task to give them work, send_channel_message to post in a channel, and wait_for_reply for any of the answers; get_conversation reads the history. set_model changes what a member runs on, with ids from list_models. Use get_member_profile before revision-checked profile, ability, folder or skill edits. Channels support private groups and explicit recipient dispatch; routines support timezone previews, saved schedules and manual runs. Also reads Library artifacts and memories and independent runs/goals. Delete saved conversations only when the person explicitly asks; delete_channel requires confirm_delete:true. Notification preferences belong to the person using this operator connection. list_pending_approvals shows what waits for the person; answering it, credentials and computer lifecycle stay in the app.`,
         };
@@ -646,6 +650,20 @@ export function createRpcHandler(tools, { bridgeUrl } = {}) {
         result = { tools: TOOLS };
       } else if (method === 'tools/call') {
         result = await callTool(params, id, notify);
+      } else if (resources && method === 'resources/list') {
+        result = redacted(await resources.list());
+      } else if (resources && method === 'resources/templates/list') {
+        result = { resourceTemplates: RESOURCE_TEMPLATES };
+      } else if (resources && method === 'resources/read') {
+        result = redacted(await resources.read(params?.uri));
+      } else if (resources && method === 'resources/subscribe') {
+        result = subscriptions.subscribe(params?.uri, notify);
+      } else if (resources && method === 'resources/unsubscribe') {
+        result = subscriptions.unsubscribe(params?.uri);
+      } else if (resources && method === 'prompts/list') {
+        result = redacted(await resources.prompts());
+      } else if (resources && method === 'prompts/get') {
+        result = redacted(await resources.prompt(params?.name, params?.arguments));
       } else {
         throw Object.assign(new Error(`method not found: ${method}`), { rpc: -32601 });
       }
@@ -654,7 +672,9 @@ export function createRpcHandler(tools, { bridgeUrl } = {}) {
       if (notification) return null;
       return { jsonrpc: '2.0', id, error: { code: error?.rpc || -32000, message: String(error?.message || error) } };
     }
-  };
+  }
+  handle.close = () => subscriptions?.stop();
+  return handle;
 }
 
 // ---- stdio loop -----------------------------------------------------------
@@ -687,6 +707,7 @@ export async function serveStdio({ input = process.stdin, output = process.stdou
     };
     const finish = () => {
       input.off('data', onData); input.off('end', finish); input.off('error', finish);
+      handle.close?.();
       Promise.allSettled([...pending]).then(resolve);
     };
     input.on('data', onData);

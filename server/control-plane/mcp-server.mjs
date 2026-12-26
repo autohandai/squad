@@ -2,6 +2,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_BRIDGE_URL, SERVER_NAME, TOOLS, parseBridgeUrl } from './control-plane.mjs';
+import { createResources } from './resources.mjs';
 import { createBridgeClient, createTools, createRpcHandler, serveStdio } from './runtime.mjs';
 export { createBridgeClient, createTools, createRpcHandler, serveStdio } from './runtime.mjs';
 
@@ -22,7 +23,7 @@ async function main() {
   const token = String(process.env.AUTOHAND_SQUAD_MCP_TOKEN || '').trim();
   const bridge = createBridgeClient(origin, { headers: token ? { 'x-squad-mcp-token': token } : {} });
   const tools = createTools(bridge);
-  const handle = createRpcHandler(tools, { bridgeUrl: origin });
+  const handle = createRpcHandler(tools, { bridgeUrl: origin, resources: createResources(bridge, tools) });
   process.stderr.write(`${SERVER_NAME}: bridge ${origin}; tools ${TOOLS.map((tool) => tool.name).join(', ')}\n`);
   await serveStdio({ handle });
 }

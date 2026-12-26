@@ -6,7 +6,8 @@ import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileToAttach } from '../server/control-plane/attach.mjs';
-import { createBridgeClient, createTools } from '../server/control-plane/runtime.mjs';
+import { createResources } from '../server/control-plane/resources.mjs';
+import { createBridgeClient, createRpcHandler, createTools } from '../server/control-plane/runtime.mjs';
 import { createEventFeed } from '../server/routes/squad-events.route.mjs';
 import { prepareModelRoutingFixture } from './lib/model-routing-fixtures.mjs';
 import { startBridge, until } from './lib/reliability-browser.mjs';
@@ -130,6 +131,27 @@ try {
     assert.deepEqual(feed.read({ since: at }).events.map((row) => [row.kind, row.what, row.summary]), [['needs_you', 'secret', 'A secret is needed'], ['needs_you', 'change', 'Set model']]);
     for (let index = 0; index < 600; index += 1) feed.note({ name: 'goal.finished', goal: { id: String(index), status: 'completed' } });
     assert.equal(feed.read({ since: at }).missed, true, 'more than is kept is announced');
+  });
+  await check('resources and prompts: a member, channel, artifact list and recipe from the app’s own menu', async () => {
+    const handle = createRpcHandler(tools, { bridgeUrl: bridge.origin, resources: createResources(client, tools) });
+    const sent = []; let serial = 0;
+    const ask = async (method, params = {}) => { const answer = await handle({ jsonrpc: '2.0', id: ++serial, method, params }, { notify: (message) => sent.push(message) }); if (answer.error) throw Object.assign(new Error(answer.error.message), { code: answer.error.code }); return answer.result; };
+    assert.deepEqual((await ask('initialize')).capabilities.resources, { subscribe: true, listChanged: false });
+    const { resources } = await ask('resources/list');
+    const pick = (name) => resources.find((row) => row.name === name)?.uri;
+    assert.ok(pick('Ana') && pick('#flow') && pick('approvals') && pick('tasks'), JSON.stringify(resources));
+    const read = async (uri) => (await ask('resources/read', { uri })).contents[0].text;
+    assert.match(await read(pick('Ana')), /# Ana\nEngineer, runs on codex[\s\S]*Say hello/); assert.match(await read(pick('#flow')), /# #flow/); assert.match(await read('squad://approvals'), /workflow: Continue Release/); assert.match(await read('squad://tasks'), /Check the build/);
+    await refused(ask('resources/read', { uri: 'file:///etc/passwd' }), /Unknown resource/); await refused(ask('resources/read', { uri: 'squad://members/..%2F..' }), /./);
+    assert.equal((await ask('resources/templates/list')).resourceTemplates.length, 3);
+    const { prompts } = await ask('prompts/list'); assert.ok(prompts.some((row) => row.title === 'Morning check')); assert.ok(prompts.every((row) => !row.text));
+    assert.match((await ask('prompts/get', { name: 'ask_member', arguments: { member: 'Ana', question: 'Ready?' } })).messages[0].content.text, /Ask Ana[\s\S]*Ready\?/);
+    await refused(ask('prompts/get', { name: 'ask_member', arguments: {} }), /Missing: member, question/);
+    await ask('resources/subscribe', { uri: 'squad://tasks' }); await new Promise((done) => setTimeout(done, 500));
+    await tools.message_member({ member_id: ana, text: 'Again' });
+    await until(() => sent.length > 0, 'an update'); assert.deepEqual(sent[0], { jsonrpc: '2.0', method: 'notifications/resources/updated', params: { uri: 'squad://tasks' } });
+    await ask('resources/unsubscribe', { uri: 'squad://tasks' }); handle.close();
+    await refused(ask('resources/subscribe', { uri: 'squad://members/x' }), /can be subscribed/);
   });
   // MORE
 } finally { await bridge.close(); }

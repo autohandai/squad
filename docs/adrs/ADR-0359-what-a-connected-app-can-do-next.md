@@ -84,6 +84,15 @@ or when more happened, it answers `missed: true` instead of pretending nothing
 was lost. A chat reply reached the feed twice, as its queue entry and as its
 run; the run is dropped. A secret request says only that one is needed.
 
+### Resources and prompts
+
+Members, channels, artifacts, approvals and tasks are MCP resources, read as
+Markdown; common requests and saved recipes are prompts. They exist for people:
+a resource is what someone picks from an app's attach menu, a prompt from its
+slash menu. Prompts tell the model which tools to use; they do nothing alone.
+Approvals and tasks can be subscribed to. All subscriptions of a connection
+share one held call to the event feed, and it stops with the last of them.
+
 ## Consequences
 
 - Files a member changed before being stopped stay changed.
@@ -100,3 +109,5 @@ run; the run is dropped. A secret request says only that one is needed.
   open. The answer says so.
 - Events are not stored on disk. An app that was away catches up with
   `list_tasks` and `list_pending_approvals`.
+- Which resources and prompts people see depends on their app; many show only
+  tools.

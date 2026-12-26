@@ -85,6 +85,15 @@ Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
 client can stop asking before a read and keep asking before a deletion. An
 unlisted tool is announced as destructive and fails the checks.
 
+### Resources and prompts
+
+People attach these from their app's own menu, without a tool call:
+`squad://members/<id>`, `squad://channels/<id>`, `squad://artifacts/<id>`,
+`squad://approvals` and `squad://tasks`. An app that supports subscriptions can
+subscribe to the last two and gets `notifications/resources/updated`. Prompts
+are `ask_member`, `give_task`, `review_changes`, `squad_status` and every saved
+recipe as `recipe:<id>`.
+
 Lists return `total` and `hasMore`. `list_memories` and `list_routines` answer in
 full while that is under 20,000 characters, and with short rows and a `shortened`
 note above it. `detail: "full"` or `"summary"` always gives that one.
