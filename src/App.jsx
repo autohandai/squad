@@ -398,6 +398,7 @@ import { MemberWorkspacePicker } from "@/components/chat/MemberWorkspacePicker";
 import { activityCalendar } from "@/lib/activity-calendar";
 import { channelSlug } from "@/lib/channel-name";
 import { copyText } from "@/lib/copy-text";
+import { CodeBlock } from "@/components/chat/CodeBlock";
 import { CopyButton } from "@/components/chat/CopyButton";
 import { JumpToLatest } from "@/components/chat/JumpToLatest";
 import { KeyboardShortcuts, openKeyboardShortcuts } from "@/components/shell/KeyboardShortcuts";
@@ -13241,14 +13242,7 @@ function MarkdownBlocks({ text, muted = false, reply = false, streaming = false,
           // A copy control on every code block: commands and snippets are the
           // part of a reply people most often take elsewhere.
           return (
-            <div key={index} className="group/code relative">
-              <pre className="max-h-80 overflow-auto rounded-md border bg-background p-3 pr-9 font-mono text-xs leading-5 text-muted-foreground">
-                <code>{block.code}</code>
-              </pre>
-              {/* The fence's language, so a reader knows a shell command from a config file. */}
-              {block.language ? <span className="pointer-events-none absolute right-9 top-2 font-mono text-[10px] uppercase tracking-wide text-muted-foreground/70 transition-opacity group-hover/code:opacity-0">{block.language}</span> : null}
-              <CopyButton text={block.code} label="Copy code" className="absolute right-1.5 top-1.5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100" />
-            </div>
+            <CodeBlock key={index} code={block.code} language={block.language} />
           );
         }
         if (block.type === "table") {
