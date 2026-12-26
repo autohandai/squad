@@ -3,8 +3,8 @@
 // fixture engine.
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startMobileFixture } from './lib/mobile-fixture.mjs';
 import { until } from './lib/reliability-browser.mjs';
@@ -173,6 +173,24 @@ try {
   assert.equal((await request('card.act', { cardID: card.id, action: 'decline' })).data.card.state, 'declined');
   box = await request('inbox');
   assert.ok(!box.data.decisions.some(row => row.card.id === card.id), 'a decided automation leaves the Inbox');
+  // A change a member asked for (ADR-0357) is a card too, answered through the Mac's own route.
+  {
+    const stateFile = (await readdir(bridge.directory, { recursive: true })).find(name => name.endsWith('channels.json'));
+    assert.ok(stateFile, 'the squad has its state folder');
+    const ask = () => ({ id: randomUUID(), memberId: member.id, memberName: member.name, workspace: '', toolName: 'squad_create_channel_topic', args: {}, beyond: '', digest: randomUUID(), summary: 'Update channel: general', status: 'pending', createdAt: new Date().toISOString() });
+    const items = [ask(), ask()];
+    await writeFile(join(bridge.directory, dirname(stateFile), 'member-requests.json'), JSON.stringify({ items }));
+    const changes = (await request('inbox')).data.decisions.filter(row => row.card.kind === 'change');
+    assert.deepEqual(changes.map(row => row.card.id).sort(), items.map(item => `change:${item.id}`).sort());
+    assert.deepEqual(changes[0].card.actions.map(action => action.label), ['Allow once', 'Deny']); assert.match(changes[0].card.detail, /Update channel: general/);
+    assert.equal((await request('card.act', { cardID: `change:${items[0].id}`, action: 'deny' })).data.card.state, 'declined');
+    // A tool Squad no longer has: allowed, but the answer says it did not happen.
+    const failed = (await request('card.act', { cardID: `change:${items[1].id}`, action: 'allow' })).data.card;
+    assert.equal(failed.state, 'failed'); assert.match(failed.result, /Not applied/);
+    assert.equal((await bridge.api('/api/member-requests')).data.requests.length, 0, 'the Mac sees both answered');
+    assert.ok(!(await request('inbox')).data.decisions.some(row => row.card.kind === 'change'), 'answered changes leave the phone Inbox');
+    assert.equal((await request('card.act', { cardID: `change:${randomUUID()}`, action: 'allow' })).data.card.state, 'expired', 'one that is gone says so');
+  }
   // Feedback from the phone is validated on the computer before anything is sent.
   assert.equal((await request('feedback.send', { kind: 'bug', summary: 'short' })).ok, false, 'a summary under 8 characters is refused');
   assert.equal((await request('feedback.send', { kind: 'praise', summary: 'Something long enough' })).ok, false, 'only bug or feedback');

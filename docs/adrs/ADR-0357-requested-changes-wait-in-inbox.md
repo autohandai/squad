@@ -42,4 +42,6 @@ not learn whether the change happened.
   ones keep only the summary and the result.
 - Permission prompts for an engine's own tools (shell, files) are not part of
   this. They belong to a running turn and still wait with it.
-- The phone does not show these rows yet.
+- The phone shows them as cards in its Inbox (added 2026-12-27). The phone app
+  already draws any card the computer sends, so only the computer changed. No
+  push notification is sent for one; it is seen when the phone opens Inbox.

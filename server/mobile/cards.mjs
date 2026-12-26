@@ -8,6 +8,7 @@
 //
 //   permission  POST /api/chat/permission                     (bridge, live turn)
 //   schedule    POST /api/routines/proposals/:id/confirm|decline
+//   change      POST /api/member-requests/:id/allow|deny     (ADR-0357)
 //   team        recorded here; the Squad window creates the team through its
 //               confirmed member-creation path (ADR-0077) and reports back
 //
@@ -61,6 +62,16 @@ export function permissionCard({ requestId, tool = 'tool', description = '' } = 
 }
 export const permissionOutcome = action => ({ state: action === 'deny_once' ? 'declined' : 'done', result: PERMISSION_RESULT[action] });
 export const PERMISSION_DECISIONS = PERMISSION_ACTIONS.map(action => action.id);
+
+/** A change a member asked for that waits in Inbox (ADR-0357), or how it ended. */
+export function changeCard({ id, memberName = 'A member', summary = '', beyond = '' } = {}, entry = null) {
+  const cardID = `change:${id}`, title = entry?.title || `${memberName} asks to change your squad`, detail = entry?.detail || [summary, beyond].filter(Boolean).join('\n');
+  if (entry?.state && entry.state !== 'seen') return card({ id: cardID, kind: 'change', state: entry.state, title, detail, result: entry.result || null });
+  return card({ id: cardID, kind: 'change', state: 'pending', title, detail, actions: [
+    { id: 'allow', label: 'Allow once', role: 'primary' },
+    { id: 'deny', label: 'Deny', role: 'destructive' },
+  ] });
+}
 
 /** A routine proposal (publicProposal shape from the routines route). */
 export function scheduleCard(proposal) {

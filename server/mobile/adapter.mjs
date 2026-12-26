@@ -11,7 +11,7 @@ import { engineInUse, normalizeModelRouting } from '../../src/lib/model-routing.
 import { isGroupChat } from '../../src/lib/group-chats.js';
 import { PROFILE_LIMITS, personalityFromFile } from '../../src/lib/member-shaping.js';
 import { needsResponderPick, resolveMentions, resolveResponderRecipients } from '../../src/lib/channel-responders.js';
-import { PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, teamCard } from './cards.mjs';
+import { changeCard, PERMISSION_DECISIONS, permissionCard, permissionOutcome, scheduleCard, teamCard } from './cards.mjs';
 import { createPhoneMarketplace } from './marketplace.mjs';
 import { memberActivity } from '../member-activity.mjs';
 import { jobTurns, latestJobResults, phoneJob, scheduleFromPhone } from './jobs.mjs';
@@ -132,12 +132,13 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
   // Unread replies are worked out on the phone from what it has opened.
   const STOPPED_WINDOW_MS = 48 * 3600_000;
   async function inbox() {
-    const [{ members }, pending, asked, proposals, runs] = await Promise.all([
+    const [{ members }, pending, asked, proposals, runs, changes] = await Promise.all([
       tools.list_members(),
       bridge.get('/api/chat/permissions').then(data => data?.pending || []).catch(() => []),
       bridge.get('/api/chat/questions').then(data => data?.pending || []).catch(() => []),
       bridge.get('/api/routines/proposals').then(data => data?.proposals || []).catch(() => []),
       bridge.get('/api/runs').catch(() => []),
+      bridge.get('/api/member-requests').then(data => data?.requests || []).catch(() => []),
     ]);
     const names = new Map(members.map(row => [row.id, row.name]));
     const decisions = [];
@@ -152,6 +153,10 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
     for (const proposal of proposals) {
       if (proposal.status !== 'proposed' || !names.has(proposal.memberId)) continue;
       decisions.push({ memberID: proposal.memberId, memberName: names.get(proposal.memberId), at: proposal.createdAt || '', card: scheduleCard(proposal) });
+    }
+    for (const request of changes) {
+      if (!names.has(request.memberId)) continue;
+      decisions.push({ memberID: request.memberId, memberName: names.get(request.memberId), at: request.createdAt || '', card: changeCard(request) });
     }
     const now = Date.now(), seen = new Set(), stopped = [];
     for (const run of Array.isArray(runs) ? runs : runs?.runs || []) {
@@ -185,6 +190,17 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
         return permissionCard({ requestId }, expired, memberName);
       }
       return permissionCard({ requestId }, await cards.set(cardID, { kind: 'permission', ...entry, ...permissionOutcome(action), decidedAt: new Date().toISOString(), source: 'phone' }), memberName);
+    }
+    if (kind === 'change') {
+      const id = rest.join(':'), entry = cards.get(cardID);
+      if (entry) return changeCard({ id }, entry);
+      if (!['allow', 'deny'].includes(action)) throw Error('Choose Allow once or Deny.');
+      const request = ((await bridge.get('/api/member-requests')).requests || []).find(item => item.id === id);
+      const keep = outcome => cards.set(cardID, { kind: 'change', memberId: request?.memberId || '', ...(request ? { title: changeCard(request).title, detail: changeCard(request).detail } : {}), ...outcome, decidedAt: new Date().toISOString(), source: 'phone' });
+      if (!request) return changeCard({ id }, await keep({ state: 'expired', result: 'No longer waiting: answered on the computer, or too old.' }));
+      try { await bridge.post(`/api/member-requests/${encodeURIComponent(id)}/${action}`, {}); }
+      catch (failure) { return changeCard({ id }, await keep({ state: failure.status === 410 ? 'expired' : 'failed', result: failure.message })); }
+      return changeCard({ id }, await keep(action === 'allow' ? { state: 'done', result: 'Allowed once' } : { state: 'declined', result: 'Denied' }));
     }
     if (kind === 'schedule') {
       const id = rest.join(':');
