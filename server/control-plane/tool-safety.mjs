@@ -18,7 +18,7 @@ const OPERATOR = {
     get_member_email get_member_profile get_member_computer_use list_skills get_channel get_notification_preferences
     list_channel_threads list_group_chats get_group_chat list_routines get_routine preview_routine
     get_squad_context list_squad_owners get_member_data get_member_files get_member_memories get_squad_data_operation
-    list_cloud_backups get_cloud_backup_operation`),
+    list_cloud_backups get_cloud_backup_operation get_usage`),
   add: words(`create_channel send_message message_member assign_task report_bug give_feedback create_member
     add_member_directory create_group_chat send_channel_message create_routine run_routine
     export_squad export_member prepare_squad_import prepare_legacy_recovery download_cloud_backup prepare_cloud_restore
@@ -30,7 +30,7 @@ const OPERATOR = {
     select_squad_owner restore_squad reset_squad_data restart_squad_data save_cloud_backup remove_cloud_backup update_task reassign_task cancel_task update_memory`),
   reaches: words(`send_message message_member assign_task send_channel_message run_routine report_bug give_feedback
     save_cloud_backup remove_cloud_backup list_cloud_backups download_cloud_backup prepare_cloud_restore
-    reconnect_cloud_backups register_member_email remove_member_email update_task reassign_task`),
+    reconnect_cloud_backups register_member_email remove_member_email update_task reassign_task get_usage`),
 };
 
 const MEMBER = {

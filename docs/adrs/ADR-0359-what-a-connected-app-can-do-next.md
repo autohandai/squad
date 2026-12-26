@@ -35,8 +35,19 @@ needs the text the app last read, and is refused if it changed since. The
 library's own rules stay: no secrets, and entries collected from files are
 edited in the file. Deleting and sharing are left to the person.
 
+### Usage and limits
+
+`get_usage` puts plan limits, reset times and each member's tokens in one
+answer, and marks engines at 80% or more. The number is a judgement: late
+enough not to warn all week, early enough to finish a long task. The switch
+that hides usage in chats does not apply, because it exists to stop Squad
+reading usage on its own; here somebody asked. Only Claude Code and Codex
+report limits, so other engines answer `null`, not "fine".
+
 ## Consequences
 
 - Files a member changed before being stopped stay changed.
 - Members act on the library, so a careless or misled app can mislead them. The
   mark, and the person's delete button, are the only guards.
+- `get_usage` starts the engine's own program to read its limits, at most once a
+  minute.

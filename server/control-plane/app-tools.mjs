@@ -10,12 +10,16 @@ const enc = encodeURIComponent;
 const taskWait = (receipt) => (receipt.queueItemId ? { message_id: receipt.queueItemId, wait_with: { tool: 'wait_for_reply', arguments: { member_id: receipt.toId, message_id: receipt.queueItemId } } } : {});
 const stopWork = flag('The member already started: stop that work first. Without it the change is refused while they work.');
 
+/** A plan limit this full is worth planning around. */
+const NEAR_LIMIT_PERCENT = 80;
+
 export const APP_TOOLS = [
   tool('update_task', 'Correct a task\'s title or detail. One still waiting goes back in the queue with the new words, behind the member\'s other work. One being worked on is refused unless stop_current_work is true; to add a remark without stopping, use message_member.', { task_id: id('Task id from assign_task or list_tasks.'), title: text(160), detail: { type: 'string', maxLength: 2000 }, stop_current_work: stopWork }, ['task_id']),
   tool('reassign_task', 'Give a task to another member, with its title, detail and history. Refused while the first member works on it unless stop_current_work is true. Files they already changed stay as they are.', { task_id: id(), member_id: id('The member who takes it over.'), stop_current_work: stopWork }, ['task_id', 'member_id']),
   tool('cancel_task', 'Stop a task, waiting or under way. It stays in the member\'s plan marked cancelled, with your reason; nothing is deleted and files already changed stay.', { task_id: id(), reason: text(300) }, ['task_id']),
   tool('add_memory', 'Save something worth keeping to the Squad knowledge library: a decision, a convention, a fact about a project. Search with list_memories first, so nothing is saved twice. scope "team" (default) is read by every member, "member" only by member_id, "project" by members working in that workspace. Members act on what they read here, so save only what the person said or what you checked. Never a password, key or other secret; Squad refuses those.', { text: text(4000), scope: { type: 'string', enum: ['team', 'member', 'project'] }, member_id: id('The member, for scope "member".'), workspace: text(1000, 'The project folder, for scope "project".'), tags: { type: 'array', maxItems: 20, items: text(60) } }, ['text']),
   tool('update_memory', 'Correct the wording of a saved memory. Read it with read_memory first and pass that text as expected_text, so a newer edit is never overwritten. Entries collected from files or profiles are edited where they came from.', { memory_id: id('Memory id from list_memories.'), text: text(4000), expected_text: { type: 'string', maxLength: 8000 } }, ['memory_id', 'text', 'expected_text']),
+  tool('get_usage', 'Which engines are near their plan limit, when each limit resets, and how many tokens each member used in the last 30 days. Read it before assigning long work, and choose a member whose engine is not near its limit, or change the engine with set_model. Only Claude Code and Codex report plan limits.', { member_id: id('Only this member.') }),
 ];
 
 export function createAppTools(bridge) {
@@ -42,6 +46,24 @@ export function createAppTools(bridge) {
     async update_memory({ memory_id, text: words, expected_text }) {
       const entry = await bridge.patch(`/api/memory/${enc(memory_id)}`, { text: words, expectedText: expected_text });
       return { memory_id: entry.id, scope: entry.scope, text: entry.text };
+    },
+    async get_usage({ member_id } = {}) {
+      const [{ harnesses = [] }, analytics, access] = await Promise.all([
+        bridge.get('/api/harnesses/usage?asked=1', { timeoutMs: 30_000 }), bridge.get('/api/analytics'), bridge.get('/api/channels'),
+      ]);
+      const engines = harnesses.map((row) => ({
+        engine: row.id, name: row.label, status: row.status, ...(row.stale ? { stale: true } : {}), ...(row.message ? { note: row.message } : {}),
+        near_limit: (row.windows || []).some((limit) => limit.usedPercent >= NEAR_LIMIT_PERCENT),
+        limits: (row.windows || []).map((limit) => ({ name: limit.label, used_percent: limit.usedPercent, resets_at: limit.resetsAt })),
+        read_at: row.updatedAt,
+      }));
+      const used = new Map((analytics.usage?.byMember || []).map((row) => [row.key, row]));
+      const members = Object.values(access.agentChannelAccess || {}).filter((row) => row.agent && !row.removed && (!member_id || row.agent.id === member_id)).map(({ agent }) => {
+        const engine = agent.harness?.id || 'autohand', limit = engines.find((row) => row.engine === engine), tokens = used.get(agent.id);
+        return { member_id: agent.id, name: agent.name, engine, near_limit: limit?.status === 'available' ? limit.near_limit : null, tokens: tokens?.totalTokens || 0, turns: tokens?.runs || 0 };
+      });
+      if (member_id && !members.length) throw new Error(`Member ${member_id} was not found.`);
+      return { engines, members, days: analytics.usage?.ledgerWindowDays || 30, note: `near_limit means ${NEAR_LIMIT_PERCENT}% or more of a plan limit is used; null means the engine doesn't report one.` };
     },
   };
 }

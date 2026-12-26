@@ -53,6 +53,15 @@ try {
     await refused(tools.add_memory({ text: `The key is sk-live-${'A1b2'.repeat(10)}` }), /password or key|secret/i);
     await refused(tools.add_memory({ text: 'Only for one', scope: 'member' }), /member_id/);
   });
+  await check('usage: engines, their limits and each member’s tokens, even with the display switched off', async () => {
+    const usage = await tools.get_usage();
+    assert.ok(Array.isArray(usage.engines) && usage.members.some((row) => row.member_id === ana && row.engine === 'codex' && row.tokens === 0), JSON.stringify(usage));
+    assert.ok(usage.engines.some((row) => row.engine === 'codex'), 'asking reads it although the quick chat does not show it');
+    assert.deepEqual((await tools.get_usage({ member_id: ben })).members.map((row) => row.member_id), [ben]);
+    await refused(tools.get_usage({ member_id: 'nobody' }), /not found/);
+    const fake = createTools({ get: async (path) => (path.startsWith('/api/harnesses/usage') ? { harnesses: [{ id: 'codex', label: 'Codex', status: 'available', windows: [{ label: 'Weekly', usedPercent: 91, resetsAt: 'soon' }] }] } : path === '/api/analytics' ? { usage: { byMember: [{ key: 'a', totalTokens: 12, runs: 2 }] } } : { agentChannelAccess: { a: { agent: { id: 'a', name: 'A', harness: { id: 'codex' } } }, b: { agent: { id: 'b', name: 'B', harness: { id: 'pi' } } } } }) });
+    assert.deepEqual((await fake.get_usage()).members.map((row) => [row.near_limit, row.tokens]), [[true, 12], [null, 0]]);
+  });
   // MORE
 } finally { await bridge.close(); }
 console.log(`${process.exitCode ? 'FAILED' : 'Connected app checks passed'} (${passed}).`);
