@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFile, cp, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +34,9 @@ try {
   const bundledNode = join(dirname(executable), process.platform === 'win32' ? 'node.exe' : 'node');
   const nodeRuntime = (await stat(bundledNode).catch(() => null))?.isFile() ? bundledNode : process.execPath;
   await copyFile(join(runtime, 'server.mjs'), join(resources, 'server.mjs'));
-  await cp(join(runtime, 'server', 'control-plane'), join(resources, 'server', 'control-plane'), { recursive: true });
+  // The whole server folder, as the packages carry it: the MCP server uses
+  // helpers beside its own folder.
+  await stageRuntimeSources(join(runtime, 'server'), join(resources, 'server'), 'server');
   // Releases stage shared JS beside server modules. Omitting this tree made
   // the neutral-directory fixture fail on the first MCP shared-helper import.
   await stageRuntimeSources(join(runtime, 'src', 'lib'), join(resources, 'src', 'lib'), 'lib');

@@ -46,7 +46,7 @@ const delay = (ms) => new Promise((done) => setTimeout(done, ms));
   ok(writes.length > 30, `found ${writes.length} tool writes`);
   assert.deepEqual(writes.filter(([method, path]) => !mcpMayWrite(method, path)).map((row) => row.join(' ')), ['DELETE /api/ownership/cloud/backups/x-1'], 'every tool write is allowed to an app token'); passed += 1;
   // A path built elsewhere would hide from the rule above.
-  assert.deepEqual([...sources.matchAll(/bridge\.(?:post|put|patch|delete)\((?!['`]\/api\/)([^)]{0,60})/g)].map((row) => row[1]), [], 'each write names its route in place'); passed += 1;
+  assert.deepEqual([...sources.matchAll(/bridge\.(?:post|put|patch|delete)\((?!['\x60]\/api\/)([^)]{0,60})/g)].map((row) => row[1]), [], 'each write names its route in place'); passed += 1;
 }
 
 eq(parseBridgeUrl('http://127.0.0.1:19821'), 'http://127.0.0.1:19821', 'loopback v4 accepted');
