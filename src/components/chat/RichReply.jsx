@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { ConnectorRequest } from "@/components/chat/ConnectorOffer";
 import templates from "./live-ui.json";
 
 function https(value) {
@@ -84,8 +85,9 @@ function LivePage({ language, code, onDraft }) {
 }
 
 export function richFence({ language, code, open }, streaming, onDraft) {
-  if (!["products", "fluid-ui", "html", "svg"].includes(language) || code.length > (language === "fluid-ui" ? 32000 : 120000)) return null;
-  if (open) return streaming ? <div role="status" className="min-h-16 py-3 text-muted-foreground">Preparing {language === "products" ? "products" : "preview"}…</div> : null;
+  if (!["products", "fluid-ui", "html", "svg", "connect"].includes(language) || code.length > (language === "fluid-ui" ? 32000 : 120000)) return null;
+  if (open) return streaming ? <div role="status" className="min-h-16 py-3 text-muted-foreground">Preparing {language === "products" ? "products" : language === "connect" ? "the connection" : "preview"}…</div> : null;
+  if (language === "connect") return <ConnectorRequest key={code} code={code} />;
   if (language !== "products") return code.trimStart().startsWith("<") ? <LivePage key={code} {...{ language, code, onDraft }} /> : null;
   try {
     const data = JSON.parse(code);

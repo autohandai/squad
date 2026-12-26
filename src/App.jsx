@@ -338,6 +338,7 @@ import { runsForMember } from "@/lib/external-sessions";
 import { FolderAccessCard } from "@/components/chat/FolderAccessCard";
 import { PermissionApprovalCard } from "@/components/chat/PermissionApprovalCard";
 import { QuestionCard } from "@/components/chat/QuestionCard";
+import { ConnectorChatContext, ConnectorOffer } from "@/components/chat/ConnectorOffer";
 import { ScheduleOffer } from "@/components/chat/ScheduleOffer";
 import { TeamProposalCard } from "@/components/chat/TeamProposalCard";
 import { pendingPermissionRequests } from "@/lib/permission-requests";
@@ -11015,6 +11016,7 @@ function App({ initialData }) {
               />
             ) : isChannels ? (
               <ChannelsPage
+                updateAgent={updateAgent}
                 onExportLog={(filename, content) => void exportTextFiles([{ filename, content }])}
                 relayStatus={relayStatus}
                 channels={channels}
@@ -11713,6 +11715,7 @@ function useStreamAction(action) {
 }
 
 function ChannelsPage({
+  updateAgent,
   onExportLog,
   channels = [],
   channelThreads = {},
@@ -12093,6 +12096,19 @@ function ChannelsPage({
   const approveRun = useStreamAction(onApproveWorkflowRun);
   const declineRun = useStreamAction(onDeclineWorkflowRun);
 
+  // Connect cards here (ADR-0360): whoever wrote the reply, or whoever the
+  // latest message went to, picks the request up once the app works.
+  const lastChannelRequest = useMemo(() => [...streamWithGitEvents].reverse().find((message) => message.role === "user" && message.body) || null, [streamWithGitEvents]);
+  const goOnInChannel = useStreamAction((member, text) => onDispatch?.(channel.id, { prompt: `@${member.name} ${text}`, canvases: [], attachments: [], anchors: [] }));
+  const saveMember = useStreamAction(updateAgent);
+  const connectorChatFor = useCallback((member) => member ? { api, member, updateMember: (patch) => saveMember(member.id, { ...patch, updatedAt: new Date().toISOString() }), onContinue: (text) => goOnInChannel(member, text), request: lastChannelRequest?.body || "" } : null, [goOnInChannel, saveMember, lastChannelRequest]);
+  const asked = useMemo(() => {
+    if (!channel || !lastChannelRequest) return null;
+    const replied = streamWithGitEvents.slice(streamWithGitEvents.indexOf(lastChannelRequest) + 1).find((message) => message.agentId)?.agentId;
+    return agents.find((agent) => agent.id === replied) || resolveChannelMentionTargets(lastChannelRequest.body, channel, agents, { byName: true }).targetAgents[0] || members[0] || null;
+  }, [channel, lastChannelRequest, streamWithGitEvents, agents, members]);
+  const askedChat = useMemo(() => connectorChatFor(asked), [connectorChatFor, asked]);
+
   // Typing in the composer changes only the draft. Re-rendering every
   // message (and its work details) on each keystroke made a long channel lag
   // by seconds (issue #86), so the stream is rebuilt only when what it shows changes.
@@ -12143,7 +12159,7 @@ function ChannelsPage({
                 <WorkflowTag workflow={found?.workflow || { name: message.workflowName || "" }} run={found?.run} stepId={message.stepId} showName={message.role !== "system"} copy={copy} className="mb-1" />
               ) : null}
               <div className={message.role === "user" ? "chat-user-bubble" : message.status !== "error" && (message.role === "agent" || message.agentId) ? "chat-agent-answer" : undefined}>
-                <MarkdownBlocks reply={message.role !== "user"} streaming={message.status === "loading"} onDraft={value => setDraft(current => [current, value].filter(Boolean).join("\n\n"))} text={message.role === "user" ? message.body || "" : withoutRecoveryNotices(message.body || "")} />
+                <ConnectorChatContext.Provider value={message.role === "user" ? null : connectorChatFor(agents.find((agent) => agent.id === message.agentId))}><MarkdownBlocks reply={message.role !== "user"} streaming={message.status === "loading"} onDraft={value => setDraft(current => [current, value].filter(Boolean).join("\n\n"))} text={message.role === "user" ? message.body || "" : withoutRecoveryNotices(message.body || "")} /></ConnectorChatContext.Provider>
               </div>
               {(message.attachments || []).map((attachment) => (
                 <MediaAttachment key={attachment.id} attachment={attachment} anchors={channelAnchors} onAnchor={addAnchorToDraft} copy={copy} />
@@ -12191,7 +12207,7 @@ function ChannelsPage({
         newLabel={copy.newMessages || "New"}
         typingLabel={copy.isTyping || "is typing…"}
       />
-  ), [channel, chatSettings.threadedReplies, chatSettings.workDetails, copy, decideProposal, streamWithGitEvents, agents, accountProfile.name, locale, lastReadAt, reactionsByMessage, channelWorkflows, approveRun, declineRun, channelAnchors, members, needsGoal, reactToMessage]);
+  ), [channel, chatSettings.threadedReplies, chatSettings.workDetails, copy, decideProposal, streamWithGitEvents, agents, accountProfile.name, locale, lastReadAt, reactionsByMessage, channelWorkflows, approveRun, declineRun, channelAnchors, members, needsGoal, reactToMessage, connectorChatFor]);
 
   const replyThread = replyTo ? threads.find((thread) => thread.id === replyTo.threadId) : null;
   const replyName = replyTo ? channelMessageAuthorName(replyTo, agents, accountProfile.name) : "";
@@ -12454,6 +12470,7 @@ function ChannelsPage({
                 {goalSetup.objective && !goalSetupRunning ? <Button variant="outline" size="sm" className="mt-3" onClick={() => onDispatch?.(channel.id, { prompt: goalSetup.objective, resumeGoal: true })}>{goalSetup.status === "failed" ? "Retry team setup" : "Resume team setup"}</Button> : null}
               </div> : null}
               {channelStreamElement}
+              <ConnectorChatContext.Provider value={askedChat}><ConnectorOffer messages={streamWithGitEvents} className="mt-3 px-3" /></ConnectorChatContext.Provider>
             </div>
           </ScrollArea>
           )}
@@ -16164,8 +16181,19 @@ function Conversation({
     return picked?.path;
   }
 
+  // Apps this member could use for a request (ADR-0360), here, in Quick Chat
+  // and in reply threads. Going on waits its turn while the member answers.
+  const goOnRef = useRef(null);
+  goOnRef.current = (text) => {
+    if (dmTurns.isSending(agent.id) || isQueueRunning(queue)) queuePrompt(text);
+    else sendPromptNow({ prompt: text, workspace, policy, model, effort, access }, { agentId: agent.id, restorePromptOnError: true });
+  };
+  const lastRequest = [...visibleMessages].reverse().find((message) => message.role === "user")?.body || "";
+  const connectorChat = useMemo(() => ({ api, member: agent, updateMember: (patch) => updateAgent?.(agent.id, { ...patch, updatedAt: new Date().toISOString() }), onContinue: (text) => goOnRef.current?.(text), request: lastRequest }), [agent, updateAgent, lastRequest]);
+
   if (compact) {
     return (
+      <ConnectorChatContext.Provider value={connectorChat}>
       <div className={cn("flex min-h-0 min-w-0 w-full flex-1 flex-col", attachmentDraft.dragging && "ring-1 ring-inset ring-primary/60")} data-testid="quick-chat-conversation" {...attachmentDraft.bind}>
         {replySheet}
         {blockedWorkspace ? <DefaultWorkspaceConsent api={api} setup={runtime?.defaultWorkspaceSetup} onChoose={chooseMemberWorkspace} onBrowse={browseMemberWorkspace} /> : null}
@@ -16177,6 +16205,7 @@ function Conversation({
             )) : <p className="py-3 text-sm text-muted-foreground">Send a message to {agent.name}.</p>}
             {/* Under the reply that proposed it, where the person is reading. */}
             <RoutineProposalCard proposals={routineProposals} members={agents} onDecision={onRoutineDecision} locale={locale} copy={copy} className="px-0 sm:px-0" />
+            <ConnectorOffer messages={visibleMessages} />
             <div ref={messagesEndRef} aria-hidden="true" />
           </div>
         </ScrollArea>
@@ -16219,10 +16248,12 @@ function Conversation({
           </div>
         </form>
       </div>
+      </ConnectorChatContext.Provider>
     );
   }
 
   return (
+    <ConnectorChatContext.Provider value={connectorChat}>
     <div className={cn("conversation-canvas flex w-full max-w-full flex-col overflow-x-hidden bg-background/75", compact ? "min-h-0 flex-1" : "h-[calc(100svh-4rem)] min-h-[560px] lg:h-screen lg:min-h-screen", attachmentDraft.dragging && "ring-1 ring-inset ring-primary/60")} data-file-drop-target="member" {...attachmentDraft.bind}>
       <header className="chat-header flex min-h-14 max-w-full items-center justify-between gap-3 border-b border-border/70 bg-background px-4 py-2.5 sm:px-6" data-tauri-drag-region="deep">
         <div className="chat-header-identity min-w-0 flex-1">
@@ -16441,6 +16472,7 @@ function Conversation({
                       reply that proposed one was just read; at the top of a
                       long chat they were thousands of pixels out of view. */}
                   <RoutineProposalCard proposals={routineProposals} members={agents} onDecision={onRoutineDecision} locale={locale} copy={copy} className="max-w-none px-0 sm:px-0" />
+                  <ConnectorOffer messages={visibleMessages} />
                   <div ref={messagesEndRef} aria-hidden="true" />
                   <JumpToLatest anchorRef={messagesEndRef} watch={localizedMessages.length} />
                 </div>
@@ -16775,6 +16807,7 @@ function Conversation({
         copy={copy}
       />
     </div>
+    </ConnectorChatContext.Provider>
   );
 }
 

@@ -499,3 +499,4 @@ The chat permission menu governs ordinary commands from every paired interface. 
 - Keep the macOS status menu stable while the person is reading it. Apply the latest status once the menu closes.
 - Derive the introductory message from the member’s current profile. Leave authored messages unchanged.
 - Report failed saves where the person can recover the draft. A full browser cache does not mean the device is out of disk space.
+- When a request needs something the member doesn't have (an app, a folder), the chat offers it where the person is reading: one line, the single missing step, Not now. It never holds the message back, says everything a yes allows, and the member goes on by itself afterwards (ADR-0360).

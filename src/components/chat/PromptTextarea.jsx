@@ -25,6 +25,23 @@ export const PromptTextarea = forwardRef(function PromptTextarea({ value = "", o
     }
   }, [value]);
 
+  // Sent within the same moment as the last key: the parent went from empty to
+  // empty and never saw the text, so the field has to clear itself.
+  const latestValue = useRef(value);
+  latestValue.current = value;
+  useEffect(() => {
+    const form = innerRef.current?.form;
+    if (!form) return undefined;
+    let timer = 0;
+    const sent = () => {
+      const text = innerRef.current?.value;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { if (text && !latestValue.current && innerRef.current?.value === text) { lastReported.current = ""; setLocal(""); } }, 250);
+    };
+    form.addEventListener("submit", sent);
+    return () => { window.clearTimeout(timer); form.removeEventListener("submit", sent); };
+  }, []);
+
   function report(target) {
     const next = target.value;
     const caret = target.selectionStart ?? next.length;

@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- Ask for something in **an app you haven't connected** ("check my email", "search Notion for…") and the chat offers to connect it. After you connect, the member goes on with your request. Members can ask for an app this way too.
 - Sign in to **Claude Code** or **Codex** more than once, for example with a work and a personal account. Add accounts in **Settings → Agent accounts**, then choose one under **Runs with** on a member. The same engine on another account can also be a fallback for when the first reaches its limit.
 - **OpenTelemetry for every agent.** In **Settings → OpenTelemetry**, send what your members do to Grafana, Datadog, Honeycomb or any other collector. Each turn is a trace with its tool calls, how long they took, tokens and errors, whichever engine ran it. It is off until you turn it on, and message text is only sent if you choose to include it.
 - Start an automation from **GitHub** or **Slack**. Choose the events, such as a new issue, a failed workflow or a mention of your Slack app, and optionally a phrase they must contain. Squad checks that each call really came from GitHub or Slack.

@@ -359,7 +359,7 @@ export async function handle(req, res, url, ctx) {
       if (google) { ok(googleListing(google, { installed, googleClientReady: Boolean(await store.googleClientPublic()) || Boolean(buildGoogleClientId(ctx)) })); return true; }
       const hosted = hostedEntry(url.searchParams.get('catalogId'));
       if (hosted) { ok(hostedListing(hosted, { installed })); return true; }
-      const server = await ctx.connectorRegistry.lookup(String(url.searchParams.get('name') || ''));
+      const server = await ctx.connectorRegistry.lookup(String(url.searchParams.get('name') || FEATURED.find((entry) => entry.id === url.searchParams.get('catalogId'))?.registryName || ''));
       const row = listing(server, { installed, runtimes: packageRuntimes(), featured: FEATURED.find((entry) => entry.registryName === server.name) || null });
       if (!row) throw fail('Squad can\'t install this server: the registry lists no package or address it can run.', 422);
       ok(row);
