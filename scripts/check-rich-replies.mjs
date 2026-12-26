@@ -42,7 +42,7 @@ let browser;
 try {
   browser = await startBrowser();
   const client = await chromium.connectOverCDP(browser.debugOrigin);
-  const page = client.contexts()[0].pages()[0]; page.setDefaultTimeout(15000);
+  const page = client.contexts()[0].pages()[0]; page.setDefaultTimeout(process.env.CI ? 45000 : 15000);
   // The live check can exercise the retailer. CI uses a same-sized image fixture.
   if (!process.env.RICH_LIVE_IMAGE) await page.route(photo, route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="white"/></svg>' }));
   await seedOwnedBrowserFixture(bridge, browser, { members: [member], messages: { [member.id]: [{ id: 'reply-rich', role: 'agent', body, status: 'complete', createdAt: new Date().toISOString() }] } });

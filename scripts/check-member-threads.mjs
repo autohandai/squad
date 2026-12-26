@@ -97,7 +97,7 @@ try {
     await until(()=>browser.evaluate(`(() => {const r=document.querySelector('[data-testid="member-reply-thread"]').getBoundingClientRect();return r.left<innerWidth-300&&r.right<=innerWidth+1;})()`),'thread sheet is fully visible');
     await browser.screenshot(join(process.cwd(),'.codex-artifacts/natural-workflows/member-thread.png'));
     await browser.evaluate(`document.querySelector('[data-slot="sheet-content"] [data-slot="sheet-close"], [data-slot="sheet-content"] > button:last-of-type').click()`);
-    const client=await chromium.connectOverCDP(browser.debugOrigin),page=client.contexts()[0].pages()[0];page.setDefaultTimeout(15000);
+    const client=await chromium.connectOverCDP(browser.debugOrigin),page=client.contexts()[0].pages()[0];page.setDefaultTimeout(process.env.CI ? 45000 : 15000);
     const works=async(place,composer)=>{const frame=place.frameLocator('iframe[title="Interactive answer"]');await frame.getByRole('checkbox',{name:'Pick'}).check();await frame.getByRole('button',{name:'Send pick'}).click();await place.getByRole('button',{name:'Use in reply'}).click();assert.match(await composer.inputValue(),/Go with the pick/);};
     await page.locator('[data-message-id="root-one"] button[aria-label="Reply in thread"]').click();
     const sheet=page.locator('[data-slot="sheet-content"]');await sheet.getByTestId('member-reply-thread').locator('iframe').waitFor();

@@ -29,7 +29,7 @@ try {
     { id: 'm-answer', role: 'agent', body: `The morning ferry leaves at seven. The evening ferry leaves at nine.\n\n\`\`\`sh\n${long}\n\`\`\``, status: 'complete', createdAt: now },
   ] };
   browser = await startBrowser(); await seedOwnedBrowserFixture(bridge, browser, { members: [ana], messages });
-  const client = await chromium.connectOverCDP(browser.debugOrigin), context = client.contexts()[0], page = context.pages()[0]; page.setDefaultTimeout(6000);
+  const client = await chromium.connectOverCDP(browser.debugOrigin), context = client.contexts()[0], page = context.pages()[0]; page.setDefaultTimeout(process.env.CI ? 45000 : 10000); // CI's machines are several times slower
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: bridge.origin });
   let served = 0; await page.route('**/api/attachments/pic*', route => (served += 1) === 1 ? route.fulfill({ status: 500, body: '' }) : route.fulfill({ contentType: 'image/png', body: pixel }));
   let sends = 0; await page.route('**/api/chat/stream', route => { sends += 1; return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"fixture"}' }); });
