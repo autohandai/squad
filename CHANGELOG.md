@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- ⌘L (Ctrl L) goes to the message box, or quotes what is highlighted.
 - Highlight something in a chat and choose **Quote** to ask about it.
 - Highlight part of a reply and Copy takes just that part.
 - Wrap long lines in a code block; Squad remembers the choice.
