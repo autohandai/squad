@@ -403,6 +403,7 @@ import { copyText } from "@/lib/copy-text";
 import { CodeBlock } from "@/components/chat/CodeBlock";
 import { CopyButton } from "@/components/chat/CopyButton";
 import { FindInChat } from "@/components/chat/FindInChat";
+import { SecretCheck, useSecretCheck } from "@/components/chat/SecretCheck";
 import { SelectionQuote } from "@/components/chat/SelectionQuote";
 import { JumpToLatest } from "@/components/chat/JumpToLatest";
 import { KeyboardShortcuts, openKeyboardShortcuts } from "@/components/shell/KeyboardShortcuts";
@@ -12076,8 +12077,9 @@ function ChannelsPage({
   const target = draftTargets?.hasMentions ? draftTargets.targetLabel : !replyTo && responderTargetHint(channel, members);
   const draftWarning = nobody ? unreachedMentionNote(draftTargets, channel, agents) : "";
 
+  const secretCheck = useSecretCheck();
   function submitDraft(text) {
-    if (!channel || attachmentDraft.blocked || commandError || nobody) return false;
+    if (!channel || attachmentDraft.blocked || commandError || nobody || secretCheck.stops(text)) return false;
     if (commandLine) {
       onRunCommand(channel, commandLine, replyThread);
       setReplyTo(null);
@@ -12531,6 +12533,7 @@ function ChannelsPage({
                 </div>
               ) : null}
               {draftWarning ? <p role="status" className="mb-2 px-1 text-xs text-muted-foreground">{draftWarning}</p> : null}
+              <SecretCheck check={secretCheck} draft={draft} onSend={() => { if (submitDraft(draft.trim()) !== false) setDraft(""); }} onReplace={setDraft} className="mb-2 px-1" />
               <MessageComposer
                 key={channel.id}
                 command={Boolean(commandLine)}
@@ -15478,7 +15481,7 @@ function Conversation({
     if (wantsSteer && !mentionOpen) {
       event.preventDefault();
       const text = livePrompt() || (attachmentDraft.ready.length ? attachmentOnlyPrompt(attachmentDraft.ready) : "");
-      if (!text || blockedWorkspace || attachmentDraft.blocked) return;
+      if (!text || blockedWorkspace || attachmentDraft.blocked || secretCheck.stops(text)) return;
       const attachments = attachmentDraft.ready;
       attachmentDraft.clear();
       setPromptByAgent((current) => ({ ...current, [agent.id]: "" }));
@@ -15799,6 +15802,8 @@ function Conversation({
   };
 
   // Put text in the composer with the caret at the end, ready to change.
+  const secretCheck = useSecretCheck();
+  const secretQuestion = <SecretCheck check={secretCheck} draft={prompt} onSend={() => submit({ preventDefault() {} })} onReplace={editPrompt} className="mx-auto mb-2 w-full max-w-3xl px-1" />;
   const [tallComposer, setTallComposer] = useState(false);
   // Back to its own size once the message is sent or cleared.
   useEffect(() => { if (!prompt) setTallComposer(false); }, [prompt]);
@@ -15982,6 +15987,7 @@ function Conversation({
     const slash = slashCommandFrom(submittedPrompt);
     const isControlCommand = slash && (slash.name === "break" || (slash.name === "goal" && ["", "status", "pause", "resume", "cancel"].includes(slash.args.toLowerCase())));
     if (blockedWorkspace && !isControlCommand) return;
+    if (secretCheck.stops(typedPrompt)) return;
     setPromptByAgent((current) => ({ ...current, [agent.id]: "" }));
     setMentionState(null);
     if (isShellPrompt(submittedPrompt)) {
@@ -16247,6 +16253,7 @@ function Conversation({
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mb-2" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mb-2" />
           {agent.permissions?.permissionMode === "unrestricted" ? <HeldBackTools agent={agent} updateAgent={updateAgent} className="mb-2" /> : null}
+          {secretQuestion}
           {blockedWorkspace ? <p className="mb-2 text-xs text-destructive">Choose a project folder for {agent.name} in Squad before sending work.</p> : null}
           {launchWarnings.length ? <p className="mb-2 text-xs text-muted-foreground">{launchWarnings.map((warning) => warning.detail).join(" ")}</p> : null}
           {/* The main window's composer, sized for Quick Chat (ADR-0258): the
@@ -16530,6 +16537,7 @@ function Conversation({
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           {agent.permissions?.permissionMode === "unrestricted" ? <HeldBackTools agent={agent} updateAgent={updateAgent} className="mx-auto mb-2 w-full max-w-3xl px-1" /> : null}
+          {secretQuestion}
           <RewindNotice key={agent.id} rewound={rewound} onUndo={() => onUndoRewind(agent.id)} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           {teaching ? <TeachTaskDialog api={api} memberName={agent.name} onSaved={addTaughtSkill} onTry={tryTaughtSkill} onClose={() => setTeaching(false)} /> : null}
           {rewindChoice ? <RewindDialog api={api} memberId={agent.id} memberName={agent.name} plan={rewindChoice} onRewind={confirmRewind} onClose={() => setRewindTo("")} /> : null}

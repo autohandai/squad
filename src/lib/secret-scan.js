@@ -77,6 +77,22 @@ export function looksLikeCredential(text) {
 }
 
 /**
+ * The kind of secret worth stopping a chat message for, or "". Stricter than
+ * the scan: people write "token: optional" and paste commit hashes all day, so
+ * a labelled value counts only when it looks random.
+ */
+export function secretToAskAbout(text) {
+  const source = typeof text === "string" ? text : "";
+  const found = scanSecrets(source).find(({ kind, index, length }) => {
+    if (kind === "opaque string") return false;
+    if (kind !== "password or key line") return true;
+    const value = source.slice(index, index + length).replace(/^[^:=]*[:=]\s*["']?/, "").replace(/["']$/, "");
+    return value.length >= 8 && /[a-z]/i.test(value) && /\d/.test(value) && !/^(?:https?:|\$|process\.|<)|[(){}]/.test(value);
+  });
+  return !found ? "" : found.kind === "password or key line" ? "password or key" : found.kind === "URL credential" ? "password" : found.kind;
+}
+
+/**
  * `text` with every secret-looking part replaced by the marker.
  * Returns `{ text, count, kinds }`; `count` is 0 when nothing changed.
  */

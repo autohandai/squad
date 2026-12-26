@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- Squad asks before it sends a message with a key or password in it, and can take it out for you.
 - **What's new** is in the account menu.
 - Pick a time zone by city or offset (“auckland”, “+13”) when scheduling work.
 - The chat list says when a member needs your OK or asked you a question.
