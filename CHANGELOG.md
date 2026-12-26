@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- Before you save an automation that needs an app, Squad checks that the app is connected.
 - Type @ and an app's name (“@gmail”) to use it. If it isn't connected, Squad offers to connect it.
 - Squad asks before it sends a message with a key or password in it, and can take it out for you.
 - **What's new** is in the account menu.

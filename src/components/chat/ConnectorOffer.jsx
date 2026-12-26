@@ -11,6 +11,7 @@ const InstallDialog = lazy(() => import("@/components/settings/connectors/Instal
 /**
  * What a connect card needs from the conversation it is in:
  * `{ api, member, updateMember(patch), onContinue(prompt), request }`.
+ * `purpose: "routine"` asks before an automation is saved; nothing is sent then.
  * Without it (an old window, a preview) a card is only text.
  */
 export const ConnectorChatContext = createContext(null);
@@ -67,7 +68,7 @@ function Offer({ app, reason, request, chat, onDone, asked = false }) {
     onContinue?.(continueRequest(app, request), member.id);
   }, [accepted, gap, app, request, member?.id, onContinue]);
 
-  if (went) return <p role="status" className="text-sm text-muted-foreground" data-testid="connector-offer-done">{app.name} is ready. {member.name} is going on with your request.</p>;
+  if (went) return <p role="status" className="text-sm text-muted-foreground" data-testid="connector-offer-done">{app.name} is ready. {chat.purpose === "routine" ? `${member.name} can use it in this automation.` : `${member.name} is going on with your request.`}</p>;
   if (gap === null || (gap === "" && !accepted)) return null;
   const allow = () => { setAccepted(true); if (!allowed) updateMember({ permissions: withConnectors(member.permissions, true) }); };
   const fixable = gap === "fix" && item && !item.enabled && ["ready", "untested"].includes(item.health?.state);

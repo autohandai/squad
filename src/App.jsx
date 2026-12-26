@@ -16826,6 +16826,7 @@ function Conversation({
         open={automationFormOpen}
         onOpenChange={(open) => { setAutomationFormOpen(open); if (!open) setAutomationSeed(null); }}
         onSave={saveAutomation}
+        updateAgent={updateAgent}
       />
 
       <ContextPackPreviewDialog
@@ -22511,6 +22512,7 @@ function SquadMemberPage(props) {
 
 function AutomationsPage({
   agent,
+  updateAgent,
   automations,
   setAutomations,
   runtime,
@@ -22623,6 +22625,7 @@ function AutomationsPage({
         editingAutomation={editingAutomation}
         setEditingAutomation={setEditingAutomation}
         onSave={saveAutomation}
+        updateAgent={updateAgent}
       />
     );
   }
@@ -22683,6 +22686,7 @@ function AutomationsPage({
         }}
         onSave={saveAutomation}
         saveError={routineError}
+        updateAgent={updateAgent}
       />
     </div>
   );
@@ -22777,6 +22781,7 @@ function AutomationMenu({ onEdit, onDelete }) {
 
 function AutomationDetailView({
   agent,
+  updateAgent,
   automation,
   routine = null,
   previewRoutine,
@@ -22978,6 +22983,7 @@ function AutomationDetailView({
         }}
         onSave={onSave}
         saveError={routineError}
+        updateAgent={updateAgent}
       />
     </div>
   );
@@ -23050,7 +23056,7 @@ const AUTOMATION_TRIGGER_CHOICES = [
  *
  * onSave(draft, { keepOpen }) returns the saved automation (with routineId).
  */
-function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, workspaces, previewRoutine = previewRoutineOnBridge, open, onOpenChange, onSave, saveError = "" }) {
+function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, workspaces, previewRoutine = previewRoutineOnBridge, open, onOpenChange, onSave, saveError = "", updateAgent }) {
   const [draft, setDraft] = useState(() => automationDraftFrom(automation, agent, defaultWorkspace));
   const isNew = !automation?.id;
   const memberName = agent?.name || "The member";
@@ -23083,6 +23089,8 @@ function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, wo
     return list.slice(0, 40);
   }, [agent?.projects, agent?.workspace, workspaces, draft.workspace, runtime]);
 
+  const routineConnector = useMemo(() => ({ api, member: agent, purpose: "routine", updateMember: (patch) => updateAgent?.(agent.id, { ...patch, updatedAt: new Date().toISOString() }) }), [agent, updateAgent]);
+  const routineRequest = useMemo(() => [{ id: "routine", role: "user", body: draft.description }], [draft.description]);
   const missing = [!draft.name.trim() && "a name", !draft.description.trim() && "what it does", !draft.workspace.trim() && "a folder"].filter(Boolean);
   const isValid = missing.length === 0;
 
@@ -23401,6 +23409,8 @@ function AutomationFormDialog({ agent, automation, defaultWorkspace, runtime, wo
                 ) : null}
               </>
             )}
+            {/* Now, rather than in a run nobody watches. A form inside this one must not save it. */}
+            {showDetails && !created ? <div onSubmit={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><ConnectorChatContext.Provider value={routineConnector}><ConnectorOffer messages={routineRequest} className="mt-5" /></ConnectorChatContext.Provider></div> : null}
           </div>
 
           <DialogFooter className="flex-row items-center justify-between gap-3 border-t px-5 py-3 sm:justify-between sm:px-6">
