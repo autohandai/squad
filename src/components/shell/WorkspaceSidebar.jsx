@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { isGroupChat } from "@/lib/group-chats";
 import { channelNotificationPreference } from "@/lib/channel-notifications";
 import { ChannelActions } from "@/components/channels/ChannelActions";
-import { conversationPreview } from "@/lib/conversation-preview";
+import { conversationPreview, waitingFor } from "@/lib/conversation-preview";
 import { topMembers } from "@/lib/layouts";
 
 export const DEFAULT_CHANNEL_SECTION = "Channels";
@@ -74,7 +74,7 @@ function NavRow({ active, unread, icon: Icon, label, onClick, trailing, avatar, 
       {Icon ? <span className={cn("shrink-0 text-muted-foreground", preview && "grid size-9 place-items-center rounded-[var(--skin-avatar-radius,0.375rem)] bg-muted")}><Icon className={preview ? "size-4" : "size-4"} aria-hidden="true" /></span> : null}
       <span className="min-w-0 flex-1">
         <span className="flex w-full min-w-0 items-baseline gap-2"><span className="flex min-w-0 flex-1 items-center gap-1"><span className="truncate">{label}</span>{pinned ? <Pin className="size-3 shrink-0 text-muted-foreground" aria-label="Pinned" /> : null}</span>{preview?.time ? <time dateTime={preview.dateTime} className={cn("shrink-0 text-[11px] font-normal text-muted-foreground", menu && "group-hover/navrow:opacity-0 group-focus-within/navrow:opacity-0")}>{preview.time}</time> : null}</span>
-        {preview ? <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">{preview.text}</span> : null}
+        {preview ? <span className={cn("mt-0.5 block truncate text-xs", preview.waiting ? "font-medium text-foreground" : "font-normal text-muted-foreground")}>{preview.text}</span> : null}
       </span>
       {preview ? <span className={cn("flex items-center gap-1 empty:hidden", menu && "group-hover/navrow:opacity-0 group-focus-within/navrow:opacity-0")}>{trailing}</span> : trailing}
     </button>
@@ -246,7 +246,8 @@ export function WorkspaceSidebar({
     const isActive = active.kind === 'member' && active.id === agent.id;
     const unread = unreadCountByAgent.get(agent.id) || 0, presence = presenceFor?.(agent);
     const retainedPreview = memberPreviews.get(agent.id);
-    const preview = retainedPreview && presence?.working ? { ...retainedPreview, text: 'Working…' } : retainedPreview;
+    const waiting = retainedPreview ? waitingFor(messagesByAgent[agent.id]) : '';
+    const preview = waiting ? { ...retainedPreview, text: waiting, waiting: true } : retainedPreview && presence?.working ? { ...retainedPreview, text: 'Working…' } : retainedPreview;
     return <NavRow key={agent.id} label={agent.name} pinned={agent.pinned === true} active={isActive} unread={unread > 0}
       ariaLabel={presence ? `${agent.name}, ${presence.label}` : agent.name} onClick={() => onNavigate.member?.(agent.id)} preview={preview}
       avatar={<>{renderAvatar?.(agent, conversationLayout ? 'size-9' : 'size-5 rounded-md', { follow: conversationLayout })}{presence ? <span className={cn('absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-card', conversationLayout ? 'size-2.5' : 'size-2', presence.className)} aria-hidden="true" /> : null}</>}

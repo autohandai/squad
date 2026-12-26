@@ -1,3 +1,15 @@
+import { pendingPermissionRequests } from './permission-requests.js';
+import { pendingQuestionRequests } from './question-requests.js';
+
+/** What the newest reply is waiting for the person to do, in words, or "". */
+export function waitingFor(messages) {
+  const last = Array.isArray(messages) ? messages.at(-1) : null;
+  if (last?.status !== 'loading') return '';
+  const permission = pendingPermissionRequests(last)[0];
+  if (permission) return `Needs your OK${permission.tool ? `: ${String(permission.tool).replaceAll('_', ' ')}` : ''}`;
+  return pendingQuestionRequests(last).length ? 'Asked you a question' : '';
+}
+
 /** A bounded preview of retained conversation data, never a generated status. */
 export function conversationPreview(messages, { fallback = '', locale = 'en', you = 'You' } = {}) {
   // Recovered history can append older records after newer streamed replies.
