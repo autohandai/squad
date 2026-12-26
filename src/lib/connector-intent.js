@@ -34,10 +34,19 @@ const BUILDING = /\b(?:regex|validat\w*|component|template|endpoint|webhook|sche
 
 const compiled = CONNECTOR_APPS.map((app) => ({ app, named: near(app.named), own: app.own ? mine(app.own) : null }));
 
+/** Apps whose name starts with what was typed after "@". */
+export function appsNamed(query) {
+  const wanted = String(query || '').toLowerCase();
+  return wanted.length < 2 ? [] : CONNECTOR_APPS.filter((app) => app.id !== 'composio' && (app.id.startsWith(wanted) || app.name.toLowerCase().startsWith(wanted) || app.id.split('-').some((part) => part.startsWith(wanted)))).slice(0, 3);
+}
+
 /** The app a request needs that a connector could reach, or null. */
 export function connectorForRequest(text) {
   // Quoted, fenced and linked text is material, not the request.
   const request = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/`[^`]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/^>.*$/gm, ' ').slice(0, 600);
+  // "@gmail" is as plain as it gets, whatever the rest of the sentence says.
+  const mentioned = /(?:^|\s)@([a-z][a-z-]*)/gi;
+  for (const [, id] of request.matchAll(mentioned)) { const app = CONNECTOR_APPS.find((item) => item.id === id.toLowerCase().replace(/-+$/, '')); if (app) return app; }
   if (!request.trim() || BUILDING.test(request)) return null;
   // A named app wins over "my inbox": an Outlook inbox isn't Gmail.
   const found = compiled.find(({ named }) => named.test(request)) || compiled.find(({ own }) => own?.test(request));

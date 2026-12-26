@@ -410,6 +410,7 @@ import { KeyboardShortcuts, openKeyboardShortcuts } from "@/components/shell/Key
 import { isHiddenStopped, useHiddenStopped } from "@/lib/hidden-stopped";
 import { LEGACY_SQUAD_MEMBER_ID_PREFIXES, SQUAD_MEMBER_ID_PREFIX, createSquadMemberId, normalizeSquadMemberId, rememberRemovedAgent, removedIdSet, memberIdFromRoute, mergeSeedAgents } from "@/lib/member-roster";
 import { permissionsAtLevel, capabilityModesForRank, DEFAULT_SENSITIVE_PATHS, BUILT_IN_TOOL_POLICY_GROUPS, DEFAULT_BUILT_IN_TOOL_POLICIES, MERGE_BLOCKED_TOOLS, SQUAD_UNREACHABLE_TOOLS, builtInPoliciesForRank, managedToolPolicies, withConnectors, withTeamManagement } from "@/lib/permission-policy";
+import { appsNamed } from "@/lib/connector-intent";
 import { looksLikeCredential } from "@/lib/secret-scan";
 import { suggestionsFor } from "@/lib/member-suggestions";
 import { introductionFor } from "@/lib/member-introduction";
@@ -15259,8 +15260,10 @@ function Conversation({
   const mentionItems = useMemo(() => {
     if (mentionKind === "command") return commandItems.slice(0, 10);
     if (mentionKind === "skill") return skillItems;
-    return [...memberMentionItems, ...fileMentionItems].slice(0, 6);
-  }, [commandItems, fileMentionItems, memberMentionItems, mentionKind, skillItems]);
+    // A connected app or one that isn't yet: naming it brings up the offer to connect (ADR-0364).
+    const apps = appsNamed(mentionQuery).map((app) => ({ type: "app", prefix: "@", value: app.id, title: app.name, detail: `App · ${app.what}` }));
+    return [...[...memberMentionItems, ...fileMentionItems].slice(0, 6 - apps.length), ...apps];
+  }, [mentionQuery, commandItems, fileMentionItems, memberMentionItems, mentionKind, skillItems]);
   const mentionOpen = Boolean(mentionState);
   const visibleMessages = useMemo(
     () => messages.filter((message) => !message?.superseded && !(message?.id === "m1" && message?.role === "agent" && message?.time === "Ready")),
@@ -16948,7 +16951,7 @@ function MentionPicker({ items = [], loading = false, error = "", selectedIndex 
       <div className="flex max-h-52 flex-col overflow-y-auto p-1">
         {items.map((item, index) => {
           const Icon =
-            item.type === "agent" ? UserRound : item.type === "channel" ? Hash : item.type === "command" ? Command : item.type === "skill" ? Sparkles : item.type === "canvas" ? FileText : FileCode2;
+            item.type === "agent" ? UserRound : item.type === "app" ? Plug : item.type === "channel" ? Hash : item.type === "command" ? Command : item.type === "skill" ? Sparkles : item.type === "canvas" ? FileText : FileCode2;
           const label = item.type === "command" ? item.title : `${item.prefix || "@"}${item.title}`;
           return (
             <button
