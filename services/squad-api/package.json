@@ -24,7 +24,7 @@
     "miniflare": "5.20261023.0-beta",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
-    "vite": "8.3.5",
+    "vite": "8.3.7",
     "wrangler": "4.154.0"
   }
 }
