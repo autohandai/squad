@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **Folders where you chat.** The folder list in the composer now removes folders as well as adding them, and offers Documents, Desktop and Downloads by name. Onboarding offers them too. A member can have 12 folders instead of 5.
 - Ask for something in **an app you haven't connected** ("check my email", "search Notion for…") and the chat offers to connect it. After you connect, the member goes on with your request. Members can ask for an app this way too.
 - Sign in to **Claude Code** or **Codex** more than once, for example with a work and a personal account. Add accounts in **Settings → Agent accounts**, then choose one under **Runs with** on a member. The same engine on another account can also be a fallback for when the first reaches its limit.
 - **OpenTelemetry for every agent.** In **Settings → OpenTelemetry**, send what your members do to Grafana, Datadog, Honeycomb or any other collector. Each turn is a trace with its tool calls, how long they took, tokens and errors, whichever engine ran it. It is off until you turn it on, and message text is only sent if you choose to include it.
@@ -38,6 +39,7 @@ list to the section for that version.
 
 ### Fixed
 
+- Name a folder with a typo and the member uses the one you meant. When a reply says it can't reach a folder, **Allow and continue** appears under it, whatever engine the member runs on.
 - A member set to **Act on its own** could still say its shell and file tools were blocked, if it came from a template or a proposed team. Raising a member's level now turns its tools on. Members already affected show **Turn on** in their chat and Permissions menu.
 - The models of a member's fallbacks can be changed again from the **Runs with** menu. The list used to open below the edge of the window. When an agent's models can't be read, the menu says why, such as that you need to sign in, and still takes a model ID you type.
 - Waiting for a member from a connected app no longer runs into the app's own time limit, and long lists come back short enough to read.

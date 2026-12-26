@@ -86,6 +86,15 @@ export function mentionedPaths(text) {
   return found;
 }
 
+const REFUSED = /\b(?:can(?:no|['’])t|cannot|unable to|couldn['’]t|not able to|don['’]t have|no) (?:currently )?(?:reach|access|open|read|see|write|use|get (?:in)?to)\b|\b(?:is |are |it['’]s )?(?:outside (?:of )?(?:my|the|this)|scoped to|out of (?:my )?reach|not (?:in|among) my (?:folders|workspace)|with that folder added)\b/i;
+
+/** Paths a reply says it couldn't use: those it names, then those it was asked about. */
+export function refusedPaths(reply, request = "") {
+  const text = String(reply || "").replace(/```[\s\S]*?(?:```|$)/g, " ");
+  if (!REFUSED.test(text)) return [];
+  return [...new Set([...mentionedPaths(text), ...mentionedPaths(request)])].slice(0, 6);
+}
+
 /** The folders a member may already use: its workspace and its folders, and anything inside them. */
 export function folderIsCovered(agent, workspace, folder) {
   const roots = [workspace, ...(Array.isArray(agent?.projects) ? agent.projects.map((project) => project?.path) : [])].filter(Boolean).map(String);

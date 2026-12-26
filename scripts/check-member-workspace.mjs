@@ -71,7 +71,7 @@ try {
   assert.equal(await active(), second);
   await browser.evaluate(`sessionStorage.removeItem('workspace.fail');sessionStorage.setItem('workspace.cancel','true')`);
   await browser.click('Add a folder and grant access…');
-  await until(() => browser.evaluate(`!document.querySelector('[role="status"]')?.textContent.includes('Choosing a working folder')`), 'cancel finished');
+  await until(() => browser.evaluate(`!document.querySelector('[role="status"]')?.textContent.includes('Updating folders')`), 'cancel finished');
   assert.equal(await active(), second);
   console.log('PASS invalid folder, failed save and cancelled chooser retain the current workspace.');
 

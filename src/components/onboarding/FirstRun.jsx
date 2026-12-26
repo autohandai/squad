@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FolderOpen, Loader2, RefreshCw, X } from "lucide-react";
+import { FolderOpen, Loader2, Plus, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -123,6 +123,19 @@ export function FirstRun({ runtime, agents = [], remoteByMember = {}, workspaces
     return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
   }, [api, paths, attempt, existing, selectedMember?.id, setupSnapshot?.status]);
 
+  // Documents, Desktop…: opened once here, so macOS asks now rather than
+  // in the middle of a member's work (ADR-0362).
+  const [common, setCommon] = useState([]);
+  useEffect(() => {
+    let live = true;
+    api('/api/folders/common').then(data => { if (live) setCommon(data?.folders || []); }, () => {});
+    return () => { live = false; };
+  }, [api]);
+  async function giveCommon(folder) {
+    setError('');
+    try { add((await api('/api/folders/open', { method: 'POST', body: JSON.stringify({ path: folder }) })).path); }
+    catch (cause) { setError(cause.message); }
+  }
   function select(next) {
     setPaths(next); setPlan(null); setError('');
     updateOnboardingState({ selectedRepositories: next, selectedWorkspace: next[0] || '', lastStep: 'repositories' });
@@ -204,7 +217,7 @@ export function FirstRun({ runtime, agents = [], remoteByMember = {}, workspaces
         <h2 id="repositories-heading" className="text-sm font-semibold">Work folders · required</h2>
         {canEditFolders && !paths.length ? <DefaultWorkspaceConsent api={api} setup={runtime?.defaultWorkspaceSetup} onChoose={folder => add(folder)} onBrowse={async () => (await api('/api/workspaces/pick', { method: 'POST', body: JSON.stringify({ title: 'Choose a work folder for your squad' }) }))?.path} /> : null}
         {canEditFolders ? <>
-          <div className="mt-3 flex flex-wrap gap-3"><Button variant="outline" onClick={pick} disabled={picking || starting}>{picking ? <Loader2 className="animate-spin" /> : <FolderOpen />}Choose a folder…</Button></div>
+          <div className="mt-3 flex flex-wrap gap-3"><Button variant="outline" onClick={pick} disabled={picking || starting}>{picking ? <Loader2 className="animate-spin" /> : <FolderOpen />}Choose a folder…</Button>{common.filter(item => !paths.includes(item.path)).map(item => <Button key={item.path} variant="ghost" disabled={starting} onClick={() => void giveCommon(item.path)}><Plus />{item.name}</Button>)}</div>
           <form className="mt-3 flex items-end gap-2" onSubmit={event => { event.preventDefault(); add(path); }}>
             <div className="min-w-0 flex-1"><label htmlFor="first-run-repository" className="text-xs text-muted-foreground">Or enter a local folder path</label><Input id="first-run-repository" value={path} onChange={event => setPath(event.target.value)} disabled={starting} placeholder="/path/to/folder" autoComplete="off" /></div>
             <Button type="submit" variant="outline" disabled={!path.trim() || starting}>Add folder</Button>

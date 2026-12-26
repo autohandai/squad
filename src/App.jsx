@@ -339,6 +339,7 @@ import { FolderAccessCard } from "@/components/chat/FolderAccessCard";
 import { PermissionApprovalCard } from "@/components/chat/PermissionApprovalCard";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { HeldBackTools } from "@/components/members/HeldBackTools";
+import { FolderOffer } from "@/components/chat/FolderOffer";
 import { ConnectorChatContext, ConnectorOffer } from "@/components/chat/ConnectorOffer";
 import { ScheduleOffer } from "@/components/chat/ScheduleOffer";
 import { TeamProposalCard } from "@/components/chat/TeamProposalCard";
@@ -1495,7 +1496,7 @@ const ONBOARDING_ROUTE = "/welcome";
 const MEMBER_ROUTE_PREFIX = "/squad-members";
 const SQUAD_WORKSPACE_DIR_NAME = ".autohandsquad";
 const LEGACY_SQUAD_WORKSPACE_DIR_NAMES = [".qoderwake", ".autohand-squad"];
-const PROJECT_LIMIT_UPPER_BOUND = 5;
+const PROJECT_LIMIT_UPPER_BOUND = 12;
 const DEFAULT_MAX_PROJECTS_PER_MEMBER = PROJECT_LIMIT_UPPER_BOUND;
 const DEFAULT_HANDOFF_RETRY_MODE = "checkpoint";
 const HANDOFF_RETRY_BRIDGE_DEFAULT = "bridge-default";
@@ -12471,7 +12472,7 @@ function ChannelsPage({
                 {goalSetup.objective && !goalSetupRunning ? <Button variant="outline" size="sm" className="mt-3" onClick={() => onDispatch?.(channel.id, { prompt: goalSetup.objective, resumeGoal: true })}>{goalSetup.status === "failed" ? "Retry team setup" : "Resume team setup"}</Button> : null}
               </div> : null}
               {channelStreamElement}
-              <ConnectorChatContext.Provider value={askedChat}><ConnectorOffer messages={streamWithGitEvents} className="mt-3 px-3" /></ConnectorChatContext.Provider>
+              <ConnectorChatContext.Provider value={askedChat}><ConnectorOffer messages={streamWithGitEvents} className="mt-3 px-3" /><FolderOffer messages={streamWithGitEvents} className="mt-3 px-3" /></ConnectorChatContext.Provider>
             </div>
           </ScrollArea>
           )}
@@ -15645,7 +15646,7 @@ function Conversation({
     // Folders named in plain English (ADR-0120): with Full access they are
     // added to the member before the turn; otherwise the message waits for
     // Allow, here and in Needs you.
-    if (!nextItem.folderChecked && targetAgentId === agent.id && agent.permissions?.permissionMode !== "unrestricted" && mentionedPaths(submittedPrompt).length) {
+    if (!nextItem.folderChecked && targetAgentId === agent.id && (agent.permissions?.permissionMode !== "unrestricted" || agent.permissions?.modes?.["workspace.outside"] === "block") && mentionedPaths(submittedPrompt).length) {
       void preflightFolders(nextItem, options);
       return;
     }
@@ -16075,7 +16076,8 @@ function Conversation({
     } catch {
       // The bridge is away; the turn goes as it always did.
     }
-    const currentAccess = (nextItem.access || access || derivedAccess());
+    // A member whose rules say no outside folders asks even with full access.
+    const currentAccess = agent.permissions?.modes?.["workspace.outside"] === "block" ? "ask" : (nextItem.access || access || derivedAccess());
     if (!folders.length) {
       sendPromptNow({ ...nextItem, folderChecked: true }, options);
       return;
@@ -16177,6 +16179,27 @@ function Conversation({
     window.requestAnimationFrame(() => promptRef.current?.focus());
   }
 
+  // Giving a folder isn't choosing to work there; removing the one in use
+  // moves the member to its next folder (ADR-0362).
+  async function giveMemberFolder(path) {
+    if (!updateAgent) throw new Error("Workspace editing is unavailable.");
+    if (projects.length >= maxProjects) throw new Error(`${agent.name} has the most folders a member can have (${maxProjects}). Remove one first.`);
+    const opened = await api("/api/folders/open", { method: "POST", body: JSON.stringify({ path }) });
+    await saveMemberFolders(projectsWithFolder({ projects }, opened.path));
+  }
+  async function removeMemberFolder(path) {
+    if (modelSecurityEndsWithout(agent, path)) throw new Error(`Model Security holds ${agent.name} in this folder. Remove it on the member’s Folders page, where it says what ends.`);
+    const next = projects.filter((project) => project.path !== path);
+    if (!updateAgent || !next.length) return;
+    const primary = agent.workspace === path || !next.some((project) => project.path === agent.workspace) ? next[0].path : agent.workspace;
+    await saveMemberFolders(next, primary);
+    if (workspace === path) setWorkspace(primary);
+  }
+  async function saveMemberFolders(next, primary) {
+    const result = await updateAgent(agent.id, { projects: next, ...(primary ? { workspace: primary } : {}), stats: { ...(agent.stats || {}), projects: next.length }, updatedAt: new Date().toISOString() });
+    if (result?.error) throw new Error(result.error);
+  }
+
   async function browseMemberWorkspace() {
     const picked = await api("/api/workspaces/pick", { method: "POST", body: JSON.stringify({ title: `Choose ${agent.name}’s working folder`, start: workspace }) });
     return picked?.path;
@@ -16206,7 +16229,7 @@ function Conversation({
             )) : <p className="py-3 text-sm text-muted-foreground">Send a message to {agent.name}.</p>}
             {/* Under the reply that proposed it, where the person is reading. */}
             <RoutineProposalCard proposals={routineProposals} members={agents} onDecision={onRoutineDecision} locale={locale} copy={copy} className="px-0 sm:px-0" />
-            <ConnectorOffer messages={visibleMessages} />
+            <ConnectorOffer messages={visibleMessages} /><FolderOffer messages={visibleMessages} />
             <div ref={messagesEndRef} aria-hidden="true" />
           </div>
         </ScrollArea>
@@ -16474,7 +16497,7 @@ function Conversation({
                       reply that proposed one was just read; at the top of a
                       long chat they were thousands of pixels out of view. */}
                   <RoutineProposalCard proposals={routineProposals} members={agents} onDecision={onRoutineDecision} locale={locale} copy={copy} className="max-w-none px-0 sm:px-0" />
-                  <ConnectorOffer messages={visibleMessages} />
+                  <ConnectorOffer messages={visibleMessages} /><FolderOffer messages={visibleMessages} />
                   <div ref={messagesEndRef} aria-hidden="true" />
                   <JumpToLatest anchorRef={messagesEndRef} watch={localizedMessages.length} />
                 </div>
@@ -16552,6 +16575,9 @@ function Conversation({
                 choices={memberWorkspaceChoices}
                 onChoose={chooseMemberWorkspace}
                 onBrowse={browseMemberWorkspace}
+                onGive={giveMemberFolder}
+                onRemove={removeMemberFolder}
+                api={api}
               />
 
               <Popover>

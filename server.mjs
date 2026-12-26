@@ -40,7 +40,7 @@ import { createSquadManagement } from './server/team/member-management.mjs';
 import { createMemoryService } from "./server/memory/service.mjs";
 import { createDreams, createDreamScheduler } from "./server/memory/dreams.mjs";
 import { createDreamDialogs } from "./server/memory/dream-dialogs.mjs";
-import { projectsForOwnerMessage } from "./server/member-workspaces.mjs";
+import { mistypedFolders, projectsForOwnerMessage } from "./server/member-workspaces.mjs";
 import { OWNER_TURN, markOwnerTurn, typedByOwner, typedInRun } from "./server/memory/owner-turn.mjs";
 import { createArtifactService } from "./server/artifacts/service.mjs";
 import { createMemberFiles } from "./server/member-files.mjs";
@@ -1252,7 +1252,7 @@ const localAgentSdkEntry = process.env.AUTOHAND_AGENT_SDK_ENTRY
   : resolve(rootDir, "../../../agentsdk/tin-wrapper/typescript/dist/index.js");
 const skillCatalogCache = { loadedAt: 0, data: null };
 const sdkImportCache = { promise: null };
-const projectLimitUpperBound = 5;
+const projectLimitUpperBound = 12;
 const maxProjectsPerMember = normalizeProjectLimit(process.env.AUTOHAND_SQUAD_MAX_PROJECTS_PER_MEMBER);
 const handoffRetryMode = normalizeHandoffRetryMode(process.env.AUTOHAND_SQUAD_HANDOFF_RETRY_MODE);
 // Autohand AI is the first-party provider: it authenticates with the user's
@@ -3501,6 +3501,7 @@ async function withSavedMember(payload) {
       registered = await agentChannelActions.memberAccess(id);
     }
   }
+  if (words && isPersonTurn(payload)) payload = { ...payload, _folderNote: await mistypedFolders(words, payload.workspace || registered?.agent?.workspace, homeDir) };
   // An agent-less queued/API turn still inherits its current saved engine
   // and execution restrictions. Profile revisions protect authored identity;
   // the registered copy carries the latest app settings when both exist.
@@ -4080,7 +4081,7 @@ function sdkTransportEnabled(input, mode) {
 }
 
 function sdkRuntimeContext(input, workspace, profile, agentRuntime) {
-  const turnContext = [memberReplyVoice(agentRuntime.agent), vaultInstructions(agentRuntime), teamInstructionsFor(agentRuntime), recallInstructions(input), input._channelThreadContext, input._workPlan?.text, memberShapingInstructions(input), skillTurnInstructions(agentRuntime)].filter(Boolean).join("\n\n");
+  const turnContext = [memberReplyVoice(agentRuntime.agent), vaultInstructions(agentRuntime), teamInstructionsFor(agentRuntime), recallInstructions(input), input._folderNote, input._channelThreadContext, input._workPlan?.text, memberShapingInstructions(input), skillTurnInstructions(agentRuntime)].filter(Boolean).join("\n\n");
   profile = [runtimeProfilePrompt(profile, agentRuntime), computerUseInstructions(agentRuntime), connectorInstructions(agentRuntime.connectorServers), workPlanCapabilityInstructions(input)].filter(Boolean).join("\n\n");
   const permissions = normalizeAgentPermissions(agentRuntime.agent);
   const associatedProjects = normalizeAgentProjects(agentRuntime.agent);
@@ -8881,7 +8882,7 @@ function workPlanCapabilityInstructions(payload) {
 
 function workPlanInstructions(payload) {
   if (isUtilityAgent(payload?.agentId || payload?.agent?.id)) return "";
-  const parts = [payload?._channelThreadContext, workPlanCapabilityInstructions(payload)].filter(Boolean);
+  const parts = [payload?._folderNote, payload?._channelThreadContext, workPlanCapabilityInstructions(payload)].filter(Boolean);
   const plan = payload?._workPlan?.text;
   if (typeof plan === "string" && plan) parts.push(plan);
   return parts.join("\n\n");

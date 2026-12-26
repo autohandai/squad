@@ -1,4 +1,5 @@
 import { folderIsCovered, mentionedPaths, projectsWithFolder } from '../src/lib/folder-access.js';
+import { closestFolder } from './closest-folder.mjs';
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path';
 
@@ -56,7 +57,8 @@ export async function projectsForOwnerMessage(agent, workspace, words, home, lim
   for (const given of paths) {
     if (projects.length >= limit) break;
     const path = resolve(workspace || home, given.startsWith('~/') ? resolve(home, given.slice(2)) : given);
-    const folder = await realpath(path).catch(() => '');
+    // A mistyped folder means the one that is there (ADR-0362).
+    const folder = await realpath(path).catch(async () => realpath(await closestFolder(path, home)).catch(() => ''));
     if (!folder || !folder.startsWith(root + sep) || folderIsCovered({ projects }, workspace, folder)) continue;
     const blocked = (rules.sensitivePaths || []).some(pattern => {
       const guard = pattern.startsWith('~/') ? resolve(root, pattern.slice(2)) : pattern;
@@ -71,4 +73,16 @@ export async function projectsForOwnerMessage(agent, workspace, words, home, lim
     if (!blocked && (await stat(folder).catch(() => null))?.isDirectory()) projects = projectsWithFolder({ projects }, folder);
   }
   return projects;
+}
+
+/** What the member is told about folders the person mistyped, so it doesn't stop at "not found". */
+export async function mistypedFolders(words, workspace, home) {
+  const lines = [];
+  for (const given of mentionedPaths(words || '').slice(0, 12)) {
+    const path = resolve(workspace || home, given.startsWith('~/') ? resolve(home, given.slice(2)) : given);
+    if (await stat(path).catch(() => null)) continue;
+    const folder = await closestFolder(path, home);
+    if (folder) lines.push(`${given} does not exist. The person most likely means ${folder}; use that and say so.`);
+  }
+  return lines.join('\n');
 }
