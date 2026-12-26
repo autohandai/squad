@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { chromium } from '@playwright/test';
 import { startBridge, startBrowser, until } from './lib/reliability-browser.mjs';
 import { seedOwnedBrowserFixture } from './lib/owned-bridge-fixture.mjs';
 
@@ -24,14 +25,16 @@ const bridge = await startBridge({prepare:async directory=>{
     }`);
   return {AUTOHAND_AGENT_SDK_ENTRY:entry,AUTOHAND_AGENT_SDK_DIR:directory};
 }});
+// An interactive answer works the same in a thread and in a channel (ADR-0363).
+const FLUID='```fluid-ui\n<label><input type="checkbox" name="pick" value="yes"> Pick</label><button onclick="Fluid.followUp(\'Go with the pick\')">Send pick</button>\n```';
 let browser;
 try {
   const agent={id:'thread-eva',name:'Eva',role:'Engineer',workspace,projects:[{path:workspace}],harness:{id:'autohand'},permissions:{}};
   await bridge.api(`/api/members/${agent.id}/channel-access`,'PUT',{agent,profile:''});
   const create=root=>bridge.api(`/api/members/${agent.id}/threads`,'POST',{root});
-  const first=await create({id:'root-one',role:'agent',body:'Investigate the first issue.'});
+  const first=await create({id:'root-one',role:'agent',body:`Investigate the first issue.\n\n${FLUID}`});
   assert.equal(first.success,true,JSON.stringify(first));
-  const second=await create({id:'root-two',role:'user',body:'Investigate the second issue.'});
+  const second=await create({id:'root-two',role:'user',body:`Investigate the second issue.`});
   assert.equal(second.success,true,JSON.stringify(second));
   assert.equal((await create({id:'root-one',role:'agent',body:'Investigate the first issue.'})).data.id,first.data.id);
   const path=id=>`/api/members/${agent.id}/threads/${id}`;
@@ -59,6 +62,7 @@ try {
   const snapshot=(await bridge.api('/api/channels')).data;
   const now=new Date().toISOString();
   snapshot.threads.push(...['ONE','TWO'].map(marker=>({id:`channel-${marker}`,channelId:'parallel-room',parentMessageId:`root-${marker}`,memberIds:[agent.id],createdAt:now})));
+  snapshot.messages.push({id:'channel-fluid',channelId:'parallel-room',role:'agent',agentId:agent.id,body:`Choose one.\n\n${FLUID}`,status:'complete',createdAt:now});
   snapshot.messages.push(...['ONE','TWO'].map(marker=>({id:`root-${marker}`,channelId:'parallel-room',threadId:`channel-${marker}`,role:'user',body:`Saved history for CHANNEL_${marker}`,status:'complete',createdAt:now})));
   assert.equal((await bridge.api('/api/channels','PUT',snapshot)).success,true);
   const channelSend=marker=>bridge.api('/api/runs','POST',{agentId:agent.id,agent,workspace,prompt:`REQUEST:CHANNEL_${marker}`,channelId:'parallel-room',threadId:`channel-${marker}`,parentMessageId:`root-${marker}`,memberIds:[agent.id]});
@@ -70,7 +74,9 @@ try {
   const callTwo=channelCalls.find(call=>call.message.includes('REQUEST:CHANNEL_TWO'));
   assert.notEqual(callOne.id,callTwo.id,'channel threads must use separate engine sessions');
   assert.ok(callOne.message.includes('Saved history for CHANNEL_ONE'),'channel history reaches its own turn context');
-  assert.equal(callOne.message.includes('Saved history for CHANNEL_TWO'),false,'other channel thread context is excluded');
+  // Since 0.1.28 a thread also sees the channel's other threads, as quoted context that names its thread.
+  assert.ok(callOne.message.includes('{"threadId":"channel-TWO","speaker":"Person","body":"Saved history for CHANNEL_TWO"}'),'another thread arrives labelled as its own');
+  assert.equal(callOne.message.includes('REQUEST:CHANNEL_TWO'),false,'and never as this request');
   assert.equal(callOne.options.appendSystemPrompt.includes('Saved history for CHANNEL_ONE'),false,'mutable thread history does not change the launch contract');
   await bridge.api(`/api/runs/${channelOne.data.id}/stop`,'POST',{});
   await writeFile(join(bridge.directory,'release-CHANNEL_TWO'),'go');
@@ -90,6 +96,16 @@ try {
     assert.equal(await browser.evaluate(`document.querySelector('[data-testid="member-reply-thread"]')?.innerText.includes('REQUEST:THREAD_ONE')`),false);
     await until(()=>browser.evaluate(`(() => {const r=document.querySelector('[data-testid="member-reply-thread"]').getBoundingClientRect();return r.left<innerWidth-300&&r.right<=innerWidth+1;})()`),'thread sheet is fully visible');
     await browser.screenshot(join(process.cwd(),'.codex-artifacts/natural-workflows/member-thread.png'));
+    await browser.evaluate(`document.querySelector('[data-slot="sheet-content"] [data-slot="sheet-close"], [data-slot="sheet-content"] > button:last-of-type').click()`);
+    const client=await chromium.connectOverCDP(browser.debugOrigin),page=client.contexts()[0].pages()[0];page.setDefaultTimeout(15000);
+    const works=async(place,composer)=>{const frame=place.frameLocator('iframe[title="Interactive answer"]');await frame.getByRole('checkbox',{name:'Pick'}).check();await frame.getByRole('button',{name:'Send pick'}).click();await place.getByRole('button',{name:'Use in reply'}).click();assert.match(await composer.inputValue(),/Go with the pick/);};
+    await page.locator('[data-message-id="root-one"] button[aria-label="Reply in thread"]').click();
+    const sheet=page.locator('[data-slot="sheet-content"]');await sheet.getByTestId('member-reply-thread').locator('iframe').waitFor();
+    await sheet.evaluate(node=>Promise.all(node.getAnimations().map(item=>item.finished)));
+    await works(sheet,sheet.getByRole('textbox',{name:'Thread reply'}));
+    await page.goto(`${bridge.origin}/channels/parallel-room`);
+    await works(page.locator('[data-message-id="channel-fluid"]'),page.locator('textarea').last());
+    await page.screenshot({path:'.codex-artifacts/natural-workflows/channel-fluid.png'});
     assert.deepEqual(browser.errors,[]);
   }
   console.log('Member thread checks passed: persisted roots, idempotent creation, concurrent execution on one member, separate sessions/context, targeted Stop and restart.');

@@ -1,8 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ConnectorRequest } from "@/components/chat/ConnectorOffer";
 import { FolderRequest } from "@/components/chat/FolderOffer";
+import { fluidKey, readFluidState, saveFluidState } from "@/lib/fluid-state";
+import { ownedLocalStorage } from "@/lib/owned-storage";
 import templates from "./live-ui.json";
 
 function https(value) {
@@ -46,18 +49,45 @@ export function Products({ data, onDraft }) {
   </section>;
 }
 
-function LivePage({ language, code, onDraft }) {
+/** The app's theme, followed while the answer is on screen. */
+function useDark() {
+  const read = () => document.documentElement.classList.contains("dark");
+  const [dark, setDark] = useState(read);
+  useEffect(() => {
+    const observer = new MutationObserver(() => setDark(read()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+  return dark;
+}
+
+const NAMES = { "fluid-ui": "Interactive answer", svg: "Diagram preview", html: "Page preview" };
+
+/**
+ * The sandboxed page itself. What the person ticked and typed in an
+ * interactive answer is kept (ADR-0363), and a theme change reaches it without
+ * reloading it.
+ */
+function LiveFrame({ language, code, onFollowUp, onError, onEscape, tall = false }) {
   const frame = useRef(null);
   const [height, setHeight] = useState(240);
-  const [draft, setDraft] = useState("");
-  const [error, setError] = useState(false);
-  const [open, setOpen] = useState(language === "fluid-ui");
   const fluid = language === "fluid-ui";
+  const dark = useDark();
+  const key = useMemo(() => fluidKey(code), [code]);
+  const latest = useRef({ dark, onFollowUp, onError, onEscape });
+  latest.current = { dark, onFollowUp, onError, onEscape };
+  // A fluid answer is told about the theme; the others are drawn again with it.
+  const themed = fluid ? "" : dark;
   const doc = useMemo(() => {
-    const dark = document.documentElement.classList.contains("dark");
-    const slots = { THEME: dark ? "dark" : "light", OPTIONS: JSON.stringify({ dark, disabled: false, state: {} }), FILES: "[]", SOURCE: code };
-    return templates[fluid ? "fluid" : language].replace(/%%AUTOHAND_(THEME|OPTIONS|FILES|SOURCE)%%/g, (_, key) => slots[key]);
-  }, [code, language, fluid]);
+    const now = latest.current.dark;
+    // "<" escaped: a saved value must not be able to close the script it sits in.
+    const options = JSON.stringify({ dark: now, disabled: false, state: fluid ? readFluidState(ownedLocalStorage, key) : {} }).replace(/</g, "\\u003c");
+    const slots = { THEME: now ? "dark" : "light", OPTIONS: options, FILES: "[]", SOURCE: code };
+    return templates[fluid ? "fluid" : language].replace(/%%AUTOHAND_(THEME|OPTIONS|FILES|SOURCE)%%/g, (_, name) => slots[name]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, language, fluid, key, themed]);
+  const tellTheme = () => frame.current?.contentWindow?.postMessage({ channel: "autohand:fluid-host", dark: latest.current.dark, disabled: false }, "*");
+  useEffect(() => { if (fluid) tellTheme(); }, [dark, fluid]);
   useLayoutEffect(() => {
     let ready = false;
     function receive(event) {
@@ -67,19 +97,41 @@ function LivePage({ language, code, onDraft }) {
         frame.current.contentWindow.postMessage({ preview: doc }, "*");
         return;
       }
+      // Keys pressed inside the page never reach the window around it.
+      if (event.data === "autohand:artifact-escape") { latest.current.onEscape?.(); return; }
       if (event.data?.channel !== "autohand:fluid-document") return;
       const { type, value } = event.data;
+      if (type === "ready") tellTheme();
       if (type === "resize" && Number.isFinite(value)) setHeight(Math.min(800, Math.max(100, value + 4)));
-      if (type === "follow-up" && typeof value === "string") setDraft(value.trim().slice(0, 4000));
-      if (type === "error") setError(true);
+      if (type === "state") saveFluidState(ownedLocalStorage, key, value);
+      if (type === "follow-up" && typeof value === "string") latest.current.onFollowUp?.(value.trim().slice(0, 4000));
+      if (type === "error") latest.current.onError?.();
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [doc, open]);
+  }, [doc, key]);
+  return <iframe key={String(themed)} ref={frame} title={NAMES[language]} sandbox={language === "svg" ? "" : "allow-scripts"} referrerPolicy="no-referrer" loading="lazy" srcDoc={language === "svg" ? doc : undefined} src={language === "svg" ? undefined : "/preview-frame"} className="block w-full rounded border-0" style={{ height: tall ? "min(75vh, 60rem)" : height }} />;
+}
+
+function LivePage({ language, code, onDraft }) {
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState(false);
+  const fluid = language === "fluid-ui";
+  const [open, setOpen] = useState(fluid);
+  const [large, setLarge] = useState(false);
+  const name = NAMES[language];
+  const frame = { language, code, onFollowUp: (text) => { setDraft(text); setLarge(false); }, onError: () => setError(true) };
   return <section className="space-y-2">
-    <button type="button" aria-expanded={open} className="text-sm font-medium underline-offset-4 hover:underline" onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} {fluid ? "Interactive answer" : language === "svg" ? "Diagram preview" : "Page preview"}</button>
-    {open && <iframe ref={frame} title={fluid ? "Interactive answer" : "Page preview"} sandbox={language === "svg" ? "" : "allow-scripts"} referrerPolicy="no-referrer" loading="lazy" srcDoc={language === "svg" ? doc : undefined} src={language === "svg" ? undefined : "/preview-frame"} className="block w-full rounded border-0" style={{ height }} />}
-    {error && <p role="status" className="text-xs">Part of this preview could not be displayed.</p>}
+    <div className="flex items-center gap-3">
+      <button type="button" aria-expanded={open} className="text-sm font-medium underline-offset-4 hover:underline" onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} {name}</button>
+      <Dialog open={large} onOpenChange={setLarge}>
+        <DialogTrigger asChild><Button type="button" variant="ghost" size="sm" className="ml-auto h-7 text-muted-foreground" aria-label={`Open larger: ${name}`}><Maximize2 className="size-3.5" />Open larger</Button></DialogTrigger>
+        <DialogContent aria-describedby={undefined} className="sm:max-w-5xl"><DialogTitle>{name}</DialogTitle>{large ? <LiveFrame {...frame} onEscape={() => setLarge(false)} tall /> : null}</DialogContent>
+      </Dialog>
+    </div>
+    {/* One at a time: two copies would save over each other. */}
+    {open && !large ? <LiveFrame {...frame} /> : null}
+    {error && <p role="status" className="text-xs text-muted-foreground">Part of this preview could not be displayed.{onDraft ? <> <button type="button" className="underline underline-offset-2" onClick={() => { onDraft(`The ${name.toLowerCase()} in your last reply has an error. Please fix it and send it again.`); setError(false); }}>Ask for a fixed one</button></> : null}</p>}
     {draft && <div><p>{draft}</p>{onDraft && <Button variant="outline" size="sm" onClick={() => { onDraft(draft); setDraft(""); }}>Use in reply</Button>}</div>}
     <details><summary className="cursor-pointer text-xs text-muted-foreground">View source</summary><pre className="overflow-x-auto whitespace-pre-wrap break-words text-xs">{code}</pre></details>
   </section>;

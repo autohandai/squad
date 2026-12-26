@@ -501,3 +501,4 @@ The chat permission menu governs ordinary commands from every paired interface. 
 - Report failed saves where the person can recover the draft. A full browser cache does not mean the device is out of disk space.
 - When a request needs something the member doesn't have (an app, a folder), the chat offers it where the person is reading: one line, the single missing step, Not now. It never holds the message back, says everything a yes allows, and the member goes on by itself afterwards (ADR-0360).
 - A list of what a member may use (folders, connectors) adds and removes in place. The last working folder can't be removed; giving one never changes where the member works (ADR-0362).
+- An interactive answer keeps what the person chose, follows the theme while open, and runs one copy at a time (ADR-0363).

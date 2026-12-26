@@ -12,6 +12,7 @@ list to the section for that version.
 
 ### Added
 
+- **Interactive answers** keep what you ticked and typed, follow light and dark as you switch, open larger, and work in reply threads and channels as well as direct messages.
 - **Folders where you chat.** The folder list in the composer now removes folders as well as adding them, and offers Documents, Desktop and Downloads by name. Onboarding offers them too. A member can have 12 folders instead of 5.
 - Ask for something in **an app you haven't connected** ("check my email", "search Notion for…") and the chat offers to connect it. After you connect, the member goes on with your request. Members can ask for an app this way too.
 - Sign in to **Claude Code** or **Codex** more than once, for example with a work and a personal account. Add accounts in **Settings → Agent accounts**, then choose one under **Runs with** on a member. The same engine on another account can also be a fallback for when the first reaches its limit.

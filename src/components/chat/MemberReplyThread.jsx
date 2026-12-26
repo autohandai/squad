@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useContext } from "react";
+import { ConnectorChatContext } from "@/components/chat/ConnectorOffer";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -27,6 +28,9 @@ export function useMemberThreadSummaries(api, memberId) {
 
 /** A plain side conversation. Closing it never cancels its independent run. */
 export function MemberReplyThread({ api, member, root, onClose, workspace, ownCopy = true, renderBody }) {
+  // An app or folder asked for here goes on in this thread.
+  const chat = useContext(ConnectorChatContext);
+  const draft = value => setText(current => [current, value].filter(Boolean).join('\n\n'));
   const [thread, setThread] = useState(null);
   const [choices, setChoices] = useState([]);
   const [selectedId, setSelectedId] = useState('');
@@ -91,15 +95,15 @@ export function MemberReplyThread({ api, member, root, onClose, workspace, ownCo
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4" data-testid="member-reply-thread">
         {error ? <p role="alert" className="mb-3 text-sm text-destructive">{error}</p> : null}
         {thread ? <>
-          <div className="mb-5 border-b pb-4 text-sm text-muted-foreground">{renderBody(thread.root.body)}<AttachmentList files={thread.root.attachments || []} className="mt-2" /></div>
-          <div className="space-y-5" aria-live="polite">
+          <div className="mb-5 border-b pb-4 text-sm text-muted-foreground">{renderBody(thread.root.body, { role: thread.root.role, onDraft: draft })}<AttachmentList files={thread.root.attachments || []} className="mt-2" /></div>
+          <ConnectorChatContext.Provider value={chat ? { ...chat, onContinue: sendText, request: [...thread.messages].reverse().find(message => message.role === 'user')?.body || thread.root.body } : null}><div className="space-y-5" aria-live="polite">
             {thread.messages.map(message => <article key={message.id} data-thread-message-id={message.id}>
               <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span className="font-medium">{message.role === 'user' ? 'You' : member.name}</span>{message.status === 'loading' ? <span>Working…</span> : null}{fallbackLabel(message.routing) ? <span>{fallbackLabel(message.routing)}</span> : null}{['error','stopped'].includes(message.status) ? <span className="text-destructive">{message.status === 'stopped' ? 'Stopped' : 'Could not finish'}</span> : null}</div>
-              <div className="text-sm leading-6">{message.body ? renderBody(message.body) : null}</div>
+              <div className="text-sm leading-6">{message.body ? renderBody(message.body, { role: message.role, streaming: message.status === 'loading', onDraft: draft }) : null}</div>
               <AttachmentList files={message.attachments || []} className="mt-2" />
             </article>)}
             {!thread.messages.length ? <p className="text-sm text-muted-foreground">Reply to start independent work on this message.</p> : null}
-          </div>
+          </div></ConnectorChatContext.Provider>
         </> : choices.length ? <div className="divide-y">{choices.map(choice => <button key={choice.id} className="block w-full py-3 text-left text-sm" onClick={() => setSelectedId(choice.id)}><span className="line-clamp-2">{choice.root.body}</span><span className="mt-1 block text-xs text-muted-foreground">{choice.replyCount} {choice.replyCount === 1 ? 'reply' : 'replies'}{choice.working ? ' · working' : choice.folder?.changes ? ' · changes to review' : ''}</span></button>)}</div> : <p className="text-sm text-muted-foreground">{root?.id ? 'Opening thread…' : 'Reply to a message to start a thread.'}</p>}
       </div>
       {thread ? <ThreadChanges api={api} path={`${prefix}/${encodeURIComponent(thread.id)}`} thread={thread} member={member} onThread={setThread} onResolve={sendText} /> : null}

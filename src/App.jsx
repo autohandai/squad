@@ -14980,7 +14980,7 @@ function Conversation({
   const [workspace, setWorkspace] = useState(defaultWorkspace);
   const [replyRoot, setReplyRoot] = useState(null);
   const replyThreads = useMemberThreadSummaries(api, agent.id);
-  const replySheet = <MemberReplyThread api={api} member={agent} root={replyRoot} onClose={() => setReplyRoot(null)} workspace={workspace} ownCopy={chatSettings.threadCopies !== false} renderBody={text => <MarkdownBlocks reply text={text} />} />;
+  const replySheet = <MemberReplyThread api={api} member={agent} root={replyRoot} onClose={() => setReplyRoot(null)} workspace={workspace} ownCopy={chatSettings.threadCopies !== false} renderBody={(text, { role = "assistant", streaming = false, onDraft } = {}) => <MarkdownBlocks reply={role !== "user"} streaming={streaming} onDraft={onDraft} text={text} />} />;
   const mode = "prompt";
   const [policy, setPolicy] = useState(defaultLaunch.policy);
   const [model, setModel] = useState(defaultLaunch.model || "");
