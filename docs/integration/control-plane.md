@@ -67,7 +67,7 @@ the bridge did not answer.
 
 ## Tools
 
-The operator server has 92 tools. Which one to use (ADR-0356):
+The operator server has 97 tools. Which one to use (ADR-0356):
 
 | You want to | Use | Then |
 | --- | --- | --- |
@@ -150,6 +150,11 @@ operator connection.
 | `get_usage` | `member_id?` | `GET /api/harnesses/usage` and `/api/analytics`: plan limits, resets, and tokens per member over 30 days. |
 | `get_changes` | `member_id`, `thread_id?`, `folder?`, `file?` | `GET /api/git/changes`, or a reply thread's `/changes`: files and a diff up to 120,000 characters. Files that usually hold secrets are named, not shown. |
 | `attach_file` | `path`, or `name` with `text` or `content_base64` | `POST /api/attachments`. Returns `attachment_id` for `attachment_ids` of `message_member` and `assign_task`. |
+| `list_workflows` | `channel_id?` | `GET /api/workflows`: steps, trigger, on or off, latest run. |
+| `run_workflow` | `workflow_id`, `message?` | `POST /api/channels/:id/workflows/:id/run`. Approval steps still wait for the person. |
+| `get_workflow_run` | `run_id` | `GET /api/workflows/runs/:runId`. |
+| `list_recipes` | `query?` | `GET /api/recipes`: saved recipes. Built-in starters are part of the window and not listed. |
+| `run_recipe` | `recipe_id`, `member_id?`, `details?` | Sends the recipe with `message_member`. |
 
 | `get_member_profile` | `member_id` | Read saved profile, revision, projects, skills, permissions and supported ability IDs. |
 | `get_member_computer_use` | `member_id` | Read an existing member's saved grant and OS readiness. Returns `enabled` and `requires_native_confirmation`; never grants access or requests OS permission. |

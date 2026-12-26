@@ -26,7 +26,7 @@ const SECRET_A = 'sk-live-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const SECRET_B = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123';
 const MANAGEMENT_TOOLS = ['report_bug', 'give_feedback', 'create_member', 'get_member_email', 'register_member_email', 'remove_member_email', 'get_member_profile', 'get_member_computer_use', 'revoke_member_computer_use', 'update_member_profile', 'set_member_memories', 'set_member_abilities', 'set_member_permissions', 'set_member_workspace', 'add_member_directory', 'remove_member_directory', 'list_skills', 'set_member_skills', 'get_channel', 'update_channel', 'delete_channel', 'get_notification_preferences', 'set_channel_notifications', 'set_notification_defaults', 'set_channel_members', 'list_channel_threads', 'list_group_chats', 'get_group_chat', 'create_group_chat', 'convert_group_chat', 'delete_group_chat', 'send_channel_message', 'list_routines', 'get_routine', 'preview_routine', 'create_routine', 'update_routine', 'run_routine', 'delete_routine', 'rotate_routine_webhook', 'revoke_routine_webhook'];
 const OWNERSHIP_TOOLS = ['get_squad_context', 'list_squad_owners', 'select_squad_owner', 'get_member_data', 'get_member_files', 'get_member_memories', 'export_squad', 'export_member', 'prepare_squad_import','prepare_legacy_recovery','restore_squad','reset_squad_data','get_squad_data_operation','restart_squad_data','list_cloud_backups','save_cloud_backup','get_cloud_backup_operation','download_cloud_backup','prepare_cloud_restore','remove_cloud_backup','reconnect_cloud_backups'];
-const APP_TOOLS = ['update_task', 'reassign_task', 'cancel_task', 'add_memory', 'update_memory', 'get_usage', 'get_changes', 'attach_file'];
+const APP_TOOLS = ['update_task', 'reassign_task', 'cancel_task', 'add_memory', 'update_memory', 'get_usage', 'get_changes', 'attach_file', 'list_workflows', 'run_workflow', 'get_workflow_run', 'list_recipes', 'run_recipe'];
 const EXPECTED_TOOLS = ['list_members', 'list_channels', 'get_messages', 'search', 'create_channel', 'send_message', 'wait_for_reply', 'interrupt', 'set_model', 'list_models', 'assign_task', 'list_tasks', 'get_task', 'list_pending_approvals', 'message_member', 'get_conversation', 'get_member_queue', 'wait_for_message', 'list_artifacts', 'get_artifact', 'list_memories', 'read_memory', ...MANAGEMENT_TOOLS, ...OWNERSHIP_TOOLS, ...APP_TOOLS];
 
 let passed = 0;
@@ -106,8 +106,8 @@ for (const [name, readOnly, destructive] of [['list_tasks', true, false], ['mess
   ok(large.every((answer) => /detail:"full"/.test(answer.shortened) && JSON.stringify(answer).length < 20_000), 'a large one is short and says so'); eq(large[1].routines.length, 20, 'one page');
 }
 {
-  const waiting = createTools({ get: async (path) => (path === '/api/workflows' ? { channels: { general: [{ id: 'w', name: 'Release', steps: [{ id: 's1', memberId: 'kai', title: 'Publish' }], runs: [{ id: 'run-1', status: 'waiting_approval', pendingApproval: { stepId: 's1', requestedAt: 'now' } }, { id: 'run-0', status: 'completed' }] }] } } : {}) });
-  assert.deepEqual((await waiting.list_pending_approvals()).pending.map((row) => [row.kind, row.id, row.member_id, row.summary]), [['workflow', 'run-1', 'kai', 'Continue Release at Publish']], 'a waiting workflow step is listed'); passed += 1;
+  const waiting = createTools({ get: async (path) => (path === '/api/workflows' ? { channels: { general: [{ id: 'w', name: 'Release', steps: [{ id: 's1', memberId: 'kai', prompt: 'Publish it' }], runs: [{ id: 'run-1', status: 'waiting_approval', pendingApproval: { stepId: 's1', requestedAt: 'now' } }, { id: 'run-0', status: 'completed' }] }] } } : {}) });
+  assert.deepEqual((await waiting.list_pending_approvals()).pending.map((row) => [row.kind, row.id, row.member_id, row.summary]), [['workflow', 'run-1', 'kai', 'Continue Release: Publish it']], 'a waiting workflow step is listed'); passed += 1;
 }
 {
   // Progress reaches only a client that sent a token, and on the wait's clock.

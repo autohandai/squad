@@ -100,6 +100,21 @@ try {
     for (const name of ['.ssh/config', 'Desktop/server.pem', '.env', 'Desktop/harmless.txt']) await refused(fileToAttach({ path: join(home, name) }, at), /private/);
     await refused(fileToAttach({ path: '/etc/hosts' }, at), /home or temporary/); await refused(fileToAttach({ path: join(home, 'Desktop') }, at), /not a folder/); await refused(fileToAttach({ text: 'a', path: '/a' }, at), /exactly one/);
   });
+  await check('recipes and workflows: listed, started, followed', async () => {
+    const saved = (await client.post('/api/recipes', { name: 'Morning check', prompt: 'Check the build and say what broke.', memberId: ben })).recipe;
+    assert.deepEqual((await tools.list_recipes({ query: 'build' })).recipes.map((row) => [row.recipe_id, row.member_id]), [[saved.id, ben]]);
+    const ran = await tools.run_recipe({ recipe_id: saved.id, details: 'Only the web app.' });
+    const queue = await tools.get_member_queue({ member_id: ben }); assert.match(queue.items.find((item) => item.id === ran.message_id).text, /what broke\.\n\nOnly the web app/);
+    await refused(tools.run_recipe({ recipe_id: 'none' }), /not found/);
+    const { channel } = await tools.create_channel({ name: 'flow', member_ids: [ana] });
+    const flow = await client.post(`/api/channels/${channel.id}/workflows`, { name: 'Release', enabled: true, dispatch: 'bridge', trigger: { type: 'message', pattern: 'release' }, steps: [{ id: 's1', memberId: ana, prompt: 'Publish it', approval: true }] });
+    const [row] = (await tools.list_workflows({ channel_id: channel.id })).workflows;
+    assert.equal(row.workflow_id, flow.id); assert.equal(row.steps.length, 1);
+    const started = await tools.run_workflow({ workflow_id: flow.id, message: 'Version 2' }); assert.ok(started.run_id, JSON.stringify(started));
+    const read = await tools.get_workflow_run({ run_id: started.run_id }); assert.equal(read.name, 'Release'); assert.equal(read.status, 'waiting_approval'); assert.equal(read.waiting_for_approval_of, 's1');
+    assert.ok((await tools.list_pending_approvals()).pending.some((item) => item.kind === 'workflow' && item.summary === 'Continue Release: Publish it'), 'and the person is told');
+    await refused(tools.run_workflow({ workflow_id: 'none' }), /not found/);
+  });
   // MORE
 } finally { await bridge.close(); }
 console.log(`${process.exitCode ? 'FAILED' : 'Connected app checks passed'} (${passed}).`);

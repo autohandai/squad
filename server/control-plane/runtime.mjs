@@ -489,7 +489,7 @@ export function createTools(bridge) {
         read('workflow steps', '/api/workflows', ({ channels = {} }) => (Array.isArray(channels) ? channels : Object.values(channels)).flatMap((entry) => (Array.isArray(entry) ? entry : entry?.workflows || [])).flatMap((workflow) => (workflow.runs || [])
           .filter((run) => run.status === 'waiting_approval' && run.pendingApproval).map((run) => {
             const step = (workflow.steps || []).find((item) => item.id === run.pendingApproval.stepId);
-            return { kind: 'workflow', id: run.id, member_id: step?.memberId || '', summary: `Continue ${workflow.name}${step?.title || step?.name ? ` at ${step.title || step.name}` : ''}`, asked_at: run.pendingApproval.requestedAt || run.startedAt };
+            return { kind: 'workflow', id: run.id, member_id: step?.memberId || '', summary: `Continue ${workflow.name}${step?.prompt ? `: ${step.prompt}` : ''}`, asked_at: run.pendingApproval.requestedAt || run.startedAt };
           }))),
         read('folder requests and handoffs', '/api/window-approvals', ({ folders = [], handoffs = [] }) => [
           ...folders.map((row) => ({ kind: 'folder', id: row.id, member_id: row.memberId, summary: `Use ${row.folder}`, asked_at: row.createdAt })),

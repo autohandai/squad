@@ -65,6 +65,14 @@ normal file under the home or temporary folder, after links are followed, with
 no hidden folder on the way, not in Library, and not a name that usually holds
 secrets.
 
+### Workflows and recipes
+
+`run_workflow` and `run_recipe`, with lists for both and `get_workflow_run` to
+follow one. An app can start a workflow, never approve its steps: a gated step
+still waits for the person. Request steps show their method but not their
+address or headers, which often carry a token. Recipes are the saved ones; the
+built-in starters live in the window and their fields mean nothing outside it.
+
 ## Consequences
 
 - Files a member changed before being stopped stay changed.
@@ -77,3 +85,5 @@ secrets.
 - A file in the person's Documents can be attached by any app they connected
   with writing allowed. That is what the feature is for, and why read-only
   connections don't have it.
+- A workflow set to run from the window starts its steps only while Squad is
+  open. The answer says so.

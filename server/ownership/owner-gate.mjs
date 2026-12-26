@@ -81,6 +81,7 @@ const MCP_ALLOWED = [
   ['POST', `/api/goals/${ID}/(pause|resume|cancel)`],
   ['POST', `/api/queues/${ID}/items`], ['POST', `/api/members/${ID}/stop`],
   ['POST', '/api/channels'], ['PATCH', `/api/channels/${ID}`], ['DELETE', `/api/channels/${ID}`], ['POST', `/api/channels/${ID}/members`], ['PUT', '/api/channels/sync'],
+  ['POST', `/api/channels/${ID}/workflows/${ID}/run`],
   ['POST', '/api/group-chats'], ['DELETE', `/api/group-chats/${ID}`], ['POST', `/api/group-chats/${ID}/convert`],
   ['POST', `/api/mail/members/${ID}`], ['PATCH', `/api/mail/members/${ID}`], ['DELETE', `/api/mail/members/${ID}`],
   ['POST', '/api/work/assign'], ['POST', `/api/work/${ID}/(revise|reassign|cancel)`], ['PUT', `/api/control-plane/members/${ID}/runtime`],
