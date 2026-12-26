@@ -21,6 +21,7 @@ list to the section for that version.
 - Connected apps can **save to and correct the shared library**. What they add is marked as coming from a connected app.
 - Connected apps can see **which engine is near its limit** and how many tokens each member used, so work goes to a member who can finish it.
 - Connected apps can **review a member's file changes** as a diff, without opening the folder.
+- Connected apps can **pass files and screenshots** to a member with a message or a task.
 - **Requested changes wait in Inbox.** When a member asks to change your squad and you don't answer within 15 seconds, or it happens while you're away, the request now waits in **Inbox** for 7 days. Before, it was dropped.
 - **Teach a task** by doing it once. Choose it in a chat's launch options, do the work in the browser window Squad opens, check the steps and save. The member gets a new skill it can use when you ask or on a schedule. Sign-ins, passwords and card numbers are not recorded. Needs Chrome, Edge, Brave or Chromium.
 - **Rewind** a chat to before any of your messages. Your words go back in the box to change and the member forgets the rest. The whole chat stays in **History**, and **Undo** brings it back. For small folders outside Git, you can also put back the files those replies changed.

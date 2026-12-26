@@ -22,7 +22,7 @@ const OPERATOR = {
   add: words(`create_channel send_message message_member assign_task report_bug give_feedback create_member
     add_member_directory create_group_chat send_channel_message create_routine run_routine
     export_squad export_member prepare_squad_import prepare_legacy_recovery download_cloud_backup prepare_cloud_restore
-    reconnect_cloud_backups add_memory`),
+    reconnect_cloud_backups add_memory attach_file`),
   change: words(`interrupt set_model register_member_email remove_member_email revoke_member_computer_use update_member_profile
     set_member_memories set_member_abilities set_member_permissions set_member_workspace remove_member_directory
     set_member_skills update_channel delete_channel set_channel_notifications set_notification_defaults set_channel_members

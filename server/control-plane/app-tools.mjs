@@ -1,5 +1,6 @@
 // What a connected app needs beyond asking and reading (ADR-0359): correct the
 // work it gave, keep what it learnt, see what is running out, check changes.
+import { fileToAttach } from './attach.mjs';
 import { isPrivateFile } from '../git/private-files.mjs';
 import { toolAnnotations } from './tool-safety.mjs';
 
@@ -25,6 +26,7 @@ export const APP_TOOLS = [
   tool('update_memory', 'Correct the wording of a saved memory. Read it with read_memory first and pass that text as expected_text, so a newer edit is never overwritten. Entries collected from files or profiles are edited where they came from.', { memory_id: id('Memory id from list_memories.'), text: text(4000), expected_text: { type: 'string', maxLength: 8000 } }, ['memory_id', 'text', 'expected_text']),
   tool('get_usage', 'Which engines are near their plan limit, when each limit resets, and how many tokens each member used in the last 30 days. Read it before assigning long work, and choose a member whose engine is not near its limit, or change the engine with set_model. Only Claude Code and Codex report plan limits.', { member_id: id('Only this member.') }),
   tool('get_changes', 'The file changes behind a member\'s work, as a list of files and a diff, so another agent can review them without opening the folder. With thread_id: what that reply thread changed in its own copy, before the person accepts it. Without: everything uncommitted in the member\'s project folder, which may include edits by the person or by other members. Files that usually hold secrets are listed but not shown.', { member_id: id(), thread_id: id('A member\'s reply thread; without it, threads with changes waiting are listed too.'), folder: text(1000, 'One of the member\'s folders; the main one if omitted.'), file: text(1000, 'Only this file, relative to the folder. Use it when the diff was cut.') }, ['member_id']),
+  tool('attach_file', 'Add a screenshot, document or other file so a member can read it. Give a full path on this computer, or the contents as text or base64 with a name. Returns an attachment_id; pass it in attachment_ids to message_member or assign_task. Up to 25 MB. Hidden folders and files that usually hold secrets are refused.', { path: text(2000, 'Full path to a file on this computer.'), name: text(180, 'File name with extension; needed with text or content_base64.'), text: { type: 'string', maxLength: 1_000_000 }, content_base64: { type: 'string', maxLength: 35_000_000 } }),
 ];
 
 export function createAppTools(bridge) {
@@ -86,6 +88,11 @@ export function createAppTools(bridge) {
       ]);
       const waiting = (Array.isArray(threads) ? threads : threads.threads || []).filter((row) => row.folder?.changes).map((row) => ({ thread_id: row.id, title: row.title || '', files: row.folder.changes.total }));
       return { member_id, folder: chosen, ...found, ...(waiting.length ? { threads_with_changes: waiting } : {}), note: 'Uncommitted changes in the folder, whoever made them.' };
+    },
+    async attach_file(input) {
+      const file = await fileToAttach(input);
+      const saved = await bridge.upload('/api/attachments', file.bytes, file.mime, { 'x-file-name': enc(file.name) });
+      return { attachment_id: saved.id, name: saved.name, kind: saved.kind, mime: saved.mime, size: saved.size };
     },
   };
 }

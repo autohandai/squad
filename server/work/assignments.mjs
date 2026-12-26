@@ -18,7 +18,7 @@ export function createTaskAssignments({ work, queue, dispatcher, prepare, emit =
   async function enqueue(task) {
     try {
       const launch = await prepare(task.memberId);
-      const item = await queue.enqueue({ ...launch, workTaskId: task.id, _teamDepth: task.assignment?.depth || 1, teamMessage: { ancestorIds: task.assignment?.ancestorIds || [] }, text: [
+      const item = await queue.enqueue({ ...launch, ...(task.assignment?.attachments?.length ? { attachments: task.assignment.attachments } : {}), workTaskId: task.id, _teamDepth: task.assignment?.depth || 1, teamMessage: { ancestorIds: task.assignment?.ancestorIds || [] }, text: [
         `Task from ${task.assignment?.fromName || 'the person'}: ${task.title}`,
         task.detail,
         `This is persisted task ${task.id}. Do the work and report its outcome. Do not send an acknowledgement back as a second task.`,
@@ -93,7 +93,7 @@ export function createTaskAssignments({ work, queue, dispatcher, prepare, emit =
     }),
     assign: input => serial(async () => {
       await work.load();
-      const { from, to, title, detail = '', requestId, depth = 1, ancestorIds = [] } = input;
+      const { from, to, title, detail = '', requestId, depth = 1, ancestorIds = [], attachments = [] } = input;
       if (!from?.id || !to?.id || from.id === to.id) throw fail('Choose another saved member for this task.');
       if (!String(title || '').trim() || title.length > 160 || detail.length > 2000) throw fail('Give the task a title under 160 characters and detail under 2000.');
       const key = createHash('sha256').update(JSON.stringify([from.id, requestId])).digest('hex');
@@ -111,7 +111,7 @@ export function createTaskAssignments({ work, queue, dispatcher, prepare, emit =
         // Resolve and validate the saved target before recording a commitment.
         await prepare(to.id);
         task = taskInputFrom({ title, detail }, null, from.id === 'person' ? { memberId: to.id, source: 'person', by: 'person' } : { memberId: to.id, source: 'handoff', by: 'member' });
-        task.assignment = { fromId: from.id, fromName: from.name || from.id, requestKey: key, digest, queueItemId: '', state: 'pending', depth, ancestorIds };
+        task.assignment = { fromId: from.id, fromName: from.name || from.id, requestKey: key, digest, queueItemId: '', state: 'pending', depth, ancestorIds, ...(attachments.length ? { attachments: attachments.slice(0, 20).map(({ id, name, kind, mime, size }) => ({ id, name, kind, mime, size })) } : {}) };
         work.replaceTask(task);
         await work.save();
       }

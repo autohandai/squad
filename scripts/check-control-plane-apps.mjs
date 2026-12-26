@@ -2,9 +2,10 @@
 // real bridge with offline fixture engines. No model is called.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fileToAttach } from '../server/control-plane/attach.mjs';
 import { createBridgeClient, createTools } from '../server/control-plane/runtime.mjs';
 import { prepareModelRoutingFixture } from './lib/model-routing-fixtures.mjs';
 import { startBridge, until } from './lib/reliability-browser.mjs';
@@ -76,6 +77,28 @@ try {
     const one = await tools.get_changes({ member_id: ana, file: 'app.js' }); assert.deepEqual(one.files.map((row) => row.path), ['app.js']);
     await refused(tools.get_changes({ member_id: ana, folder: '/etc' }), /one of the member's folders/);
     await refused(tools.get_changes({ member_id: ana, thread_id: 'none' }), /./);
+  });
+  await check('files: attached by contents or path, passed on with a message and a task, private ones refused', async () => {
+    const note = await tools.attach_file({ name: 'notes.md', text: '# Hello' });
+    const picture = await tools.attach_file({ name: 'shot.png', content_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' });
+    assert.equal(picture.kind, 'image');
+    await client.post(`/api/queues/${ben}/pause`);
+    const sent = await tools.message_member({ member_id: ben, text: 'Look at these', attachment_ids: [note.attachment_id, picture.attachment_id] });
+    let queue = await tools.get_member_queue({ member_id: ben });
+    assert.deepEqual(queue.items.find((item) => item.id === sent.message_id).attachments.map((file) => file.name), ['notes.md', 'shot.png']);
+    const task = await tools.assign_task({ member_id: ben, title: 'Read it', request_id: 'with-file', attachment_ids: [note.attachment_id] });
+    const revised = await tools.update_task({ task_id: task.task_id, detail: 'Twice' });
+    queue = await tools.get_member_queue({ member_id: ben });
+    assert.deepEqual(queue.items.find((item) => item.id === revised.message_id).attachments.map((file) => file.name), ['notes.md'], 'a corrected task keeps its files');
+    await refused(tools.message_member({ member_id: ben, text: 'x', attachment_ids: ['aaaaaaaaaaaaaaaa'] }), /attachment/i);
+    await client.post(`/api/queues/${ben}/resume`);
+    const home = join(bridge.directory, 'attach-home'), at = { home, temporary: join(home, 'none') };
+    await mkdir(join(home, '.ssh'), { recursive: true }); await mkdir(join(home, 'Desktop')); 
+    for (const [name, words] of [['.ssh/config', 'x'], ['Desktop/shot.txt', 'seen'], ['Desktop/server.pem', 'x'], ['.env', 'x']]) await writeFile(join(home, name), words);
+    await symlink(join(home, '.ssh/config'), join(home, 'Desktop/harmless.txt'));
+    assert.equal((await fileToAttach({ path: join(home, 'Desktop/shot.txt') }, at)).bytes.toString(), 'seen');
+    for (const name of ['.ssh/config', 'Desktop/server.pem', '.env', 'Desktop/harmless.txt']) await refused(fileToAttach({ path: join(home, name) }, at), /private/);
+    await refused(fileToAttach({ path: '/etc/hosts' }, at), /home or temporary/); await refused(fileToAttach({ path: join(home, 'Desktop') }, at), /not a folder/); await refused(fileToAttach({ text: 'a', path: '/a' }, at), /exactly one/);
   });
   // MORE
 } finally { await bridge.close(); }

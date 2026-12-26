@@ -21,6 +21,7 @@ import { dueLabel } from "../../src/lib/work-plans.js";
 import { taskQueue } from "./queues.route.mjs";
 import { createTaskAssignments } from "../work/assignments.mjs";
 import { calledByMember } from "../ownership/caller-process.mjs";
+import { ATTACHMENT_ID } from "../../src/lib/attachments.js";
 
 export const name = "work";
 
@@ -298,7 +299,7 @@ export async function handle(req, res, url, ctx) {
       const body = await ctx.readBody(req);
       const requestId = String(body?.requestId || "").trim();
       if (!requestId) return fail(ctx, res, 400, "requestId is required, so a retry never adds the task twice.");
-      const receipt = await assignMemberTask({ from: { id: "person", name: "the person" }, to: { id: String(body?.memberId || "").trim() }, title: String(body?.title || "").trim(), detail: String(body?.detail || ""), requestId });
+      const receipt = await assignMemberTask({ from: { id: "person", name: "the person" }, to: { id: String(body?.memberId || "").trim() }, title: String(body?.title || "").trim(), detail: String(body?.detail || ""), requestId, attachments: Array.isArray(body?.attachments) ? body.attachments.filter((file) => ATTACHMENT_ID.test(file?.id || "")) : [] });
       return ok(ctx, res, receipt.duplicate ? 200 : 201, receipt);
     } catch (error) { return fail(ctx, res, error.status || 400, error.message); }
   }

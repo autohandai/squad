@@ -69,7 +69,7 @@ export function normalizeTask(input, { now = new Date().toISOString() } = {}) {
     source: TASK_SOURCES.includes(source.source) ? source.source : "member",
     outcome: text(source.outcome, 600),
     lastOutcome: outcome,
-    assignment: source.assignment && typeof source.assignment === "object" ? { ...Object.fromEntries(["fromId", "fromName", "requestKey", "digest", "queueItemId", "state"].map(key => [key, text(source.assignment[key], key === "fromName" ? 160 : 128)])), depth: Math.min(4, Math.max(0, Number(source.assignment.depth) || 0)), ancestorIds: Array.isArray(source.assignment.ancestorIds) ? source.assignment.ancestorIds.filter(id => typeof id === "string").slice(0, 5) : [] } : null,
+    assignment: source.assignment && typeof source.assignment === "object" ? { ...Object.fromEntries(["fromId", "fromName", "requestKey", "digest", "queueItemId", "state"].map(key => [key, text(source.assignment[key], key === "fromName" ? 160 : 128)])), depth: Math.min(4, Math.max(0, Number(source.assignment.depth) || 0)), ancestorIds: Array.isArray(source.assignment.ancestorIds) ? source.assignment.ancestorIds.filter(id => typeof id === "string").slice(0, 5) : [], ...(Array.isArray(source.assignment.attachments) && source.assignment.attachments.length ? { attachments: source.assignment.attachments.filter(file => file?.id).slice(0, 20).map(file => ({ id: text(file.id, 40), name: text(file.name, 180), kind: text(file.kind, 20), mime: text(file.mime, 100), size: Number(file.size) || 0 })) } : {}) } : null,
     createdAt,
     updatedAt: iso(source.updatedAt) || createdAt,
     doneAt: iso(source.doneAt),

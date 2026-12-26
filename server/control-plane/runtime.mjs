@@ -209,6 +209,12 @@ export function createTools(bridge) {
     }
   }
 
+  /** What a queue entry carries for files from attach_file; an unknown id is refused, not dropped. */
+  const attached = (ids = []) => Promise.all([...new Set(ids)].map(async (id) => {
+    const file = await bridge.get(`/api/attachments/${encodeURIComponent(id)}/meta`).catch(() => { throw new Error(`There is no attachment ${id}. Add the file with attach_file first.`); });
+    return { id: file.id, name: file.name, kind: file.kind, mime: file.mime, size: file.size };
+  }));
+
   const tools = {
     async list_members({ query = '' } = {}) {
       const wanted = query.trim().toLowerCase();
@@ -446,8 +452,9 @@ export function createTools(bridge) {
       };
     },
 
-    async assign_task({ member_id, title, detail = '', request_id } = {}) {
-      const receipt = await bridge.post('/api/work/assign', { memberId: member_id, title, detail, requestId: request_id });
+    async assign_task({ member_id, title, detail = '', request_id, attachment_ids } = {}) {
+      const attachments = await attached(attachment_ids);
+      const receipt = await bridge.post('/api/work/assign', { memberId: member_id, title, detail, requestId: request_id, ...(attachments.length ? { attachments } : {}) });
       return {
         task_id: receipt.taskId, message_id: receipt.queueItemId, member_id, status: receipt.status, duplicate: receipt.duplicate === true,
         note: 'Queued behind the member\'s current work; this is not a promise that it is done.',
@@ -498,13 +505,14 @@ export function createTools(bridge) {
       };
     },
 
-    async message_member({ member_id, text, workspace } = {}) {
+    async message_member({ member_id, text, workspace, attachment_ids } = {}) {
       const roster = await tools.list_members();
       if (!roster.members.some(member => member.id === member_id)) throw Object.assign(new Error(`Member ${member_id} was not found. Use list_members to choose a recipient.`), { status: 404 });
       if (!text.trim()) throw new Error('Message text is required.');
       const folder = workspace || await lastWorkspace(member_id);
       if (!folder) throw new Error(`Choose a workspace for ${member_id} in Squad, or pass workspace explicitly.`);
-      const item = await bridge.post(`/api/queues/${encodeURIComponent(member_id)}/items`, { text, workspace: folder });
+      const attachments = await attached(attachment_ids);
+      const item = await bridge.post(`/api/queues/${encodeURIComponent(member_id)}/items`, { text, workspace: folder, ...(attachments.length ? { attachments } : {}) });
       const queue = await bridge.get(`/api/queues/${encodeURIComponent(member_id)}`);
       return { member_id, message_id: item.id, status: item.status, workspace: folder, paused: queue.paused === true, pauseReason: queue.pauseReason || '', wait_with: { tool: 'wait_for_reply', arguments: { member_id, message_id: item.id } } };
     },

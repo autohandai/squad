@@ -54,6 +54,17 @@ the member's own saved folders can be asked for. Files that usually hold
 secrets (`.env`, keys, credentials) are named and their contents left out, on
 top of the redaction every answer gets.
 
+### Send files and images
+
+`attach_file` stores a file and returns an id; `message_member` and
+`assign_task` take those ids. Two steps, so a model never repeats a file's
+contents. Most apps can only name a path, so a path is allowed, read with the
+person's own rights by the MCP process. That is the risky part: an app that was
+misled could ask for a key and have a member read it back. So a path must be a
+normal file under the home or temporary folder, after links are followed, with
+no hidden folder on the way, not in Library, and not a name that usually holds
+secrets.
+
 ## Consequences
 
 - Files a member changed before being stopped stay changed.
@@ -63,3 +74,6 @@ top of the redaction every answer gets.
   minute.
 - A direct chat's changes are not told apart from the person's own edits in the
   same folder. Changes already committed are not listed.
+- A file in the person's Documents can be attached by any app they connected
+  with writing allowed. That is what the feature is for, and why read-only
+  connections don't have it.

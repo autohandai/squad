@@ -67,7 +67,7 @@ the bridge did not answer.
 
 ## Tools
 
-The operator server has 91 tools. Which one to use (ADR-0356):
+The operator server has 92 tools. Which one to use (ADR-0356):
 
 | You want to | Use | Then |
 | --- | --- | --- |
@@ -130,11 +130,11 @@ operator connection.
 | `interrupt` | exactly one of `run_id`, `goal_id`, `member_id` | `POST /api/runs/:id/stop`, `POST /api/goals/:id/pause`, or `POST /api/members/:id/stop`. |
 | `set_model` | `member_id`, `engine?`, `model?`, `effort?`, `expected_revision?` | `PUT /api/control-plane/members/:id/runtime`. Omitted fields stay; a new engine starts on its default model. Used from the next turn. Refuses a model the engine doesn't report, a stale revision and a member on another computer. |
 | `list_models` | `engine?`, `query?` | `GET /api/harnesses`, or that engine's reported models from `GET /api/harnesses/models`. Runs no model. |
-| `assign_task` | `member_id`, `title`, `detail?`, `request_id` | `POST /api/work/assign`: saves the task as the person's and queues it once. A member's process gets 403 and uses `squad_assign_task`. |
+| `assign_task` | `member_id`, `title`, `detail?`, `request_id`, `attachment_ids?` | `POST /api/work/assign`: saves the task as the person's and queues it once. A member's process gets 403 and uses `squad_assign_task`. |
 | `list_tasks` | `member_id?`, `status?`, `limit?`, `offset?` | `GET /api/work`, unfinished tasks unless a status is given. |
 | `get_task` | `task_id` | `GET /api/work/:id`: detail, outcome and history. |
 | `list_pending_approvals` | `member_id?` | Reads what waits for the person: permissions, questions, requested changes, proposed routines and channels, suggested teammates, folder requests, handoffs, workflow steps, memory proposals, and that a secret or payment is needed (never its value). It cannot answer them. Folder requests and handoffs come from the Squad window's last report. |
-| `message_member` | `member_id`, `text`, `workspace?` | Queue a direct conversation turn via `POST /api/queues/:member/items`. Returns `message_id`, workspace and pause state immediately. Reuses saved work/profile workspace; rejects unknown recipients. |
+| `message_member` | `member_id`, `text`, `workspace?`, `attachment_ids?` | Queue a direct conversation turn via `POST /api/queues/:member/items`. Returns `message_id`, workspace and pause state immediately. Reuses saved work/profile workspace; rejects unknown recipients. |
 | `get_conversation` | `member_id`, `limit?` (≤60 turns), `since?` | Read direct-message transcript from bridge history, including app and CLI turns. `since` filters a conversation boundary; archived chat files are not read. |
 | `get_member_queue` | `member_id`, `limit?` (≤200 items) | Read durable receipts, replies, failures and queue pause state. |
 | `wait_for_message` | `member_id`, `message_id`, `timeout_ms?` (default 20000, ≤ 600000) | Wait for `settled`, `failed`, `needs-you` or `timed-out`. A timeout or cancelled wait retains the message. Repeat the wait with the same receipt; do not resend it. |
@@ -149,6 +149,7 @@ operator connection.
 | `update_memory` | `memory_id`, `text`, `expected_text` | `PATCH /api/memory/:id`: corrects the wording; refused if it changed since it was read. |
 | `get_usage` | `member_id?` | `GET /api/harnesses/usage` and `/api/analytics`: plan limits, resets, and tokens per member over 30 days. |
 | `get_changes` | `member_id`, `thread_id?`, `folder?`, `file?` | `GET /api/git/changes`, or a reply thread's `/changes`: files and a diff up to 120,000 characters. Files that usually hold secrets are named, not shown. |
+| `attach_file` | `path`, or `name` with `text` or `content_base64` | `POST /api/attachments`. Returns `attachment_id` for `attachment_ids` of `message_member` and `assign_task`. |
 
 | `get_member_profile` | `member_id` | Read saved profile, revision, projects, skills, permissions and supported ability IDs. |
 | `get_member_computer_use` | `member_id` | Read an existing member's saved grant and OS readiness. Returns `enabled` and `requires_native_confirmation`; never grants access or requests OS permission. |

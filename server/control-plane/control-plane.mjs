@@ -110,6 +110,8 @@ function lastErrorLine(logs) {
 
 const id = (description) => ({ type: 'string', minLength: 1, maxLength: 200, description });
 
+const ATTACHMENT_IDS = { type: 'array', maxItems: 20, items: { type: 'string', minLength: 1, maxLength: 40 }, description: 'Files from attach_file.' };
+
 export const TOOLS = [
   {
     name: 'list_members',
@@ -232,7 +234,7 @@ export const TOOLS = [
   {
     name: 'assign_task',
     description: 'Give a member a task. It appears in their Tasks and is queued behind their current work; they report its outcome on the task. Use this for work to be done, message_member for conversation. Reuse request_id when retrying: the same task is never added twice. Wait with wait_for_reply (member_id and the returned message_id), or check later with get_task.',
-    inputSchema: { type: 'object', properties: { member_id: id('Member who does the work.'), title: { type: 'string', minLength: 1, maxLength: 160 }, detail: { type: 'string', maxLength: 2000, description: 'What done looks like, self-contained.' }, request_id: { type: 'string', minLength: 1, maxLength: 128 } }, required: ['member_id', 'title', 'request_id'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { member_id: id('Member who does the work.'), title: { type: 'string', minLength: 1, maxLength: 160 }, detail: { type: 'string', maxLength: 2000, description: 'What done looks like, self-contained.' }, request_id: { type: 'string', minLength: 1, maxLength: 128 }, attachment_ids: ATTACHMENT_IDS }, required: ['member_id', 'title', 'request_id'], additionalProperties: false },
   },
   {
     name: 'list_tasks',
@@ -252,7 +254,7 @@ export const TOOLS = [
   {
     name: 'message_member',
     description: 'Talk to a member: a direct message in their conversation, the same one the person sees in Squad. This is the usual way to ask a member something. Returns a durable message_id at once; messages run in order without interrupting current work, in the member\'s saved workspace unless you pass one. Does not resume a paused queue. Read the answer with wait_for_reply (member_id and message_id).',
-    inputSchema: { type: 'object', properties: { member_id: id('Recipient member id from list_members.'), text: { type: 'string', minLength: 1, maxLength: 20000 }, workspace: { type: 'string', minLength: 1, maxLength: 1000, description: 'Explicit project override; otherwise reuse the member workspace.' } }, required: ['member_id', 'text'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { member_id: id('Recipient member id from list_members.'), text: { type: 'string', minLength: 1, maxLength: 20000 }, workspace: { type: 'string', minLength: 1, maxLength: 1000, description: 'Explicit project override; otherwise reuse the member workspace.' }, attachment_ids: ATTACHMENT_IDS }, required: ['member_id', 'text'], additionalProperties: false },
   },
   {
     name: 'get_conversation',

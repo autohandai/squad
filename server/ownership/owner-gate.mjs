@@ -77,7 +77,7 @@ export async function readKeysFromStdin(input = process.stdin, { timeoutMs = 500
 // import, removing a cloud backup; those tools answer with the refusal.
 const ID = '[^/]+';
 const MCP_ALLOWED = [
-  ['POST', '/api/chat'], ['POST', '/api/runs'], ['POST', `/api/runs/${ID}/stop`],
+  ['POST', '/api/chat'], ['POST', '/api/runs'], ['POST', '/api/attachments'], ['POST', `/api/runs/${ID}/stop`],
   ['POST', `/api/goals/${ID}/(pause|resume|cancel)`],
   ['POST', `/api/queues/${ID}/items`], ['POST', `/api/members/${ID}/stop`],
   ['POST', '/api/channels'], ['PATCH', `/api/channels/${ID}`], ['DELETE', `/api/channels/${ID}`], ['POST', `/api/channels/${ID}/members`], ['PUT', '/api/channels/sync'],
