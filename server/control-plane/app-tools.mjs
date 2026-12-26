@@ -12,6 +12,8 @@ const enc = encodeURIComponent;
 const taskWait = (receipt) => (receipt.queueItemId ? { message_id: receipt.queueItemId, wait_with: { tool: 'wait_for_reply', arguments: { member_id: receipt.toId, message_id: receipt.queueItemId } } } : {});
 const stopWork = flag('The member already started: stop that work first. Without it the change is refused while they work.');
 
+/** The same as wait_for_reply (control-plane.mjs, which imports this file). */
+const DEFAULT_WAIT_MS = 45_000, MAX_WAIT_MS = 600_000;
 /** A plan limit this full is worth planning around. */
 const NEAR_LIMIT_PERCENT = 80;
 
@@ -47,6 +49,7 @@ export const APP_TOOLS = [
   tool('get_workflow_run', 'Read one workflow run: its status, each step\'s status and what it is waiting for.', { run_id: id('From run_workflow or list_workflows.') }, ['run_id']),
   tool('list_recipes', 'Saved recipes: reusable instructions the person or a member kept, and the member each is meant for.', { query: { type: 'string', maxLength: 200 } }),
   tool('run_recipe', 'Send a saved recipe to a member as a message, in their conversation. Uses the recipe\'s own member unless you name one. Read the answer with wait_for_reply.', { recipe_id: id('From list_recipes.'), member_id: id('Needed when the recipe names no member.'), details: text(4000, 'What is different this time, added below the recipe.') }, ['recipe_id']),
+  tool('wait_for_events', 'Hear when work finishes or something needs the person, instead of asking again and again. The first call, without cursor, returns a cursor at once. Pass it back: the call answers as soon as something happens, or with no events when the time is up. Always continue from the newest cursor. missed: true means Squad restarted or a lot happened; read list_tasks and list_pending_approvals once to catch up.', { cursor: text(60, 'From the last answer.'), member_id: id('Only this member.'), kinds: { type: 'array', maxItems: 2, items: { type: 'string', enum: ['finished', 'needs_you'] } }, timeout_ms: { type: 'integer', minimum: 1000, maximum: MAX_WAIT_MS, description: `Default ${DEFAULT_WAIT_MS}.` } }),
 ];
 
 export function createAppTools(bridge, tools) {
@@ -143,6 +146,19 @@ export function createAppTools(bridge, tools) {
       const to = member_id || recipe.member_id;
       if (!to) throw new Error(`${recipe.name} names no member. Pass member_id.`);
       return { recipe_id, name: recipe.name, ...await tools.message_member({ member_id: to, text: [recipe.instructions, details].filter(Boolean).join('\n\n') }) };
+    },
+    async wait_for_events({ cursor = '', member_id = '', kinds = [], timeout_ms = DEFAULT_WAIT_MS } = {}, { signal, progress = () => {} } = {}) {
+      const started = Date.now();
+      let since = cursor;
+      for (;;) {
+        const left = started + timeout_ms - Date.now();
+        const query = new URLSearchParams({ since, member: member_id, kinds: kinds.join(','), wait: String(since ? Math.max(0, Math.min(left, 20_000)) : 0) });
+        const found = await bridge.get(`/api/squad-events?${query}`, { signal, timeoutMs: 30_000 });
+        // Keep asking from where this wait began, so a filtered event moves nothing.
+        if (!since || found.events.length || found.missed || Date.now() - started >= timeout_ms) return { ...found, waited_ms: Date.now() - started };
+        since = found.cursor;
+        progress(Date.now() - started, timeout_ms, 'Nothing new yet');
+      }
     },
   };
   return own;

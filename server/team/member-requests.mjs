@@ -66,6 +66,7 @@ export function createMemberRequests({ stateDir, members, apply, assertCurrent =
       const nameOf = (id) => roster.find((member) => member.id === id)?.name || '';
       const item = { id: randomUUID(), memberId, memberName: nameOf(memberId) || memberId, workspace, toolName, args, beyond, digest, summary: requestSummary({ toolName, args, beyond }, nameOf).slice(0, 300), status: 'pending', createdAt: new Date(clock()).toISOString() };
       state.items.unshift(item);
+      emit('member.request.pending', { memberId, requestId: item.id, summary: item.summary });
       return shown(item);
     }),
 

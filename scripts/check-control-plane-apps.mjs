@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileToAttach } from '../server/control-plane/attach.mjs';
 import { createBridgeClient, createTools } from '../server/control-plane/runtime.mjs';
+import { createEventFeed } from '../server/routes/squad-events.route.mjs';
 import { prepareModelRoutingFixture } from './lib/model-routing-fixtures.mjs';
 import { startBridge, until } from './lib/reliability-browser.mjs';
 
@@ -114,6 +115,21 @@ try {
     const read = await tools.get_workflow_run({ run_id: started.run_id }); assert.equal(read.name, 'Release'); assert.equal(read.status, 'waiting_approval'); assert.equal(read.waiting_for_approval_of, 's1');
     assert.ok((await tools.list_pending_approvals()).pending.some((item) => item.kind === 'workflow' && item.summary === 'Continue Release: Publish it'), 'and the person is told');
     await refused(tools.run_workflow({ workflow_id: 'none' }), /not found/);
+  });
+  await check('events: told when work finishes or needs the person, once, from the last cursor', async () => {
+    const { cursor, events } = await tools.wait_for_events(); assert.deepEqual(events, [], 'nothing from before');
+    const begun = Date.now(), waiting = tools.wait_for_events({ cursor, member_id: ana, kinds: ['finished'], timeout_ms: 20_000 });
+    const sent = await tools.message_member({ member_id: ana, text: 'Say hello' });
+    const told = await waiting;
+    assert.ok(told.events.some((row) => row.what === 'message' && row.message_id === sent.message_id && row.member_id === ana), JSON.stringify(told));
+    assert.ok(Date.now() - begun < 15_000); assert.equal(told.events.length, 1, `one event for one reply: ${JSON.stringify(told.events)}`);
+    const quiet = await tools.wait_for_events({ cursor: told.cursor, kinds: ['needs_you'], timeout_ms: 1000 }); assert.deepEqual(quiet.events, []); assert.ok(quiet.waited_ms >= 900);
+    assert.equal((await tools.wait_for_events({ cursor: 'another.4', timeout_ms: 1000 })).missed, true, 'a cursor from before a restart says so');
+    const feed = createEventFeed({ boot: 'b' }); const at = feed.cursor();
+    for (const event of [{ name: 'vault.request.pending', type: 'secret', requestId: 'v', title: 'OPENAI_KEY', memberId: 'm' }, { name: 'run.finished', runId: 'q', quiet: true }, { name: 'member.request.pending', requestId: 'r', summary: 'Set model', memberId: 'm' }]) feed.note(event);
+    assert.deepEqual(feed.read({ since: at }).events.map((row) => [row.kind, row.what, row.summary]), [['needs_you', 'secret', 'A secret is needed'], ['needs_you', 'change', 'Set model']]);
+    for (let index = 0; index < 600; index += 1) feed.note({ name: 'goal.finished', goal: { id: String(index), status: 'completed' } });
+    assert.equal(feed.read({ since: at }).missed, true, 'more than is kept is announced');
   });
   // MORE
 } finally { await bridge.close(); }

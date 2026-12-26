@@ -67,7 +67,7 @@ the bridge did not answer.
 
 ## Tools
 
-The operator server has 97 tools. Which one to use (ADR-0356):
+The operator server has 98 tools. Which one to use (ADR-0356):
 
 | You want to | Use | Then |
 | --- | --- | --- |
@@ -155,6 +155,7 @@ operator connection.
 | `get_workflow_run` | `run_id` | `GET /api/workflows/runs/:runId`. |
 | `list_recipes` | `query?` | `GET /api/recipes`: saved recipes. Built-in starters are part of the window and not listed. |
 | `run_recipe` | `recipe_id`, `member_id?`, `details?` | Sends the recipe with `message_member`. |
+| `wait_for_events` | `cursor?`, `member_id?`, `kinds?`, `timeout_ms?` | `GET /api/squad-events`: finished work and what needs the person since a cursor, held until something happens. |
 
 | `get_member_profile` | `member_id` | Read saved profile, revision, projects, skills, permissions and supported ability IDs. |
 | `get_member_computer_use` | `member_id` | Read an existing member's saved grant and OS readiness. Returns `enabled` and `requires_native_confirmation`; never grants access or requests OS permission. |

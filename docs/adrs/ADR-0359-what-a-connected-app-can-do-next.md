@@ -73,6 +73,17 @@ still waits for the person. Request steps show their method but not their
 address or headers, which often carry a token. Recipes are the saved ones; the
 built-in starters live in the window and their fields mean nothing outside it.
 
+### Hear about events
+
+`wait_for_events` holds one call until work finishes or something needs the
+person, then returns with a cursor to continue from. A held call was chosen
+over a push because it works in every MCP client; most ignore notifications
+they didn't ask for. Clients that support resource subscriptions get a push as
+well (below). The feed keeps the last 500 events in memory. After a restart,
+or when more happened, it answers `missed: true` instead of pretending nothing
+was lost. A chat reply reached the feed twice, as its queue entry and as its
+run; the run is dropped. A secret request says only that one is needed.
+
 ## Consequences
 
 - Files a member changed before being stopped stay changed.
@@ -87,3 +98,5 @@ built-in starters live in the window and their fields mean nothing outside it.
   connections don't have it.
 - A workflow set to run from the window starts its steps only while Squad is
   open. The answer says so.
+- Events are not stored on disk. An app that was away catches up with
+  `list_tasks` and `list_pending_approvals`.
