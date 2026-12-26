@@ -1,4 +1,4 @@
-import {chmod,mkdir,writeFile} from 'node:fs/promises';
+import {chmod,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 export async function prepareModelRoutingFixture(directory){
@@ -36,6 +36,15 @@ export async function prepareModelRoutingFixture(directory){
     if(args[0]==='auth'){console.log(JSON.stringify({loggedIn:true,authMethod:'claude.ai',email:'fixture@example.test'}));process.exit();}
     require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const p=JSON.parse(line);log({kind:p.type,subtype:p.request?.subtype});if(p.type==='control_request')console.log(JSON.stringify({type:'control_response',response:{subtype:'success',request_id:p.request_id,response:{models:[{value:'claude-fixture',displayName:'Claude Fixture',description:'Fixture model'}],commands:[],agents:[],account:{}}}}));});`);
   await executable('acp-fixture',`const fs=require('node:fs');const log=row=>fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({engine:'acp',...row})+'\\n');let model='acp-default';require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const p=JSON.parse(line);log({method:p.method,params:p.params});if(p.id===undefined)return;let result={};if(p.method==='initialize')result={protocolVersion:1,agentCapabilities:{loadSession:true}};if(p.method==='session/new'||p.method==='session/load')result={sessionId:'acp-fixture-session',models:{currentModelId:model,availableModels:[{modelId:'acp-default',name:'ACP Default'},{modelId:'acp-second',name:'ACP Second'}]}};if(p.method==='session/set_model')model=p.params.modelId;if(p.method==='session/prompt'){console.log(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:p.params.sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'ACP fixture used '+model}}}}));result={stopReason:'end_turn'};}console.log(JSON.stringify({jsonrpc:'2.0',id:p.id,result}));});`);
+  // ACP engines whose models can't be listed (ADR-0355): one signed out, one
+  // too old to know the flag, and one that really has nothing to choose.
+  await executable('acp-signed-out',`require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const p=JSON.parse(line);if(p.id===undefined)return;console.log(JSON.stringify({jsonrpc:'2.0',id:p.id,...(p.method==='initialize'?{result:{protocolVersion:1,agentCapabilities:{}}}:{error:{code:-32000,message:'Authentication required: Please run "auggie login"'}})}));});`);
+  await executable('acp-too-old',`console.error('Error: unknown flag: --acp');process.exit(1);`);
+  await executable('acp-no-models',`require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const p=JSON.parse(line);if(p.id===undefined)return;console.log(JSON.stringify({jsonrpc:'2.0',id:p.id,result:p.method==='initialize'?{protocolVersion:1,agentCapabilities:{}}:{sessionId:'plain'}}));});`);
+  await mkdir(join(directory,'squad','acp'),{recursive:true});
+  const bundled=JSON.parse(await readFile(new URL('../../server/acp/bundled-registry.json',import.meta.url),'utf8'));
+  const extra=[['auggie','Auggie CLI'],['cline','Cline']].map(([id,name])=>({id,name,version:'1.0.0',distribution:{npx:{package:id,args:['--acp']}}}));
+  await writeFile(join(directory,'squad','acp','registry.json'),JSON.stringify({fetchedAt:new Date().toISOString(),registry:{...bundled,agents:[...bundled.agents.filter(agent=>!extra.some(row=>row.id===agent.id)),...extra]}}));
   const entry=join(directory,'routing-sdk.mjs');
   await writeFile(entry,`import{readFileSync,appendFileSync,existsSync}from'node:fs';export class AutohandSDK{
     constructor(options){this.options=options;}

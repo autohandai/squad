@@ -16,11 +16,15 @@ list to the section for that version.
 - **OpenTelemetry for every agent.** In **Settings → OpenTelemetry**, send what your members do to Grafana, Datadog, Honeycomb or any other collector. Each turn is a trace with its tool calls, how long they took, tokens and errors, whichever engine ran it. It is off until you turn it on, and message text is only sent if you choose to include it.
 - Start an automation from **GitHub** or **Slack**. Choose the events, such as a new issue, a failed workflow or a mention of your Slack app, and optionally a phrase they must contain. Squad checks that each call really came from GitHub or Slack.
 - Turn on **Reachable from the internet** to give a webhook a public URL without running a tunnel. Calls that arrive while your computer sleeps wait up to 7 days.
+- **Connected apps can do more with your squad.** From Claude, Cursor or another MCP client you can now change the engine, model and effort a member runs on, give a member a task and follow it, and see what is waiting for your approval. Approving still happens only in Squad.
+- **Requested changes wait in Inbox.** When a member asks to change your squad and you don't answer within 15 seconds, or it happens while you're away, the request now waits in **Inbox** for 7 days. Before, it was dropped.
 - **Teach a task** by doing it once. Choose it in a chat's launch options, do the work in the browser window Squad opens, check the steps and save. The member gets a new skill it can use when you ask or on a schedule. Sign-ins, passwords and card numbers are not recorded. Needs Chrome, Edge, Brave or Chromium.
 - **Rewind** a chat to before any of your messages. Your words go back in the box to change and the member forgets the rest. The whole chat stays in **History**, and **Undo** brings it back. For small folders outside Git, you can also put back the files those replies changed.
 
 ### Fixed
 
+- The models of a member's fallbacks can be changed again from the **Runs with** menu. The list used to open below the edge of the window. When an agent's models can't be read, the menu says why, such as that you need to sign in, and still takes a model ID you type.
+- Waiting for a member from a connected app no longer runs into the app's own time limit, and long lists come back short enough to read.
 - Hiding or muting a channel in one window, or through a member, now always shows in your other windows. It could be missed while a window was opening or reconnecting, until you reloaded it.
 - Squad starts again on a Mac with its usual settings. In 0.1.28 its web service could be sent to a port Squad already used, so the window never became ready or nothing could be saved.
 - After an update on a Mac, Squad opens with your own squad again, not an empty setup screen. If 0.1.28 or earlier left you on that screen, this version finds your agents, channels and chats where they were.

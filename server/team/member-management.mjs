@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { createManagementTools, MANAGED_MANAGEMENT_NAMES } from '../control-plane/management.mjs';
+import { toolAnnotations } from '../control-plane/tool-safety.mjs';
 import { MEMBER_LEVELS, managesTeam, memberLevel, teamToolPolicy, usesConnectors } from '../../src/lib/permission-policy.js';
 
 const refused = message => Object.assign(new Error(message), { status: 403 });
@@ -16,8 +17,10 @@ export function grantsBeyond(own = {}, args = {}) {
 
 // Both MCP surfaces use the same operator routes. This adapter adds the
 // executing member's current policy and bounded, operation-specific consent.
-export function createSquadManagement({ actions, request, askPerson, timeoutMs = 24_000 }) {
-  return async (toolName, input, session, assertCurrent) => {
+export function createSquadManagement({ actions, request, askPerson, keepRequest = null, timeoutMs = 24_000 }) {
+  // `allowed` is what the person said yes to in Inbox (ADR-0357): it stands in
+  // for the live question and for nothing else.
+  return async (toolName, input, session, assertCurrent, { allowed = null } = {}) => {
     const signal = AbortSignal.timeout(timeoutMs);
     const name = toolName.replace(/^squad_/, '');
     if (!MANAGED_MANAGEMENT_NAMES.includes(name)) throw refused('Unsupported Squad-management tool.');
@@ -38,12 +41,26 @@ export function createSquadManagement({ actions, request, askPerson, timeoutMs =
     // A member never grants more than it has itself without the person's
     // say-so (ADR-0317): a higher level, Manage the team, or connectors.
     const beyondOwn = name === 'set_member_permissions' ? grantsBeyond(initial.agent.permissions || {}, args) : '';
-    if (initial.policy !== 'allow' || beyondOwn) {
+    if (allowed) {
+      if (beyondOwn !== allowed.beyond) throw refused(`This would now grant ${beyondOwn || 'something else'}. The member has to ask again.`);
+      approved = true;
+    } else if (initial.policy !== 'allow' || beyondOwn) {
       if (!askPerson) throw refused(beyondOwn ? `Only the person can grant ${beyondOwn}; you do not have it yourself.` : 'This operation needs the person’s confirmation in Squad or an Allow tool setting.');
-      const response = await askPerson({ runId: session.runId, memberId: session.memberId,
+      let response;
+      try { response = await askPerson({ runId: session.runId, memberId: session.memberId,
         question: `${initial.agent.name} requests ${toolName}${beyondOwn ? ` (grants ${beyondOwn}, more than ${initial.agent.name} has)` : ''}:\n${JSON.stringify(args).slice(0, 1750)}`,
         options: ['Allow once', 'Deny'], waitMs: 15_000 });
+      } catch (error) {
+        // Nobody is watching this reply (409): a routine, a queued message.
+        if (error?.status !== 409) throw error;
+        response = { status: 'unwatched' };
+      }
       if (response?.status === 'answered' && response.answer !== 'Allow once') throw refused('Not applied: the person denied this operation.');
+      if (response?.status !== 'answered' && keepRequest && !toolAnnotations(toolName).readOnlyHint) {
+        assertCurrent();
+        const kept = await keepRequest({ memberId: session.memberId, workspace: session.workspace, toolName, args: structuredClone(input), beyond: beyondOwn });
+        return { status: 'waiting_for_person', request_id: kept.id, message: 'Not applied yet. The request now waits in the person\'s Inbox for up to seven days and is applied when they allow it. Do not repeat it or claim it is done; say in your reply what is waiting. squad_requests shows the answer.' };
+      }
       if (response?.status !== 'answered') throw refused('Not applied: the person did not answer in time. Ask them in your reply, or ask them to turn on Manage the team for you.');
       approved = true;
     }

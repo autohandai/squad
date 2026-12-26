@@ -12,6 +12,8 @@ import { BackupSettings } from "@/components/settings/BackupSettings";
 import React, { Fragment, Suspense, createContext, lazy, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { TeammateReview, TeammateSuggestionSetting } from "@/components/members/TeammateSuggestions";
 import { useTeammateSuggestions } from "@/lib/use-teammate-suggestions";
+import { MemberRequestReview } from "@/components/members/MemberRequestReview";
+import { useMemberRequests } from "@/lib/use-member-requests";
 import { useProjectObserver } from "@/lib/use-project-observer";
 import { onDesktopMenu } from "@/lib/desktop-menu";
 import { isSystemResetPending, pendingSystemReset, allowsPendingResetRequest } from "@/lib/system-reset";
@@ -6518,6 +6520,12 @@ function App({ initialData }) {
     bridgeAnswered && !runtime?.bridgeUnavailable && runtime?.account?.signedIn === true && route.split("?")[0] !== "/quick-chat");
   const { rows: inboxTeammates, refresh: reloadSuggestions } = teammateSuggestions;
   const [reviewTeammate, setReviewTeammate] = useState(null);
+  const memberRequests = useMemberRequests(api,
+    bridgeAnswered && !runtime?.bridgeUnavailable && runtime?.account?.signedIn === true && route.split("?")[0] !== "/quick-chat");
+  const { rows: inboxChanges, refresh: reloadMemberRequests } = memberRequests;
+  // The open request itself, so it stays up to show a refusal after the list
+  // it came from has moved on.
+  const [reviewChange, setReviewChange] = useState(null);
   const selectedSuggestion = inboxTeammates.find(item => item.id === reviewTeammate);
 
   // One owned stream per window leaves HTTP/1 connection slots for saves and
@@ -6535,9 +6543,10 @@ function App({ initialData }) {
     };
     source.addEventListener("channels.changed",onChanged);
     source.addEventListener("teammate.suggestions.changed", reloadSuggestions);
+    source.addEventListener("member.requests.changed", () => void reloadMemberRequests());
     let opened = false;
     source.addEventListener("open", () => {
-      if (opened) void reloadSuggestions();
+      if (opened) { void reloadSuggestions(); void reloadMemberRequests(); }
       opened = true;
     });
     source.addEventListener("notifications.settings.changed", () => void loadNotificationSettings().catch(() => {}));
@@ -6556,7 +6565,7 @@ function App({ initialData }) {
     source.addEventListener("error", () => setPulseLive(false));
     source.addEventListener("state.changed", () => wakePolls("changed"));
     return () => { setPulseLive(false); source.close(); };
-  }, [relayConfig.enabled, reloadChannelsFromBridge, refreshRelayStatus,vaultRequests.reload, loadNotificationSettings, reloadSuggestions]);
+  }, [relayConfig.enabled, reloadChannelsFromBridge, refreshRelayStatus,vaultRequests.reload, loadNotificationSettings, reloadSuggestions, reloadMemberRequests]);
 
   const relayWorkspaces = useMemo(
     () => buildWorkspaceList({ relayConfig, relayStatus, hostName: runtime?.hostName, copy: localeCopy }),
@@ -7249,8 +7258,8 @@ function App({ initialData }) {
   // (ADR-0121). Work that stopped has its own count on the page; a failed
   // reply is already an unread reply, so counting it again doubled it.
   const inboxAttention = useMemo(
-    () => ({ replies: inboxReplies, unreadChannels: inboxUnreadChannels, handoffs: inboxHandoffs, approvals: inboxApprovals, memoryProposals: inboxMemory, vaultRequests: inboxVault, folderRequests: inboxFolders, channelProposals: inboxChannelProposals, routineProposals: inboxRoutines, teammateProposals: inboxTeammates }),
-    [inboxReplies, inboxUnreadChannels, inboxHandoffs, inboxApprovals, inboxMemory, inboxVault, inboxFolders, inboxChannelProposals, inboxRoutines, inboxTeammates]
+    () => ({ replies: inboxReplies, memberRequests: inboxChanges, unreadChannels: inboxUnreadChannels, handoffs: inboxHandoffs, approvals: inboxApprovals, memoryProposals: inboxMemory, vaultRequests: inboxVault, folderRequests: inboxFolders, channelProposals: inboxChannelProposals, routineProposals: inboxRoutines, teammateProposals: inboxTeammates }),
+    [inboxReplies, inboxUnreadChannels, inboxHandoffs, inboxApprovals, inboxMemory, inboxVault, inboxFolders, inboxChannelProposals, inboxRoutines, inboxTeammates, inboxChanges]
   );
   const inboxCount = workAttentionCount(inboxAttention) + (sidebarCounts.permissionWarnings || 0);
   const markChannelsRead = useCallback((ids) => {
@@ -10713,6 +10722,9 @@ function App({ initialData }) {
     <PresenceContext.Provider value={presenceContextValue}>
     <RemoteMembersContext.Provider value={remoteMembersContextValue}>
     <TooltipProvider>
+      {reviewChange && (
+        <MemberRequestReview key={reviewChange.id} request={reviewChange} members={agents} onDecide={memberRequests.decide} onClose={() => setReviewChange(null)} />
+      )}
       {selectedSuggestion && (
         <TeammateReview
           key={selectedSuggestion.id}
@@ -11068,6 +11080,7 @@ function App({ initialData }) {
                 attentionCount={inboxCount}
                 attentionNavigate={{
                   teammate: item => setReviewTeammate(item.id),
+                  change: item => setReviewChange(item),
                   channel: (channelId) => navigate(channelsPath(channelId)),
                   member: (agentId) => navigate(memberChatPath(agentId)),
                   task: (item) => navigate(missionControlPath({ task: item.task?.id })),
@@ -16282,7 +16295,7 @@ function Conversation({
                     <ChevronDown className="size-3 shrink-0 opacity-70" aria-hidden="true" />
                   </button>
                 </PopoverTrigger>
-                <PopoverContent align="start" sideOffset={8} collisionPadding={16} className="max-h-[min(80vh,42rem)] w-[min(28rem,calc(100vw-2rem))] overflow-y-auto p-3">
+                <PopoverContent align="start" sideOffset={8} collisionPadding={16} className="max-h-[min(80vh,42rem)] w-[min(28rem,calc(100vw-2rem))] overflow-y-auto p-4">
                   <MemberEngineQuick
                     agent={agent}
                     api={api}
@@ -16296,8 +16309,8 @@ function Conversation({
                     onOpenPermissions={() => navigate(memberProfilePath(agent.id, "permissions"))}
                   />
                   <MemberFallbacks compact agent={agent} api={api} providerSettings={providerSettings} updateAgent={updateAgent} onChanged={answering.reload} />
-                  <KeepWorkingSwitch api={api} memberId={agent.id} memberName={agent.name} copy={copy} className="mt-3 border-t border-border/70 pt-3" />
-                  <div className="mt-3 flex items-center justify-end gap-2">
+                  <KeepWorkingSwitch api={api} memberId={agent.id} memberName={agent.name} copy={copy} className="mt-4 border-t border-border/70 pt-4" />
+                  <div className="mt-2 flex items-center justify-end gap-2">
                     <Button type="button" variant="ghost" size="sm" onClick={() => navigate(memberProfilePath(agent.id, "harness"))}>
                       Details
                     </Button>

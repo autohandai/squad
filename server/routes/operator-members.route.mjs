@@ -150,9 +150,10 @@ export async function runtimeChoice(ctx, agent, input) {
   if (model.length > 200 || effort.length > 20) throw fail('Choose a model and effort from the lists.');
   let models = [];
   if (model) {
-    if (!harnessTakesModel(id)) throw fail(`${harnessLabel(id)} chooses its own model.`);
+    // An ACP agent takes a model when it lists some (ADR-0355).
     const listed = await ctx.modelCatalog.get({ id, account: normalizeHarnessId(agent.harness?.id) === id ? agent.harness?.account : '', workspace: agent.workspace || undefined }).catch(() => null);
     models = Array.isArray(listed?.models) ? listed.models : [];
+    if (!harnessTakesModel(id) && !models.length) throw fail(listed?.unlisted ? `${harnessLabel(id)} couldn't list its models. ${listed.reason || listed.detail || ''}`.trim() : `${harnessLabel(id)} chooses its own model.`);
     if (!models.some(row => row.id === model)) throw fail(models.length ? `${harnessLabel(id)} doesn't offer ${model} on this computer. Choose one of its models.` : `${harnessLabel(id)} hasn't reported its models on this computer; keep its default model.`);
   }
   if (effort) {

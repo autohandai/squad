@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AcpConnection, PROTOCOL_VERSION } from '../acp/client.mjs';
-import { detectHarness, isAcpHarness, normalizeHarnessAssignment } from './registry.mjs';
+import { detectHarness, normalizeHarnessAssignment } from './registry.mjs';
+import { signInCommandFor } from '../acp/registry.mjs';
 import { guiSafeEnv } from './discovery.mjs';
 
 const TTL = 2 * 60_000;
@@ -26,7 +27,9 @@ export async function probeRpcModels(readiness, { cwd, acp = false, timeoutMs = 
     cwd, env: guiSafeEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(readiness.executablePath),
   });
-  child.stderr.on('data', () => {});
+  // Why it stopped, when it says so only here ("unknown flag: --acp").
+  let stderr = '';
+  child.stderr.on('data', chunk => { if (stderr.length < 4000) stderr += chunk; });
   child.stdin.on('error', () => {});
   const connection = new AcpConnection(child);
   child.on('error', error => connection.close(error));
@@ -40,7 +43,7 @@ export async function probeRpcModels(readiness, { cwd, acp = false, timeoutMs = 
       const session = await request('session/new', { cwd, mcpServers: [] });
       const option = session.configOptions?.find(item => item.category === 'model' || item.id === 'model');
       const choices = option?.options?.flatMap(item => item.options || [item]) || [];
-      return { models: modelRows(session.models?.availableModels || choices), defaultModel: String(session.models?.currentModelId || option?.currentValue || ''), modelSelection: Boolean(session.models?.availableModels?.length || choices.length) };
+      return { models: modelRows(session.models?.availableModels?.length ? session.models.availableModels : choices), defaultModel: String(session.models?.currentModelId || option?.currentValue || ''), modelSelection: Boolean(session.models?.availableModels?.length || choices.length) };
     }
     await request('initialize', { clientInfo: { name: 'autohand_squad_models', title: 'Squad model discovery', version: '1' }, capabilities: {} });
     connection.send({ jsonrpc: '2.0', method: 'initialized', params: {} });
@@ -53,6 +56,8 @@ export async function probeRpcModels(readiness, { cwd, acp = false, timeoutMs = 
       cursor = result.nextCursor;
     }
     return { models: modelRows(rows), defaultModel: String(rows.find(row => row.isDefault)?.model || rows.find(row => row.isDefault)?.id || '') };
+  } catch (error) {
+    throw Object.assign(error, { stderr });
   } finally {
     signal?.removeEventListener('abort', abort);
     connection.close(new Error('Model discovery finished.'));
@@ -87,6 +92,22 @@ export async function probeClaudeModels(readiness, { cwd, timeoutMs = PROBE_MS, 
   }
 }
 
+/**
+ * One short sentence for why an engine's models could not be listed, with
+ * the next step when there is one. The raw error stays in `detail`.
+ */
+export function modelListReason(error, { id = '', label = 'This engine' } = {}) {
+  const message = String(error?.message || error || '');
+  const said = `${message}\n${error?.stderr || ''}`;
+  // The engine's own words name the command when Squad doesn't know it ("Please run `auggie login`").
+  const command = signInCommandFor(id.replace(/^acp:/, '')) || said.match(/run\s+[`'"]([a-z0-9][\w ./-]{1,60})[`'"]/i)?.[1] || '';
+  if (/auth|sign.?in|log.?in|unauthori[sz]ed|credential/i.test(message)) return command ? `Sign in with \`${command}\` in a terminal to see its models.` : 'Sign in to this engine to see its models.';
+  if (/(unknown|unrecogni[sz]ed|unexpected|invalid)\s+(flag|option|argument|command)/i.test(said)) return `Squad can't start the installed ${label}. Try updating it.`;
+  if (/timed? ?out|did not (answer|respond)/i.test(message)) return `${label} took too long to list its models.`;
+  if (/closed its output|exited|ENOENT|EACCES|spawn/i.test(message)) return `${label} stopped before it could list its models.`;
+  return `Couldn't list ${label}'s models.`;
+}
+
 export function createModelCatalog({ autohandHomeDir, readProviderSettings, contextFor, defaultWorkspace }) {
   const cache = new Map();
   const pending = new Map();
@@ -106,18 +127,18 @@ export function createModelCatalog({ autohandHomeDir, readProviderSettings, cont
     }
     const context = contextFor(assignment.id, assignment.account);
     const readiness = await detectHarness(assignment.id, { explicitPath: assignment.executablePath, refresh: input.refresh, context });
-    if (readiness.status !== 'ready') return { harness: assignment.id, models: modelRows(readiness.models), defaultModel: readiness.defaults?.model || '', source: 'unavailable', detail: readiness.detail, modelSelection: !isAcpHarness(assignment) };
+    if (readiness.status !== 'ready') return { harness: assignment.id, models: modelRows(readiness.models), defaultModel: readiness.defaults?.model || '', source: 'unavailable', detail: readiness.detail, unlisted: true, modelSelection: true };
     let discovered;
     try {
       if (assignment.id === 'codex') discovered = await probeRpcModels(readiness, { cwd, signal, env: context.env });
       else if (assignment.id === 'claude') discovered = await probeClaudeModels(readiness, { cwd, signal, env: context.env });
-      else if (readiness.fetchOnUse && !readiness.installed) return { harness: assignment.id, models: [], source: 'unavailable', detail: 'Start this engine once to prepare it before loading its models.', modelSelection: false };
+      else if (readiness.fetchOnUse && !readiness.installed) return { harness: assignment.id, models: [], source: 'unavailable', detail: 'Start this engine once to prepare it before loading its models.', reason: 'Its models appear after its first use.', unlisted: true, modelSelection: true };
       else discovered = await probeRpcModels(readiness, { cwd, acp: true, signal });
       return { harness: assignment.id, ...discovered, defaultModel: discovered.defaultModel || readiness.defaults?.model || '', source: 'engine', modelSelection: discovered.modelSelection !== false };
     } catch (error) {
       if (signal?.aborted) throw error;
       const previous = cache.get(input.key)?.data;
-      return { harness: assignment.id, models: previous?.models || modelRows(readiness.models), defaultModel: previous?.defaultModel || readiness.defaults?.model || '', modelSelection: previous?.modelSelection ?? !isAcpHarness(assignment), source: previous ? 'cached' : 'cli-settings', stale: true, detail: `Could not refresh models: ${error.message}` };
+      return { harness: assignment.id, models: previous?.models || modelRows(readiness.models), defaultModel: previous?.defaultModel || readiness.defaults?.model || '', modelSelection: previous?.modelSelection ?? true, unlisted: !previous, source: previous ? 'cached' : 'cli-settings', stale: true, reason: modelListReason(error, { id: assignment.id, label: readiness.label || 'This engine' }), detail: `Could not refresh models: ${error.message}` };
     }
   }
   return {

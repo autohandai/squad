@@ -62,6 +62,7 @@ import { GoalManager } from "./server/goal-manager.mjs";
 import { contextUsageFromUsage } from "./server/queues/context-gauge.mjs";
 import { privateLaunch } from "./server/queues/store.mjs";
 import { createTeammateSuggestions } from "./server/team/teammate-suggestions.mjs";
+import { createMemberRequests } from "./server/team/member-requests.mjs";
 import { teamToolPolicy } from "./src/lib/permission-policy.js";
 import { ProjectObserver } from "./server/project-observer.mjs";
 import { createProjectObserverReview } from "./server/project-observer-review.mjs";
@@ -668,6 +669,23 @@ const teammateSuggestions = createTeammateSuggestions({
   stateDir: squadStateDir, runs, members: teamMembers, assertCurrent: assertOwnerExecution, emit: emitBridgeEvent,
   onError: () => logEvent(SEVERITY.WARN, "Could not check for repeated work.", { "event.name": "teammate.suggestions.error" }),
 });
+// What members ask to change waits in Inbox when nobody answers at once (ADR-0357).
+const memberRequests = createMemberRequests({
+  stateDir: squadStateDir, members: teamMembers, assertCurrent: assertOwnerExecution, emit: emitBridgeEvent,
+  apply: ({ memberId, workspace, toolName, args, beyond }) => manageMembers(toolName, args, { memberId, runId: "", workspace }, assertOwnerExecution, { allowed: { beyond } }),
+});
+const manageMembers = createSquadManagement({
+  actions: () => agentChannelActions,
+  askPerson: ({ memberId, ...input }) => personQuestions.ask({ ...input, agentId: memberId }),
+  keepRequest: (input) => memberRequests.add(input),
+  request: async (path, method, value, { signal } = {}) => {
+    const response = await ownedBrokerRequest(path, { method, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)].filter(Boolean)),
+      headers: { "content-type": "application/json" }, ...(value === undefined ? {} : { body: JSON.stringify(value) }) });
+    const envelope = await response.json();
+    if (!response.ok || !envelope.success) throw Object.assign(new Error(envelope.error || "Member operation failed."), { status: response.status });
+    return envelope.data;
+  },
+});
 const team = createTeamService({
   suggestTeammate: async (args, session, assertSession) => {
     const policy = async () => {
@@ -680,10 +698,12 @@ const team = createTeamService({
     if (permission === "ask") {
       if (!(await teammateSuggestions.snapshot()).enabled) throw new Error("Teammate suggestions are off in Self-improvement.");
       assertSession();
+      // No answer, or nobody watching, is not a no: the suggestion itself is
+      // an Inbox draft the person reviews (ADR-0357). A Deny is.
       const answer = await personQuestions.ask({ runId: session.runId, agentId: session.memberId,
         question: `Suggest a ${args.role} in Inbox for you to review? No member will be created.`,
-        options: ["Allow once", "Deny"], waitMs: 15_000 });
-      if (answer?.status !== "answered" || answer.answer !== "Allow once") throw new Error("The person did not approve this suggestion.");
+        options: ["Allow once", "Deny"], waitMs: 15_000 }).catch((error) => { if (error?.status !== 409) throw error; return null; });
+      if (answer?.status === "answered" && answer.answer !== "Allow once") throw new Error("The person did not approve this suggestion.");
       permission = await policy();
     }
     if (permission === "block") throw new Error("Teammate suggestions are blocked for this member.");
@@ -707,17 +727,8 @@ const team = createTeamService({
     return envelope.data;
   },
   emailPolicyFor: async (memberId) => (await agentChannelActions.memberAccess(memberId).catch(() => null))?.agent?.emailPolicy,
-  manageMembers: createSquadManagement({
-    actions: () => agentChannelActions,
-    askPerson: ({ memberId, ...input }) => personQuestions.ask({ ...input, agentId: memberId }),
-    request: async (path, method, value, { signal } = {}) => {
-      const response = await ownedBrokerRequest(path, { method, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)].filter(Boolean)),
-        headers: { 'content-type': 'application/json' }, ...(value === undefined ? {} : { body: JSON.stringify(value) }) });
-      const envelope = await response.json();
-      if (!response.ok || !envelope.success) throw Object.assign(new Error(envelope.error || 'Member operation failed.'), { status: response.status });
-      return envelope.data;
-    },
-  }),
+  manageMembers,
+  memberRequests: (memberId) => memberRequests.list({ memberId, all: true }),
   isBusy: (memberId) => isMemberBusy(memberId),
   deliver: deliverTeamMessage,
   runAction: runTeamAction,
@@ -9256,6 +9267,7 @@ function routeContext() {
     goals,
     projectObserver,
     teammateSuggestions,
+    memberRequests,
     availability: memberAvailability,
     executeTurn: executeBridgeTurn,
     prepareMemberTask: async memberId => {

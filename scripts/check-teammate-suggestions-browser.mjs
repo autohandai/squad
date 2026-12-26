@@ -22,11 +22,12 @@ const bridge = await startBridge({
         }
         async *streamPrompt() {
           if (existsSync(trigger)) {
+            const other = readFileSync(trigger, 'utf8');
             const args = { role:'Localization editor', name:'Sol', description:'Review translated product labels.', reason:'Each launch needs a second pass over translations.' };
             const { AUTOHAND_SQUAD_TEAM_URL, AUTOHAND_SQUAD_TEAM_TOKEN } = this.team.env;
             const response = await fetch(AUTOHAND_SQUAD_TEAM_URL, {
               method:'POST', headers:{'content-type':'application/json','x-squad-team-token':AUTOHAND_SQUAD_TEAM_TOKEN},
-              body:JSON.stringify({jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'squad_suggest_teammate',arguments:args}}),
+              body:JSON.stringify({jsonrpc:'2.0',id:7,method:'tools/call',params:other ? JSON.parse(other) : {name:'squad_suggest_teammate',arguments:args}}),
             });
             writeFileSync(trigger + '.result', await response.text());
           }
@@ -121,12 +122,46 @@ try {
   await wait("document.body.innerText.includes('No suggestions waiting.') && !document.querySelector('#suggest-teammates').disabled", 'check now');
   await click('#suggest-teammates');
   await until(async () => !(await snapshot()).enabled, 'switched off');
+  // A change the member may not make alone (ADR-0357): nobody is watching this
+  // reply, so it waits in Inbox, and the person's Allow there makes it.
+  const askRoom = async (name) => {
+    await writeFile(join(bridge.directory, 'suggest'), JSON.stringify({ name: 'squad_create_group_chat', arguments: { name, member_ids: [chief.id, created.id], request_id: name } }));
+    await complete('change-' + name, 'Open a group chat for ' + name + '.');
+    return JSON.parse(await readFile(join(bridge.directory, 'suggest.result'), 'utf8')).data?.structuredContent;
+  };
+  const settledProfile = (await bridge.api('/api/control-plane/members/' + chief.id)).data;
+  const limited = await bridge.api('/api/control-plane/members/' + chief.id, 'PATCH', { permissions: { level: 'ask_first', manage_team: false }, expectedRevision: settledProfile.revision });
+  assert.equal(limited.success, true, JSON.stringify(limited));
+  await browser.navigate(bridge.origin + '/work?view=needs-you');
+  const rooms = async () => (await bridge.api('/api/group-chats')).data;
+  const asked = await askRoom('Launch notes');
+  assert.equal(asked?.status, 'waiting_for_person', JSON.stringify(asked));
+  await wait("document.querySelector('[data-decision-kind=change]')?.textContent.includes('Create group chat: Launch notes')", 'the request appears in the open Inbox');
+  await shot('change-inbox');
+  assert.ok(!JSON.stringify(await rooms()).includes('Launch notes'), 'nothing is made before the answer');
+  await click('[data-decision-kind=change]');
+  await wait("document.querySelector('[data-testid=member-request]')?.innerText.includes('Toni, Rosa')", 'the review names the members');
+  await shot('change-review');
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 730, deviceScaleFactor: 1, mobile: true });
+  await wait("(d => d.scrollWidth <= d.clientWidth + 1)(document.querySelector('[role=dialog]'))", 'narrow request fits');
+  await shot('change-narrow');
+  await browser.send('Emulation.clearDeviceMetricsOverride');
+  await browser.evaluate("[...document.querySelectorAll('[role=dialog] button')].find(button => button.textContent === 'Allow once').click()");
+  await until(async () => JSON.stringify(await rooms()).includes('Launch notes'), 'Allow makes the group chat');
+  await wait("!document.querySelector('[role=dialog]') && !document.querySelector('[data-decision-kind=change]')", 'the row leaves Inbox');
+  await askRoom('Second room');
+  await wait("!!document.querySelector('[data-decision-kind=change]')", 'a second request');
+  await click('[data-decision-kind=change]');
+  await wait("!!document.querySelector('[data-testid=member-request]')", 'its review');
+  await browser.evaluate("[...document.querySelectorAll('[role=dialog] button')].find(button => button.textContent === 'Deny').click()");
+  await wait("!document.querySelector('[role=dialog]') && !document.querySelector('[data-decision-kind=change]')", 'Deny clears it');
+  assert.ok(!JSON.stringify(await rooms()).includes('Second room'), 'Deny makes nothing');
   await browser.close();
   browser = null;
   await bridge.restart();
   assert.equal((await snapshot()).enabled, false);
   assert.equal((await roster()).length, 2);
-  console.log('PASS: headless activity, restart, managed MCP, live Inbox, narrow review, edited creation, retry, dismissal and saved off.');
+  console.log('PASS: headless activity, restart, managed MCP, live Inbox, narrow review, edited creation, retry, dismissal, saved off, and a requested change allowed and denied from Inbox.');
 } catch (err) {
   if (browser) {
     console.error(await browser.evaluate('document.body.innerText.slice(-1000)').catch(() => ''));

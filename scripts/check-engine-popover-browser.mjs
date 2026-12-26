@@ -249,6 +249,57 @@ try{
   await until(()=>browser.evaluate("Boolean(document.querySelector('textarea[placeholder=\"Talk to Chief of Staff...\"]'))"),'back to the Chief of Staff',60000);
   await openMenu();
 
+  // 6d. Every fallback row's model changes from this menu with the mouse,
+  //     and a failed model list never locks the picker (ADR-0355). The
+  //     owner's case: rows for Auggie (signed out) and Cline (too old) were
+  //     greyed out on "Engine default" with no reason.
+  await closeMenu();
+  const bin=name=>join(bridge.directory,'bin',name);
+  const rows={...plain,id:'asq_rows_popover',name:'Rows Member',modelRouting:{version:1,fallbacks:[{harness:{id:'codex',model:'codex-recovery'}},{harness:{id:'claude'}},{harness:{id:'acp:auggie',executablePath:bin('acp-signed-out')}},{harness:{id:'acp:cline',executablePath:bin('acp-too-old')}}]}};
+  await bridge.api('/api/members/'+rows.id+'/channel-access','PUT',{agent:rows,profile:''});
+  await browser.navigate(bridge.origin+'/conversations/new?member='+rows.id);
+  await openMenu();
+  const mouse=async(expression,label)=>{
+    await until(()=>browser.evaluate(`Boolean(${expression})&&!${expression}.disabled`),label);
+    await browser.evaluate(`${expression}.scrollIntoView({block:'center'})`);await pause(250);
+    const [x,y,hit]=JSON.parse(await browser.evaluate(`JSON.stringify((()=>{const e=${expression},r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return [x,y,e.contains(document.elementFromPoint(x,y))];})())`));
+    assert.ok(hit,`${label}: something covers it`);
+    for(const type of ['mouseMoved','mousePressed','mouseReleased'])await browser.send('Input.dispatchMouseEvent',{type,x,y,button:type==='mouseMoved'?'none':'left',clickCount:type==='mouseMoved'?0:1});
+  };
+  const mouseOption=text=>mouse(`[...document.querySelectorAll('[role=option]')].find(o=>o.textContent.startsWith(${JSON.stringify(text)}))`,'option '+text);
+  const rowModel=index=>until(async()=>(await saved(rows.id)).modelRouting.fallbacks[index].harness.model,'row '+(index+1)+' model');
+  await mouse(combo('Fallback 1 model'),'row 1 model');await mouseOption('Codex Second');
+  await until(async()=>(await saved(rows.id)).modelRouting.fallbacks[0].harness.model==='codex-second','row 1 changed with the mouse');
+  await mouse(combo('Fallback 2 model'),'row 2 model');await mouseOption('Claude Fixture');
+  assert.equal(await rowModel(1),'claude-fixture');
+  const rowText=index=>browser.evaluate(`document.querySelector('[data-slot=popover-content] [data-fallback-row="${index}"]').innerText`);
+  await until(async()=>/Sign in with auggie login/.test(await rowText(2)),'a signed-out engine says how to see its models');
+  await until(async()=>/Try updating it/.test(await rowText(3)),'an engine too old to start says so');
+  for(const [index,id] of [[2,'auggie-own'],[3,'cline-own']]){
+    await mouse(combo(`Fallback ${index+1} model`),`row ${index+1} model`);await mouseOption('Custom model ID');
+    await until(()=>browser.evaluate(`document.activeElement?.matches('[data-fallback-row="${index}"] input')`),'custom ID field has focus');
+    await browser.send('Input.insertText',{text:id});await key('Enter','Enter',13);
+    assert.equal(await rowModel(index),id);
+    await until(()=>browser.evaluate(`!document.querySelector('[data-fallback-row="${index}"] input')&&${combo(`Fallback ${index+1} model`)}.innerText.includes(${JSON.stringify(id)})`),'the saved ID shows in the picker and the field closes');
+  }
+  assert.deepEqual((await saved(rows.id)).modelRouting.fallbacks.map(row=>row.harness.model),['codex-second','claude-fixture','auggie-own','cline-own'],'each row keeps its own choice');
+  // Even spacing: every row starts and ends on the same edges, and the gaps
+  // between rows match.
+  const layout=JSON.parse(await browser.evaluate(`JSON.stringify([...document.querySelectorAll('[data-slot=popover-content] [data-fallback-row]')].map(li=>{const e=li.querySelector('[role=combobox]').getBoundingClientRect(),m=li.querySelectorAll('[role=combobox]')[1].getBoundingClientRect(),o=li.querySelector('[aria-label$=options]').getBoundingClientRect(),r=li.getBoundingClientRect(),last=[...li.querySelectorAll('[role=combobox]')].at(-1).getBoundingClientRect();return {left:[e.left,m.left],right:[o.right,last.right,r.right],heights:[e.height,m.height],top:r.top,bottom:r.bottom};}))`));
+  const same=values=>Math.max(...values)-Math.min(...values)<1;
+  assert.ok(same(layout.flatMap(row=>row.left)),'left edges line up: '+JSON.stringify(layout));
+  assert.ok(same(layout.flatMap(row=>row.right)),'right edges line up: '+JSON.stringify(layout));
+  assert.ok(same(layout.flatMap(row=>row.heights)),'controls are one height: '+JSON.stringify(layout));
+  assert.ok(same(layout.slice(1).map((row,i)=>row.top-layout[i].bottom)),'gaps between rows match: '+JSON.stringify(layout));
+  await pause(300);await browser.screenshot(artifact+'/fallback-rows.png');
+  await browser.evaluate("document.documentElement.classList.add('dark')");await pause(300);await browser.screenshot(artifact+'/fallback-rows-dark.png');await browser.evaluate("document.documentElement.classList.remove('dark')");
+  await browser.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});await pause(700);await browser.screenshot(artifact+'/fallback-rows-narrow.png');
+  await browser.send('Emulation.clearDeviceMetricsOverride');await pause(300);
+  await closeMenu();
+  await browser.navigate(bridge.origin+'/conversations/new?member='+member.id);
+  await until(()=>browser.evaluate("Boolean(document.querySelector('textarea[placeholder=\"Talk to Chief of Staff...\"]'))"),'back to the Chief of Staff',60000);
+  await openMenu();
+
   // 7. Narrow width: the menu fits, nothing scrolls sideways, controls reachable.
   await key('Escape','Escape',27);
   await browser.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});

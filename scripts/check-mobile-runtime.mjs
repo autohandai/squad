@@ -130,7 +130,7 @@ try {
   assert.match(JSON.stringify(await set({ expectedRevision: first.data.revision, harness: 'nonsense' })), /engine this computer knows/, 'an unknown engine is refused, not mapped to Autohand');
   assert.match(JSON.stringify(await set({ expectedRevision: first.data.revision, harness: 'codex', model: 'no-such-model' })), /no-such-model|models/, 'a model the engine does not report is refused');
   assert.match(JSON.stringify(await set({ expectedRevision: first.data.revision, harness: 'codex', effort: 'turbo' })), /reasoning effort/, 'an effort the engine does not take is refused');
-  assert.match(JSON.stringify(await set({ expectedRevision: first.data.revision, harness: 'pi', model: 'x' })), /chooses its own model/);
+  assert.match(JSON.stringify(await set({ expectedRevision: first.data.revision, harness: 'pi', model: 'x' })), /chooses its own model|couldn't list its models/, 'and the reason says which');
   if (ready('codex')) {
     const effort = await set({ expectedRevision: first.data.revision, harness: 'codex', effort: 'high' });
     assert.equal(effort.ok, true, JSON.stringify(effort));

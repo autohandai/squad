@@ -46,6 +46,9 @@ import { cn } from "@/lib/utils";
  * registry is read when the chooser opens (the bridge refreshes it at most
  * daily) and Re-check forces a fetch.
  */
+// The engine menu has one line for this: "0.9.7". The build hash stays in the title.
+const shortVersion = (value) => engineVersion(value).replace(/\s*\([^)]*\)\s*$/, "");
+
 function sortAcpAgents(agents) {
   return [...agents].sort((a, b) => {
     const rank = (item) => (item.builtIn ? 0 : item.installed ? 1 : item.fetchOnUse ? 2 : 3);
@@ -212,11 +215,11 @@ export function HarnessSelect({
           </SelectContent>
         </Select>
       ) : null}
-      <p className="text-sm text-muted-foreground">
+      <p className={cn("text-muted-foreground", compact ? "truncate text-xs" : "text-sm")} title={compact ? [option.short, engineVersion(readiness?.version), accountLabel || readiness?.detail].filter(Boolean).join(" · ") : undefined}>
         <span className={cn("font-medium", readinessTone(loading && !readiness ? "checking" : readiness?.status))}>
           {loading && !readiness ? readinessLabel("checking") : readinessLabel(readiness?.status)}
         </span>
-        {readiness?.version ? <span> · {option.short} {engineVersion(readiness.version)}</span> : null}
+        {readiness?.version ? <span> · {compact ? shortVersion(readiness.version) : `${option.short} ${engineVersion(readiness.version)}`}</span> : null}
         {accountLabel ? <span> · {accountLabel}</span> : readiness?.detail ? <span> · {readiness.detail}</span> : null}
         {readiness?.setup && !needsSignIn ? (
           <span>

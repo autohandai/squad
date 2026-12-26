@@ -67,9 +67,31 @@ the bridge did not answer.
 
 ## Tools
 
-The operator server now has 37 tools. For a direct conversation, use
-`list_members` → `message_member` → `wait_for_message`; `send_message` keeps
-its original independent run/goal behavior for existing integrations.
+The operator server has 84 tools. Which one to use (ADR-0356):
+
+| You want to | Use | Then |
+| --- | --- | --- |
+| Talk to a member | `message_member` | `wait_for_reply` |
+| Give a member work | `assign_task` | `wait_for_reply`, or `get_task` later |
+| Post in a channel, with or without asking members to answer | `send_channel_message` | `wait_for_reply`, or `get_messages` |
+| Start separate work outside the chat | `send_message` | `wait_for_reply` |
+
+`message_member`, `assign_task` and `send_message` return `wait_with`, the
+exact call that waits for the answer. `wait_for_message` and `send_message`
+to a channel keep working for existing integrations.
+
+Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
+`openWorldHint`) from one list, `server/control-plane/tool-safety.mjs`, so a
+client can stop asking before a read and keep asking before a deletion. An
+unlisted tool is announced as destructive and fails the checks.
+
+Lists return short rows with `total` and `hasMore`; `list_memories` and
+`list_routines` take `detail: "full"` for every field.
+
+`wait_for_reply` waits 45 seconds unless told otherwise, because many clients
+drop a call at 60. A client that sends `_meta.progressToken` gets
+`notifications/progress` about every five seconds and can wait up to ten
+minutes. `timed-out` means the work goes on: call again with the same ids.
 
 Autohand Code includes this operator MCP at runtime under `autohand-squad`.
 With the next CLI release, `/squad` opens an agent picker, `/message <text>`
@@ -96,23 +118,28 @@ operator connection.
 
 | Tool | Arguments | What it does on the bridge |
 | --- | --- | --- |
-| `list_members` | — | `GET /api/status/snapshot` (the app's `web-status.json` mirror: id, name, role, status), `GET /api/members/presence`, plus the harness and workspace of the member's latest run or goal from `GET /api/runs` and `GET /api/goals`. |
+| `list_members` | `query?` | `GET /api/status/snapshot` (the app's `web-status.json` mirror: id, name, role, status), `GET /api/members/presence`, plus the harness and workspace of the member's latest run or goal from `GET /api/runs` and `GET /api/goals`. |
 | `list_channels` | — | `GET /api/channels`: id, name, visibility, members, projects, thread and message counts. |
 | `get_messages` | `channel_id`, `thread_id?`, `limit?`, `before?` or `member_id`, `limit?`, `before?` | Channel: threads and messages from channel state, oldest first, newest `limit` (max 200). Member: run/goal summaries; use `get_conversation` for the transcript. |
 | `search` | `query`, `types?`, `limit?` | `GET /api/search`. |
 | `create_member` | `request_id`, `name`, `role`, profile fields, `responsibilities?`, `skills?`, `memories?`, `workspace?`, `engine?` | Save an owned member without starting work. Retries reuse one member; conflicting reuse returns 409. Responsibilities aliases description. |
 | `create_channel` | `name`, `visibility?`, `member_ids?`, `section?` | `POST /api/channels`; the app reloads channel state on the bridge's `changed` event. |
 | `send_message` | `text`, `channel_id?`, `thread_id?`, `member_id?`, `workspace?`, `mode?`, `author?` | Channel: appends a user message (and a thread when `thread_id` is absent) through `PUT /api/channels/sync`; with `member_id` also starts `POST /api/runs` with the channel context. Member only: `POST /api/runs` (`mode: "run"`) or `POST /api/chat` with `mode: "goal"`. Returns `run_id` or `goal_id`. |
-| `wait_for_reply` | `run_id` or `goal_id`, `timeout_ms?` (≤ 600000), `tail_lines?` (≤ 60) | Polls `GET /api/runs/:id` or `GET /api/goals/:id` every 400 ms. Outcomes: `settled`, `needs-you`, `failed`, `timed-out`. A settled or failed channel run posts its reply into the thread. |
+| `wait_for_reply` | `run_id`, `goal_id`, or `member_id` with `message_id`; `timeout_ms?` (default 45000, ≤ 600000), `tail_lines?` (≤ 60) | Polls the run, goal or queue every 400 ms, then every second after ten. Outcomes: `settled`, `needs-you`, `failed`, `timed-out`. A settled or failed channel run posts its reply into the thread. |
 | `interrupt` | exactly one of `run_id`, `goal_id`, `member_id` | `POST /api/runs/:id/stop`, `POST /api/goals/:id/pause`, or `POST /api/members/:id/stop`. |
-| `set_model` | `member_id?`, `model?`, `provider?` | Always the error `not_available_from_bridge`: the member's harness and model are chosen in the app and sent with each turn. |
+| `set_model` | `member_id`, `engine?`, `model?`, `effort?`, `expected_revision?` | `PUT /api/control-plane/members/:id/runtime`. Omitted fields stay; a new engine starts on its default model. Used from the next turn. Refuses a model the engine doesn't report, a stale revision and a member on another computer. |
+| `list_models` | `engine?`, `query?` | `GET /api/harnesses`, or that engine's reported models from `GET /api/harnesses/models`. Runs no model. |
+| `assign_task` | `member_id`, `title`, `detail?`, `request_id` | `POST /api/work/assign`: saves the task as the person's and queues it once. A member's process gets 403 and uses `squad_assign_task`. |
+| `list_tasks` | `member_id?`, `status?`, `limit?`, `offset?` | `GET /api/work`, unfinished tasks unless a status is given. |
+| `get_task` | `task_id` | `GET /api/work/:id`: detail, outcome and history. |
+| `list_pending_approvals` | `member_id?` | Reads what waits for the person: permissions, questions, requested changes, proposed routines and channels, suggested teammates, and that a secret or payment is needed (never its value). It cannot answer them. Folder requests, handoffs, workflow steps and memory proposals live in the Squad window and are not listed; the reply says so. |
 | `message_member` | `member_id`, `text`, `workspace?` | Queue a direct conversation turn via `POST /api/queues/:member/items`. Returns `message_id`, workspace and pause state immediately. Reuses saved work/profile workspace; rejects unknown recipients. |
 | `get_conversation` | `member_id`, `limit?` (≤60 turns), `since?` | Read direct-message transcript from bridge history, including app and CLI turns. `since` filters a conversation boundary; archived chat files are not read. |
 | `get_member_queue` | `member_id`, `limit?` (≤200 items) | Read durable receipts, replies, failures and queue pause state. |
-| `wait_for_message` | `member_id`, `message_id`, `timeout_ms?` (≤25000) | Wait for `settled`, `failed`, `needs-you` or `timed-out`. A timeout or cancelled wait retains the message. Repeat the wait with the same receipt; do not resend it. |
-| `list_artifacts` | `member_id?`, `query?`, `limit?` (≤100) | Find published artifact metadata in Library. |
+| `wait_for_message` | `member_id`, `message_id`, `timeout_ms?` (default 20000, ≤ 600000) | Wait for `settled`, `failed`, `needs-you` or `timed-out`. A timeout or cancelled wait retains the message. Repeat the wait with the same receipt; do not resend it. |
+| `list_artifacts` | `member_id?`, `query?`, `limit?` (default 20, ≤100), `offset?` | Find published artifact metadata in Library. |
 | `get_artifact` | `artifact_id` | Read published metadata and local preview/download links; does not execute content or read arbitrary files. |
-| `list_memories` | `member_id?`, `query?`, `limit?` (≤100), `offset?` | Search the person's knowledge library, optionally by owner. |
+| `list_memories` | `member_id?`, `query?`, `limit?` (default 20, ≤100), `offset?`, `detail?` | Search the person's knowledge library, optionally by owner. |
 | `read_memory` | `memory_id` | Read one knowledge-library entry; no editing/sharing/deletion. |
 
 | `get_member_profile` | `member_id` | Read saved profile, revision, projects, skills, permissions and supported ability IDs. |
@@ -287,7 +314,7 @@ pinned YAML/Zod dependencies. See [portable backups](backups.md).
 
 ## Member management contract v2
 
-Both MCP initialize responses report server version `2.4.0`. This versions the
+Both MCP initialize responses report server version `2.5.0`. This versions the
 tool contract independently of the app release and portable backup schema.
 Clients receive this value as `serverInfo.version` on every new connection;
 `protocolVersion` separately identifies the negotiated MCP wire protocol.

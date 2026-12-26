@@ -20,6 +20,7 @@ import { workPlanFor } from "../work/plan.mjs";
 import { dueLabel } from "../../src/lib/work-plans.js";
 import { taskQueue } from "./queues.route.mjs";
 import { createTaskAssignments } from "../work/assignments.mjs";
+import { calledByMember } from "../ownership/caller-process.mjs";
 
 export const name = "work";
 
@@ -285,6 +286,20 @@ export async function handle(req, res, url, ctx) {
   if (queueMatch && req.method === "POST") {
     try { return ok(ctx, res, 201, await assignments.enqueue(decode(queueMatch[1]))); }
     catch (error) { return fail(ctx, res, error.status || 400, error.message); }
+  }
+
+  // POST /api/work/assign { memberId, title, detail, requestId }: a task from
+  // the person's own connected app, saved and queued in one step (ADR-0356).
+  // A member assigns through squad_assign_task, under its own name.
+  if (path === "/api/work/assign" && req.method === "POST") {
+    try {
+      if (await calledByMember(req)) return fail(ctx, res, 403, "A member assigns work with squad_assign_task, under its own name.");
+      const body = await ctx.readBody(req);
+      const requestId = String(body?.requestId || "").trim();
+      if (!requestId) return fail(ctx, res, 400, "requestId is required, so a retry never adds the task twice.");
+      const receipt = await assignMemberTask({ from: { id: "person", name: "the person" }, to: { id: String(body?.memberId || "").trim() }, title: String(body?.title || "").trim(), detail: String(body?.detail || ""), requestId });
+      return ok(ctx, res, receipt.duplicate ? 200 : 201, receipt);
+    } catch (error) { return fail(ctx, res, error.status || 400, error.message); }
   }
 
   if (path === "/api/work" && req.method === "POST") {

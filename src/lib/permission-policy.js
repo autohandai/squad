@@ -134,6 +134,7 @@ export const BUILT_IN_TOOL_POLICY_GROUPS = [
       ["squad_suggest_teammate", "allow"],
       ["squad_propose_team", "allow"],
       ["squad_read_chat", "allow"],
+      ["squad_requests", "allow"],
       ["squad_publish_artifact", "allow"],
       ["squad_member_data", "allow"],
       ["squad_member_files", "allow"],

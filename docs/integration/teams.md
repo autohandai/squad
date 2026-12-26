@@ -216,7 +216,7 @@ that is not ready, or from the bridge step when every member is.
 ## Direct member management through managed MCP
 
 The agent-facing server and operator server advertise contract version
-`2.4.0`. Existing self-profile, shared/private/project memory and scheduling
+`2.5.0`. Existing self-profile, shared/private/project memory and scheduling
 tools remain available. Agents can additionally call:
 
 | Tool | Purpose |
@@ -247,9 +247,13 @@ refuses (ADR-0317). The actor is derived from the work credential, never
 from tool arguments. Operator connections can manage all groups in the
 selected owner. See [the group contract](control-plane.md#private-groups-contract-v21-adr-0203).
 Squad shows the exact operation in the existing question card; Allow once
-applies only that operation. Confirmation expires after 15 seconds without
-a mutation, keeping below the smallest supported harness transport budget.
-Unattended work cannot approve itself. A saved Allow rule permits direct
+applies only that operation. The live question stays for 15 seconds, below the
+smallest supported harness transport budget. After that, or when nobody is
+watching the reply, the change waits in **Inbox** for seven days (ADR-0357):
+the tool returns `waiting_for_person` with a `request_id`, and `squad_requests`
+shows the answer. Allow once there runs the same tool through the same checks,
+so a block, a stale revision or a wider grant still refuses it. Reads are not
+queued. Unattended work cannot approve itself. A saved Allow rule permits direct
 management; Block refuses it. Current policy and active turn are rechecked
 before transport, including workspace-specific overrides. The entire operation,
 including consent and preflight reads, has a 24-second deadline; a timed-out

@@ -161,10 +161,10 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
       void persist({ ...draft, fallbacks: [...draft.fallbacks, row] });
     };
     return (
-      <section className="mt-3 grid gap-2 border-t border-border/70 pt-3" aria-label="Fallbacks">
+      <section className="mt-4 grid gap-3 border-t border-border/70 pt-4" aria-label="Fallbacks">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium">If {primaryLabel} can’t answer</span>
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={!loaded || !connected.some((item) => item.value !== primaryChoice && !usedBy(item)) || draft.fallbacks.length >= MAX_FALLBACKS || saving} onClick={append}><Plus className="size-3.5" />Add</Button>
+          <span className="text-sm font-medium">If {primaryLabel} can’t answer</span>
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground" disabled={!loaded || !connected.some((item) => item.value !== primaryChoice && !usedBy(item)) || draft.fallbacks.length >= MAX_FALLBACKS || saving} onClick={append}><Plus className="size-3.5" />Add</Button>
         </div>
         {inUse === null && primaryBlocked ? <p className="text-xs text-destructive">{primaryLabel} {reasonOf(primaryBlocked).phrase} and no fallback can answer right now.</p> : null}
         {inUse >= 0 && primaryBlocked ? (
@@ -174,16 +174,18 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
           </div>
         ) : null}
         {draft.fallbacks.length ? (
-          <ol className="divide-y divide-border/60">
+          <ol className="grid gap-4">
             {draft.fallbacks.map((row, index) => {
               const readiness = readinessFor(harnesses, row.harness.id, row.harness.account);
               const cooling = blocked(row);
               // Never the primary, never an engine another row already uses.
               const choices = connected.filter((choice) => choice.value === engineChoiceValue(row.harness) || (choice.value !== primaryChoice && !usedBy(choice, index)));
               return (
-                <li key={index} className="grid gap-1.5 py-2 first:pt-0" data-fallback-row={index}>
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 shrink-0 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
+                <li key={index} className="grid gap-2 pl-6" data-fallback-row={index}>
+                  <div className="relative flex items-center gap-2">
+                    {/* The number sits in the row's left inset, so both lines of
+                        every row start and end on the same two edges. */}
+                    <span className="absolute -left-6 w-4 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
                     <Select value={engineChoiceValue(row.harness)} disabled={saving} onValueChange={(value) => { const choice = connected.find((item) => item.value === value); if (choice) choose(index, { provider: "", ...rowFor(choice) }); }}>
                       <SelectTrigger aria-label={`Fallback ${index + 1} engine`} className="h-8 min-w-0 flex-1 text-xs font-medium"><SelectValue /></SelectTrigger>
                       <SelectContent>
@@ -194,7 +196,7 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
                     {inUse === index ? <Badge variant="secondary" className="shrink-0">In use</Badge> : null}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button type="button" variant="ghost" size="icon-sm" className="shrink-0" aria-label={`Fallback ${index + 1} options`} disabled={saving}><MoreHorizontal className="size-4" /></Button>
+                        <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={`Fallback ${index + 1} options`} disabled={saving}><MoreHorizontal className="size-4" /></Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem disabled={index === 0} onSelect={() => move(index, -1)}>Move up</DropdownMenuItem>
@@ -204,10 +206,10 @@ function EditableFallbacks({ agent, api, providerSettings, updateAgent, compact 
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
-                  <div className="pl-5 pr-10">
+                  <div className="min-w-0">
                     <EngineModelEffort api={api} harness={row.harness} provider={row.provider || ""} workspace={agent.workspace} readiness={readiness} label={`Fallback ${index + 1}`} disabled={saving} onChange={(harness) => choose(index, { harness })} />
                   </div>
-                  {cooling ? <span className="pl-5 text-[11px] text-muted-foreground">{reasonOf(cooling).short} · tries again at {clock(cooling.blockedUntil)}</span> : null}
+                  {cooling ? <span className="text-xs text-muted-foreground">{reasonOf(cooling).short} · tries again at {clock(cooling.blockedUntil)}</span> : null}
                 </li>
               );
             })}

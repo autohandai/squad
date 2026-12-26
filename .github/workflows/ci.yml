@@ -98,6 +98,7 @@ jobs:
         run: |
           bun run check:work-attention
           bun run check:teammate-suggestions
+          bun run check:member-requests
           bun run check:desktop-updates
           bun run check:apple-signing
           bun run check:system-reset

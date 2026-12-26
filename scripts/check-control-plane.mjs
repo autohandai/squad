@@ -9,7 +9,8 @@ import { createServer } from 'node:net';
 import { access, chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { createBridgeClient, createTools } from '../server/control-plane/runtime.mjs';
+import { createBridgeClient, createRpcHandler, createTools } from '../server/control-plane/runtime.mjs';
+import { toolKind } from '../server/control-plane/tool-safety.mjs';
 import { createOwnedBridgeFixture } from './lib/owned-bridge-fixture.mjs';
 
 import {
@@ -23,7 +24,7 @@ const SECRET_A = 'sk-live-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const SECRET_B = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123';
 const MANAGEMENT_TOOLS = ['report_bug', 'give_feedback', 'create_member', 'get_member_email', 'register_member_email', 'remove_member_email', 'get_member_profile', 'get_member_computer_use', 'revoke_member_computer_use', 'update_member_profile', 'set_member_memories', 'set_member_abilities', 'set_member_permissions', 'set_member_workspace', 'add_member_directory', 'remove_member_directory', 'list_skills', 'set_member_skills', 'get_channel', 'update_channel', 'delete_channel', 'get_notification_preferences', 'set_channel_notifications', 'set_notification_defaults', 'set_channel_members', 'list_channel_threads', 'list_group_chats', 'get_group_chat', 'create_group_chat', 'convert_group_chat', 'delete_group_chat', 'send_channel_message', 'list_routines', 'get_routine', 'preview_routine', 'create_routine', 'update_routine', 'run_routine', 'delete_routine', 'rotate_routine_webhook', 'revoke_routine_webhook'];
 const OWNERSHIP_TOOLS = ['get_squad_context', 'list_squad_owners', 'select_squad_owner', 'get_member_data', 'get_member_files', 'get_member_memories', 'export_squad', 'export_member', 'prepare_squad_import','prepare_legacy_recovery','restore_squad','reset_squad_data','get_squad_data_operation','restart_squad_data','list_cloud_backups','save_cloud_backup','get_cloud_backup_operation','download_cloud_backup','prepare_cloud_restore','remove_cloud_backup','reconnect_cloud_backups'];
-const EXPECTED_TOOLS = ['list_members', 'list_channels', 'get_messages', 'search', 'create_channel', 'send_message', 'wait_for_reply', 'interrupt', 'set_model', 'message_member', 'get_conversation', 'get_member_queue', 'wait_for_message', 'list_artifacts', 'get_artifact', 'list_memories', 'read_memory', ...MANAGEMENT_TOOLS, ...OWNERSHIP_TOOLS];
+const EXPECTED_TOOLS = ['list_members', 'list_channels', 'get_messages', 'search', 'create_channel', 'send_message', 'wait_for_reply', 'interrupt', 'set_model', 'list_models', 'assign_task', 'list_tasks', 'get_task', 'list_pending_approvals', 'message_member', 'get_conversation', 'get_member_queue', 'wait_for_message', 'list_artifacts', 'get_artifact', 'list_memories', 'read_memory', ...MANAGEMENT_TOOLS, ...OWNERSHIP_TOOLS];
 
 let passed = 0;
 const ok = (condition, label) => { assert.ok(condition, label); passed += 1; };
@@ -60,6 +61,56 @@ const decoded = decodeFrames(mixed);
 assert.deepEqual(decoded.frames.map((frame) => [JSON.parse(frame.body.toString()), frame.framing]), [[{ a: 1 }, 'newline'], [{ b: 2 }, 'header'], [{ c: 3 }, 'newline']]); passed += 1;
 eq(decoded.rest.toString(), 'Content-Length: 2', 'partial header kept for the next chunk');
 assert.deepEqual(TOOL_NAMES, EXPECTED_TOOLS); passed += 1;
+for (const tool of TOOLS) ok(toolKind(tool.name) && typeof tool.annotations?.readOnlyHint === 'boolean' && typeof tool.annotations.destructiveHint === 'boolean', `${tool.name} says what it may do`);
+for (const [name, readOnly, destructive] of [['list_tasks', true, false], ['message_member', false, false], ['set_model', false, true], ['delete_channel', false, true], ['reset_squad_data', false, true]]) {
+  const found = TOOLS.find((tool) => tool.name === name).annotations;
+  eq(found.readOnlyHint, readOnly, `${name} read-only label`); eq(found.destructiveHint, destructive, `${name} destructive label`);
+}
+
+// ---- short lists, waiting and models, without a bridge --------------------
+{
+  const long = 'x'.repeat(3000);
+  const wire = { '/api/memory': { records: [{ id: 'm1', text: long, title: long.slice(0, 80), ownerId: 'kai', createdAt: 'c' }], total: 41, offset: 0, hasMore: true, members: [{ id: 'kai' }], sources: ['s'] },
+    '/api/artifacts': { artifacts: Array.from({ length: 25 }, (_, index) => ({ id: `a${index}`, title: 't', html: long })) },
+    '/api/routines': { now: 'n', routines: [{ id: 'r1', title: 'Daily', instructions: long, runs: [{ reply: long }], lastRun: { id: 'x', status: 'completed', reply: long } }] } };
+  const lists = createTools({ get: async (path) => wire[path.split('?')[0]] });
+  const memories = await lists.list_memories({});
+  ok(JSON.stringify(memories).length < 700, 'a memory row is short'); eq(memories.records[0].truncated, true, 'and says it was cut'); eq(memories.total, 41, 'the total is kept'); eq(memories.hasMore, true, 'more is announced');
+  eq((await lists.list_memories({ detail: 'full' })).records[0].text.length, 3000, 'detail full keeps the old answer');
+  const artifacts = await lists.list_artifacts({ offset: 20 });
+  eq(artifacts.artifacts.length, 5, 'artifacts page'); eq(artifacts.total, 25, 'artifact total'); eq(artifacts.hasMore, false, 'last artifact page');
+  const routines = await lists.list_routines({});
+  ok(JSON.stringify(routines).length < 800, 'a routine row leaves its run history to get_routine'); eq(routines.routines[0].lastRun.status, 'completed', 'the last run is still there');
+  eq((await lists.list_routines({ detail: 'full' })).routines[0].runs.length, 1, 'detail full keeps the runs');
+}
+{
+  // Progress reaches only a client that sent a token, and on the wait's clock.
+  const clock = Date.now, timer = globalThis.setTimeout;
+  let now = 1000; const sent = [];
+  Date.now = () => now; globalThis.setTimeout = (done, ms) => timer(() => { now += ms; done(); }, 0);
+  try {
+    const slow = createRpcHandler(createTools({ get: async () => ({ id: 'r', status: 'running' }) }), { bridgeUrl: 'x' });
+    const ask = (_meta) => slow({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait_for_reply', arguments: { run_id: 'r', timeout_ms: 21000 }, ...(_meta ? { _meta } : {}) } }, { notify: (message) => sent.push(message) });
+    const answer = await ask({ progressToken: 'p1' });
+    eq(answer.result.structuredContent.outcome, 'timed-out', 'the wait ends on its own budget'); ok(/again/.test(answer.result.structuredContent.next), 'and says to call again');
+    ok(sent.length >= 3 && sent.length <= 4, `progress about every five seconds (${sent.length} in 21 s)`);
+    ok(sent.every((message, index) => message.method === 'notifications/progress' && message.params.progressToken === 'p1' && (!index || message.params.progress > sent[index - 1].params.progress)), 'progress always increases');
+    sent.length = 0; await ask(); eq(sent.length, 0, 'no token, no progress');
+    ok(!answer.result.content[0].text.includes('\n'), 'results are sent without padding');
+  } finally { Date.now = clock; globalThis.setTimeout = timer; }
+}
+{
+  const puts = []; const profile = { name: 'Kai', revision: 4, harness: { id: 'codex', model: 'big', effort: 'high' } };
+  const models = createTools({ get: async (path) => path.startsWith('/api/harnesses') ? { harnesses: [] } : profile, put: async (path, value) => { puts.push({ path, value }); return { ...profile, revision: 5, harness: { id: value.harness, model: value.model, effort: value.effort } }; } });
+  await models.set_model({ member_id: 'kai', effort: 'low' });
+  await models.set_model({ member_id: 'kai', model: 'small' });
+  await models.set_model({ member_id: 'kai', engine: 'claude' });
+  assert.deepEqual(puts.map((row) => row.value), [
+    { harness: 'codex', model: 'big', effort: 'low', expectedRevision: 4 },
+    { harness: 'codex', model: 'small', effort: '', expectedRevision: 4 },
+    { harness: 'claude', model: '', effort: '', expectedRevision: 4 }]); passed += 1;
+  await assert.rejects(models.set_model({ member_id: 'kai' }), /Choose an engine, model or effort/); passed += 1;
+}
 
 const catalogReads = [];
 const catalogTools = createTools({ get: async path => { catalogReads.push(path); return path.startsWith('/api/control-plane/') ? { workspace: '/fixture/project' } : { skills: [{ id: 'fixture-skill' }] }; } });
@@ -290,7 +341,7 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   const client = mcpClient('newline');
   const init = await client.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'check', version: '1' } });
   eq(init.result?.protocolVersion, '2024-11-05', 'initialize echoes a supported protocol version');
-  eq(init.result?.serverInfo.version, '2.4.0', 'operator MCP reports the group lifecycle contract');
+  eq(init.result?.serverInfo.version, '2.5.0', 'operator MCP reports the group lifecycle contract');
   eq(init.result?.serverInfo?.name, 'autohand-squad-control-plane', 'server name');
   ok(client.framingMatches(), 'newline request gets a newline reply');
   client.notify('notifications/initialized', {});
@@ -378,10 +429,25 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   eq((await client.call('create_member', { ...racedArgs, role: 'QA' })).data.status, 409, 'creation request id cannot be reused for another intent');
   await api(`/api/members/${racedId}/channel-access`, { removed: true }, 'PUT');
   eq((await client.call('create_member', racedArgs)).data.status, 409, 'creation replay cannot resurrect a removed member');
-  const notAvailableModel = await client.call('set_model', { member_id: 'kai', model: 'gpt-5' });
-  eq(notAvailableModel.isError, true, 'set_model is a tool error');
-  eq(notAvailableModel.data.code, 'not_available_from_bridge', 'set_model error code');
-  ok(String(notAvailableModel.data.error).startsWith('set_model is not available from the bridge'), 'set_model error text');
+  // Changing what a member runs on (ADR-0356), on a member no later test uses.
+  const engines = await client.call('list_models');
+  ok(engines.data.engines.some((row) => row.id === 'codex'), 'list_models names the engines');
+  eq((await client.call('list_models', { engine: 'made-up' })).isError, true, 'an unknown engine is refused, not read as another');
+  const changedModel = await client.call('set_model', { member_id: racedId, engine: 'claude' });
+  ok(changedModel.isError || changedModel.data.engine === 'claude', `set_model answers: ${JSON.stringify(changedModel.data)}`);
+  ok(changedModel.isError, 'a removed member cannot be changed');
+  const wrongModel = await client.call('set_model', { member_id: 'kai', model: 'not-a-model' });
+  eq(wrongModel.isError, true, 'a model the engine does not report is refused'); ok(!/not available from the bridge/.test(wrongModel.data.error), `with the real reason: ${wrongModel.data.error}`);
+  // Its own member: another engine drops a pinned executable, which Iris needs later.
+  const modelMember = (await client.call('create_member', { request_id: 'model-member', name: 'Rua', role: 'Analyst' })).data.id;
+  const engineChange = await client.call('set_model', { member_id: modelMember, engine: 'claude' });
+  ok(!engineChange.isError, `set_model saves: ${engineChange.data?.error || ''}`); eq(engineChange.data.engine, 'claude', 'the new engine');
+  eq((await client.call('get_member_profile', { member_id: modelMember })).data.harness.id, 'claude', 'and it is what the profile holds');
+  eq((await client.call('set_model', { member_id: modelMember, engine: 'codex', expected_revision: 0 })).isError, true, 'a stale revision is refused');
+  const engineBack = await client.call('set_model', { member_id: modelMember, engine: 'codex' });
+  eq(engineBack.data.previous.engine, 'claude', 'the reply says what it was before'); eq(engineBack.data.engine, 'codex', 'and it can be changed back');
+  const waitingNow = await client.call('list_pending_approvals');
+  ok(!waitingNow.isError && !waitingNow.data.could_not_read, `every kind of approval is readable: ${JSON.stringify(waitingNow.data)}`);
 
   const posted = await client.call('send_message', { channel_id: 'channel-general', text: 'Hello from the control plane', author: 'Operator' });
   ok(!posted.isError, `send_message channel ok: ${posted.data?.error || ''}`);
@@ -413,6 +479,17 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   const membersAfterRun = await client.call('list_members');
   eq(membersAfterRun.data.members.find((member) => member.id === 'kai')?.harness, 'codex', 'harness learnt from the run'); eq(membersAfterRun.data.members.find((member) => member.id === 'kai')?.lastWorkspace, workspaceDir, 'last workspace learnt from the run');
 
+  // A task from the person's own app: saved, queued, waited for, never doubled.
+  const taskArgs = { member_id: 'kai', title: 'Check the fixture', detail: 'Say what you found', request_id: 'task-1' };
+  const assigned = await client.call('assign_task', taskArgs);
+  ok(!assigned.isError, `assign_task ok: ${assigned.data?.error || ''}`); ok(assigned.data.task_id && assigned.data.message_id, 'task and message receipts');
+  eq((await client.call('assign_task', taskArgs)).data.task_id, assigned.data.task_id, 'a retry is the same task');
+  const taskReply = await client.call('wait_for_reply', { ...assigned.data.wait_with.arguments, timeout_ms: 20000 }, 30000);
+  eq(taskReply.data.outcome, 'settled', `wait_with works as given: ${JSON.stringify(taskReply.data).slice(0, 300)}`);
+  const taskRows = await client.call('list_tasks', { member_id: 'kai', status: 'all' });
+  eq(taskRows.data.tasks.filter((task) => task.title === 'Check the fixture').length, 1, 'one task row'); eq(taskRows.data.tasks[0].source, 'person', 'from the person');
+  eq((await client.call('get_task', { task_id: assigned.data.task_id })).data.title, 'Check the fixture', 'get_task reads it');
+
   // Workspace reuse: omit it and the member's last bridge-owned workspace is used.
   const reuse = await client.call('send_message', { member_id: 'kai', text: 'Second direct turn' });
   ok(!reuse.isError, `workspace reused: ${reuse.data?.error || ''}`); eq(reuse.data.workspace, workspaceDir, 'reused workspace');
@@ -436,6 +513,11 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   ok(!JSON.stringify(channelThread).includes(SECRET_A), 'mirrored reply holds no raw token');
   const bridgeThreads = await api('/api/channels/channel-general/threads');
   ok(bridgeThreads.data.some((thread) => thread.id === dispatched.data.message.thread_id && thread.replyCount >= 1), 'bridge counted the dispatch on the thread');
+
+  // Nobody waits here, and the answer is still posted in the thread.
+  const unwaited = await client.call('send_message', { channel_id: 'channel-general', member_id: 'kai', text: 'Answer without a waiting client', workspace: workspaceDir });
+  const unwaitedReplies = await until(async () => { const found = (await client.call('get_messages', { channel_id: 'channel-general', thread_id: unwaited.data.message.thread_id })).data.messages; return found.length > 1 && found; }, 'the reply without a wait');
+  eq(unwaitedReplies.length, 2, 'the reply is posted once, without wait_for_reply');
 
   // Interrupt a running fake turn and a timed-out wait.
   const held = await client.call('send_message', { member_id: 'kai', text: 'HOLD fixture until interrupted', workspace: workspaceDir });
@@ -620,7 +702,7 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   const groupSend = await sender.call('send_channel_message', { channel_id: groupId, text: 'DELAY GROUP fixture review', member_ids: ['kai', 'iris'] });
   eq(groupSend.isError, false, `group send: ${groupSend.data?.error || ''}`);
   eq(groupSend.data.deliveries.length, 2, 'only selected members dispatched');
-  ok(groupSend.data.deliveries.every(item => item.run_id), 'both recipients return run receipts');
+  ok(groupSend.data.deliveries.every(item => item.run_id), `both recipients return run receipts: ${JSON.stringify(groupSend.data.deliveries)}`);
   await sender.close();
   const groupMessages = await until(async () => {
     const result = await afterRestart.call('get_messages', { channel_id: groupId, thread_id: groupSend.data.thread_id });

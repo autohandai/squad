@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { toolAnnotations } from './tool-safety.mjs';
 const id = { type: 'string', minLength: 1, maxLength: 256 };
 const owner = { type: 'object', properties: { kind: { type: 'string', enum: ['user', 'team'] }, issuer: { type: 'string', minLength: 1, maxLength: 1024 }, id }, required: ['kind', 'issuer', 'id'], additionalProperties: false };
 const format = { type: 'string', enum: ['json', 'yaml'], description: 'Equivalent portable backup encoding; default json.' };
-const tool = (name, description, properties = {}, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
+const tool = (name, description, properties = {}, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations: toolAnnotations(name) });
 export const OWNERSHIP_TOOLS = [
   tool('get_squad_context', 'Read the verified actor, selected personal/team owner and read/write entitlement. This client remains bound to that context.'),
   tool('list_squad_owners', 'List the current person’s personal Squad and existing Autohand team accounts. Discovery never imports or claims legacy agents.'),

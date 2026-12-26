@@ -1,0 +1,59 @@
+# ADR-0356: The Squad MCP says what its tools do, answers briefly and waits well
+
+2026-12-26
+
+## Context
+
+A review of the Squad MCP server from a connected client's side found:
+
+- `set_model` always failed, though the bridge had been able to change a
+  member's engine since the phone could (ADR-0291).
+- Three ways to send and two ways to wait, with descriptions that did not say
+  which to choose. A channel answer was only posted if somebody waited for it.
+- Most tools had no annotations, and the shared management tools were all marked
+  destructive unless read-only, so adding a member read like deleting one.
+- An outside client could not give a member a task or see what waited for the
+  person.
+- Replies were large. Measured on the owner's squad (22 members, 110 memories),
+  in characters as sent, with default arguments:
+
+  | Tool | Before | After |
+  | --- | --- | --- |
+  | `list_memories` | 72,511 | 9,560 |
+  | `list_routines` | 18,973 | 2,591 |
+  | `list_members` | 11,675 | 6,438 |
+  | `list_artifacts` | 7,229 | 4,417 |
+
+- The default wait was 60 seconds, the point where many clients give up.
+
+## Decision
+
+- `set_model` changes engine, model and effort through the same revision-checked
+  route as the phone. `list_models` gives the exact ids.
+- Every old tool name stays. `wait_for_reply` takes any receipt; sending tools
+  return the exact waiting call; descriptions say when to use which. Channel
+  answers are posted by the bridge, whether or not a client waits.
+- One list, `tool-safety.mjs`, says whether each operator and member tool reads,
+  adds or changes, and whether it reaches outside Squad. An unlisted tool is
+  announced as destructive and fails two checks.
+- `assign_task`, `list_tasks`, `get_task`, and `list_pending_approvals`, which
+  only reads. **Approvals are answered in Squad only.** A connected client is
+  often itself an agent, and one that could answer would approve its own work.
+- Lists return short rows with totals; `detail: "full"` keeps the old shape.
+  Results are sent as compact JSON.
+- Waits default to 45 seconds and send MCP progress when the client asks.
+
+## Consequences
+
+- A client that read `text`, `members` or `runs` in full from `list_memories` or
+  `list_routines` without asking must now pass `detail: "full"`, and
+  `ownership` moved from each member row to the top of `list_members`. The
+  copy inside the Autohand CLI keeps its older shape until it is refreshed.
+- Annotations are hints. A client may ignore them; Squad's own rules still
+  decide what is allowed.
+- The number of tools was not cut (the owner's choice): 84, about 60,700
+  characters of definitions, which some clients load on every turn.
+- `list_pending_approvals` cannot see folder requests, handoffs, workflow steps
+  or memory proposals, because only the Squad window holds them. It says so.
+- Progress is sent over stdio only.
+- Changing engine drops a pinned executable path, as it already did in the app.

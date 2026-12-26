@@ -93,7 +93,7 @@ export function MemberEngineQuick({ agent, api, harnesses = [], loading = false,
       {!saving && !error && unready && !dirty ? (
         <p className="text-xs text-muted-foreground">{fallbacks.length ? `Saved. Until ${assignmentLabel(draft, harnesses)} is ready, the fallbacks below answer.` : `Saved. With no fallback, messages wait until ${assignmentLabel(draft, harnesses)} is ready.`}</p>
       ) : null}
-      <p className="text-xs text-muted-foreground">Changes save as you make them and apply to the next message. Personality and permissions stay the same.</p>
+      <p className="text-xs leading-5 text-muted-foreground">Changes save as you make them and apply to the next message. Personality and permissions stay the same.</p>
     </div>
   );
 }

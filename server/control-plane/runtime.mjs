@@ -11,12 +11,13 @@
 // computer lifecycle are never exposed; see docs/integration/control-plane.md.
 
 import { randomUUID } from 'node:crypto';
+import { artifactRow, memoryRow, taskRow } from './compact.mjs';
 import { createManagementTools } from './management.mjs';
 import { createOwnershipTools } from './ownership-tools.mjs';
 
 import {
-  DEFAULT_WAIT_MS, MAX_MESSAGES, MAX_WAIT_MS, NOT_AVAILABLE_CODE, POLL_INTERVAL_MS, SERVER_NAME, SERVER_VERSION, TOOLS,
-  decodeFrames, encodeFrame, goalOutcome, negotiateProtocol, notAvailable, parseBridgeUrl, redactSecrets, redactedTail, runOutcome, validateArgs,
+  DEFAULT_WAIT_MS, MAX_MESSAGES, MAX_WAIT_MS, POLL_INTERVAL_MS, PROGRESS_INTERVAL_MS, SERVER_NAME, SERVER_VERSION, TOOLS,
+  decodeFrames, encodeFrame, goalOutcome, negotiateProtocol, parseBridgeUrl, redactSecrets, redactedTail, runOutcome, validateArgs,
 } from './control-plane.mjs';
 
 const HTTP_TIMEOUT_MS = 30_000;
@@ -118,6 +119,11 @@ function latestByMember(runs, goals) {
   return latest;
 }
 
+const STILL_WORKING = 'Still working. Call again with the same ids to keep waiting; nothing is resent.';
+// A quick look at first, then one a second: a long wait on a local bridge
+// needs no four reads a second.
+const pollDelay = (waited) => waited < 10_000 ? POLL_INTERVAL_MS : 1000;
+
 export function createTools(bridge) {
   async function channelsState() {
     return bridge.get('/api/channels');
@@ -166,7 +172,7 @@ export function createTools(bridge) {
       prompt: text,
       title,
       workspace: folder,
-      ...(channel ? { channelId: channel.channelId, threadId: channel.threadId, parentMessageId: channel.parentMessageId, channelName: channel.channelName } : {}),
+      ...(channel ? { channel: { channelId: channel.channelId, threadId: channel.threadId, parentMessageId: channel.parentMessageId, channelName: channel.channelName, operatorReply: true } } : {}),
     });
     return { kind: 'run', run_id: run?.id || '', status: run?.status || 'running', workspace: folder, transport: run?.transport || '', harness: run?.harness || '' };
   }
@@ -203,7 +209,8 @@ export function createTools(bridge) {
   }
 
   const tools = {
-    async list_members() {
+    async list_members({ query = '' } = {}) {
+      const wanted = query.trim().toLowerCase();
       const canonical = await bridge.get('/api/owned/members');
       const [presence, runs, goals, state] = await Promise.all([
         bridge.get('/api/members/presence').catch(() => ({ presence: {} })),
@@ -211,7 +218,7 @@ export function createTools(bridge) {
       ]);
       const latest = latestByMember(runs, goals);
       const rows = new Map(canonical.members.map(member => [member.id, { ...member, status: 'unknown', lastActivityAt: null }]));
-      const members = [...rows.values()].map((row) => {
+      const members = [...rows.values()].filter((row) => !wanted || `${row.name} ${row.role}`.toLowerCase().includes(wanted)).map(({ ownership: _ownership, ...row }) => {
         const current = presence?.presence?.[row.id] || {};
         const agent = state?.agentChannelAccess?.[row.id]?.agent || {};
         const last = latest.get(row.id) || {};
@@ -219,6 +226,8 @@ export function createTools(bridge) {
       });
       return {
         members,
+        total: rows.size,
+        ownership: canonical.ownership || null,
         snapshotAt: null,
         source: {
           roster: 'canonical selected-owner registry; mirrors never create members',
@@ -314,7 +323,7 @@ export function createTools(bridge) {
       if (!channel_id && thread_id) throw new Error('thread_id needs a channel_id');
       if (!channel_id) {
         const work = await startWork({ memberId: member_id, text: body, workspace, mode: mode || 'run' });
-        return { ...work, note: `The ${work.kind} is bridge-owned: it appears in the app's Mission Control${work.kind === 'goal' ? ' and the member\'s goals' : ''}, not as a direct-chat message. Use wait_for_reply with its id.` };
+        return { ...work, note: `The ${work.kind} is bridge-owned: it appears in the app's Mission Control${work.kind === 'goal' ? ' and the member\'s goals' : ''}, not as a direct-chat message. Use wait_for_reply with its id.`, wait_with: { tool: 'wait_for_reply', arguments: work.kind === 'goal' ? { goal_id: work.goal_id } : { run_id: work.run_id } } };
       }
       const state = await channelsState();
       const channel = (state?.channels || []).find((item) => item.id === channel_id);
@@ -338,21 +347,28 @@ export function createTools(bridge) {
         message: { id: messageId, channel_id, thread_id: threadId },
         ...(dispatched ? { run_id: dispatched.run_id, status: dispatched.status, workspace: dispatched.workspace, harness: dispatched.harness } : {}),
         dispatched: Boolean(dispatched),
+        ...(dispatched ? { wait_with: { tool: 'wait_for_reply', arguments: { run_id: dispatched.run_id } } } : {}),
         note: dispatched
-          ? 'A bridge-owned run was started for the member in this thread; wait_for_reply posts its reply into the thread when it settles.'
+          ? 'A run was started for the member. Its reply is posted into this thread when it finishes, whether or not you wait; read it with wait_for_reply.'
           : 'The message was posted. Nobody was dispatched: the bridge has no automatic channel responder; pass member_id to start a run for a member.',
       };
     },
 
-    async wait_for_reply({ run_id, goal_id, timeout_ms, tail_lines } = {}, { signal } = {}) {
-      if (!run_id && !goal_id) throw new Error('run_id or goal_id is required');
-      if (run_id && goal_id) throw new Error('pass run_id or goal_id, not both');
+    async wait_for_reply({ run_id, goal_id, member_id, message_id, timeout_ms, tail_lines } = {}, { signal, progress = () => {} } = {}) {
+      const given = [run_id, goal_id, message_id].filter(Boolean).length;
+      if (!given) throw new Error('run_id or goal_id is required, or member_id with message_id');
+      if (given > 1) throw new Error('pass one of run_id, goal_id or message_id');
+      if (message_id) {
+        if (!member_id) throw new Error('message_id needs member_id, the member it was sent to');
+        const receipt = await tools.wait_for_message({ member_id, message_id, timeout_ms: timeout_ms || DEFAULT_WAIT_MS }, { signal, progress });
+        return { kind: 'message', id: message_id, ...receipt };
+      }
       const budget = Math.min(Math.max(Number(timeout_ms) || DEFAULT_WAIT_MS, 1000), MAX_WAIT_MS);
       const started = Date.now();
       for (;;) {
         if (signal?.aborted) throw new Error('wait_for_reply was cancelled');
         if (run_id) {
-          const run = await bridge.get(`/api/runs/${encodeURIComponent(run_id)}`);
+          const run = await bridge.get(`/api/runs/${encodeURIComponent(run_id)}`, { signal });
           const outcome = runOutcome(run);
           if (outcome) {
             const reply = clip(redactSecrets(run.reply || ''), REPLY_CHARS);
@@ -360,17 +376,19 @@ export function createTools(bridge) {
             return { kind: 'run', id: run.id, ...outcome, status: run.status, reply, tail: redactedTail(run.logs, tail_lines), finishedAt: run.finishedAt || null, waitedMs: Date.now() - started, ...(run.channel ? { channel: run.channel, replyPostedToThread: mirrored } : {}) };
           }
           if (Date.now() - started >= budget) {
-            return { kind: 'run', id: run.id, outcome: 'timed-out', reason: `Still ${run.status} after ${budget} ms.`, status: run.status, reply: '', tail: redactedTail(run.logs, tail_lines), finishedAt: null, waitedMs: Date.now() - started };
+            return { kind: 'run', id: run.id, outcome: 'timed-out', reason: `Still ${run.status} after ${budget} ms.`, status: run.status, reply: '', tail: redactedTail(run.logs, tail_lines), finishedAt: null, waitedMs: Date.now() - started, next: STILL_WORKING };
           }
+          progress(Date.now() - started, budget, `Still ${run.status}`);
         } else {
-          const goal = await bridge.get(`/api/goals/${encodeURIComponent(goal_id)}`);
+          const goal = await bridge.get(`/api/goals/${encodeURIComponent(goal_id)}`, { signal });
           const outcome = goalOutcome(goal);
           const reply = clip(redactSecrets(goal.summary || goal.latestReply || ''), REPLY_CHARS);
           const tail = (Array.isArray(goal.evidence) ? goal.evidence : []).slice(-(Number(tail_lines) || 20)).map((line) => clip(redactSecrets(typeof line === 'string' ? line : JSON.stringify(line)), 500));
           if (outcome) return { kind: 'goal', id: goal.id, ...outcome, status: goal.status, reply, tail, turnCount: goal.turnCount || 0, finishedAt: goal.finishedAt || null, waitedMs: Date.now() - started };
-          if (Date.now() - started >= budget) return { kind: 'goal', id: goal.id, outcome: 'timed-out', reason: `Still running after ${budget} ms.`, status: goal.status, reply, tail, turnCount: goal.turnCount || 0, finishedAt: null, waitedMs: Date.now() - started };
+          if (Date.now() - started >= budget) return { kind: 'goal', id: goal.id, outcome: 'timed-out', reason: `Still running after ${budget} ms.`, status: goal.status, reply, tail, turnCount: goal.turnCount || 0, finishedAt: null, waitedMs: Date.now() - started, next: STILL_WORKING };
+          progress(Date.now() - started, budget, `Goal ${goal.status}, turn ${goal.turnCount || 0}`);
         }
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+        await new Promise((resolve) => setTimeout(resolve, pollDelay(Date.now() - started)));
       }
     },
 
@@ -389,8 +407,84 @@ export function createTools(bridge) {
       return { kind: 'member', id: member_id, stoppedRuns: result?.stoppedRuns || 0, closedSessions: result?.closedSessions || 0, pausedGoals: Array.isArray(result?.pausedGoals) ? result.pausedGoals.length : 0 };
     },
 
-    async set_model() {
-      throw notAvailable('set_model', 'a member\'s harness and model are chosen in the app and sent with each turn; the bridge only holds the global provider settings.', 'Change the model in the member\'s settings in the app.');
+    async set_model({ member_id, engine, model, effort, expected_revision } = {}) {
+      if (engine === undefined && model === undefined && effort === undefined) throw new Error('Choose an engine, model or effort to change. list_models shows what is available.');
+      const path = `/api/control-plane/members/${encodeURIComponent(member_id)}`;
+      const before = await bridge.get(path);
+      const current = before.harness || {};
+      const harness = engine || current.id || 'autohand';
+      const same = harness === (current.id || 'autohand');
+      // What isn't named stays, unless the engine or model it belonged to went.
+      const nextModel = model ?? (same ? current.model || '' : '');
+      const nextEffort = effort ?? (same && nextModel === (current.model || '') ? current.effort || '' : '');
+      const saved = await bridge.put(`${path}/runtime`, { harness, model: nextModel, effort: nextEffort, expectedRevision: expected_revision ?? before.revision });
+      return {
+        member_id, name: saved.name, revision: saved.revision,
+        engine: saved.harness?.id || harness, model: saved.harness?.model || 'engine default', effort: saved.harness?.effort || 'default',
+        previous: { engine: current.id || 'autohand', model: current.model || 'engine default', effort: current.effort || 'default' },
+        fallbacks: (saved.modelRouting?.fallbacks || []).map((row) => ({ engine: row.harness?.id, model: row.harness?.model || 'engine default' })),
+        takes_effect: 'next_turn',
+      };
+    },
+
+    async list_models({ engine, query = '' } = {}) {
+      if (!engine) {
+        const { harnesses = [] } = await bridge.get('/api/harnesses');
+        return { engines: harnesses.map((row) => ({ id: row.id, name: row.label || row.id, ready: row.status === 'ready', status: row.status, ...(row.status === 'ready' ? {} : { detail: row.detail || '' }), ...(row.account?.label ? { account: row.account.label } : {}) })) };
+      }
+      const known = await bridge.get('/api/harnesses');
+      // An unknown id would quietly read as Autohand Code further down.
+      if (!engine.startsWith('acp:') && !(known.harnesses || []).some((row) => row.id === engine)) throw new Error(`${engine} is not an engine this computer knows. Call list_models without engine for the ids.`);
+      const catalog = await bridge.get(`/api/harnesses/models?${new URLSearchParams({ id: engine })}`, { timeoutMs: 30_000 });
+      const wanted = query.trim().toLowerCase();
+      const models = (catalog.models || []).filter((row) => !wanted || `${row.id} ${row.label}`.toLowerCase().includes(wanted));
+      return {
+        engine, default_model: catalog.defaultModel || '', total: models.length,
+        models: models.slice(0, 100).map((row) => ({ id: row.id, ...(row.label && row.label !== row.id ? { name: row.label } : {}), ...(row.efforts?.length ? { efforts: row.efforts } : {}) })),
+        ...(catalog.modelSelection === false ? { note: 'This engine chooses its own model.' } : catalog.unlisted || catalog.stale ? { note: catalog.reason || catalog.detail || 'The model list could not be read.' } : {}),
+      };
+    },
+
+    async assign_task({ member_id, title, detail = '', request_id } = {}) {
+      const receipt = await bridge.post('/api/work/assign', { memberId: member_id, title, detail, requestId: request_id });
+      return {
+        task_id: receipt.taskId, message_id: receipt.queueItemId, member_id, status: receipt.status, duplicate: receipt.duplicate === true,
+        note: 'Queued behind the member\'s current work; this is not a promise that it is done.',
+        wait_with: { tool: 'wait_for_reply', arguments: { member_id, message_id: receipt.queueItemId } },
+      };
+    },
+
+    async list_tasks({ member_id, status = 'unfinished', limit = 20, offset = 0 } = {}) {
+      const { tasks = [] } = await bridge.get(`/api/work${member_id ? `?memberId=${encodeURIComponent(member_id)}` : ''}`);
+      const found = tasks.filter((task) => status === 'all' || (status === 'unfinished' ? task.status !== 'done' : task.status === status))
+        .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      return { tasks: found.slice(offset, offset + limit).map(taskRow), total: found.length, offset, hasMore: offset + limit < found.length };
+    },
+
+    get_task: ({ task_id } = {}) => bridge.get(`/api/work/${encodeURIComponent(task_id)}`),
+
+    async list_pending_approvals({ member_id } = {}) {
+      const unread = [];
+      const read = async (what, path, rows) => {
+        try { return rows(await bridge.get(path)); } catch { unread.push(what); return []; }
+      };
+      const lists = await Promise.all([
+        read('permission requests', '/api/chat/permissions', ({ pending = [] }) => pending.map((row) => ({ kind: 'permission', id: row.requestId, member_id: row.agentId, summary: [row.tool, row.description].filter(Boolean).join(': '), asked_at: row.createdAt }))),
+        read('questions', '/api/chat/questions', ({ pending = [] }) => pending.map((row) => ({ kind: 'question', id: row.requestId, member_id: row.agentId, summary: row.question, options: row.options, asked_at: row.createdAt }))),
+        read('requested changes', '/api/member-requests', ({ requests = [] }) => requests.map((row) => ({ kind: 'change', id: row.id, member_id: row.memberId, summary: row.summary, asked_at: row.createdAt }))),
+        read('proposed routines', '/api/routines/proposals', ({ proposals = [] }) => proposals.filter((row) => row.status === 'proposed' && !row.expired).map((row) => ({ kind: 'routine', id: row.id, member_id: row.memberId, summary: `${row.title}: ${row.description}`, asked_at: row.createdAt }))),
+        read('proposed channels', '/api/channels', ({ agentChannelActions = [] }) => agentChannelActions.filter((row) => row.status === 'proposed').map((row) => ({ kind: 'channel', id: row.id, member_id: row.actorId, summary: `Create #${row.action?.name || 'a channel'}`, asked_at: row.createdAt }))),
+        read('suggested teammates', '/api/teammate-suggestions', ({ suggestions = [] }) => suggestions.map((row) => ({ kind: 'teammate', id: row.id, member_id: row.memberId || '', summary: `Add a ${row.role}`, asked_at: row.createdAt }))),
+        // Only that something is needed and by whom: never a value or a field.
+        read('secrets and payments', '/api/vault/requests?status=pending', ({ requests = [] }) => requests.map((row) => ({ kind: row.type === 'payment' ? 'payment' : 'secret', id: row.id, member_id: row.memberId || '', summary: row.type === 'payment' ? `Pay ${row.request?.amount || ''} ${row.request?.currency || ''} to ${row.request?.merchant || 'a shop'}` : `Needs ${row.request?.label || 'a secret'}`, asked_at: row.createdAt }))),
+      ]);
+      const pending = lists.flat().filter((row) => !member_id || row.member_id === member_id)
+        .map((row) => ({ ...row, summary: clip(redactSecrets(row.summary || ''), 300) }))
+        .sort((a, b) => String(b.asked_at || '').localeCompare(String(a.asked_at || '')));
+      return {
+        pending, total: pending.length, ...(unread.length ? { could_not_read: unread } : {}),
+        note: 'Only the person can answer these, in Squad. Folder requests, handoffs, workflow steps and memory proposals are kept by the Squad window and are not listed here.',
+      };
     },
 
     async message_member({ member_id, text, workspace } = {}) {
@@ -401,7 +495,7 @@ export function createTools(bridge) {
       if (!folder) throw new Error(`Choose a workspace for ${member_id} in Squad, or pass workspace explicitly.`);
       const item = await bridge.post(`/api/queues/${encodeURIComponent(member_id)}/items`, { text, workspace: folder });
       const queue = await bridge.get(`/api/queues/${encodeURIComponent(member_id)}`);
-      return { member_id, message_id: item.id, status: item.status, workspace: folder, paused: queue.paused === true, pauseReason: queue.pauseReason || '' };
+      return { member_id, message_id: item.id, status: item.status, workspace: folder, paused: queue.paused === true, pauseReason: queue.pauseReason || '', wait_with: { tool: 'wait_for_reply', arguments: { member_id, message_id: item.id } } };
     },
 
     async get_conversation({ member_id, limit = 30, since = '' } = {}) {
@@ -414,8 +508,10 @@ export function createTools(bridge) {
       return { ...queue, items: (queue.items || []).slice(-limit) };
     },
 
-    async wait_for_message({ member_id, message_id, timeout_ms = 20000 } = {}, { signal } = {}) {
-      const deadline = Date.now() + Math.min(timeout_ms, 25000);
+    async wait_for_message({ member_id, message_id, timeout_ms = 20000 } = {}, { signal, progress = () => {} } = {}) {
+      const started = Date.now();
+      const budget = Math.min(timeout_ms, MAX_WAIT_MS);
+      const deadline = started + budget;
       let previousQueue;
       while (true) {
         if (signal?.aborted) throw new Error('Wait cancelled; the message remains queued.');
@@ -437,20 +533,23 @@ export function createTools(bridge) {
         const item = (queue.items || []).find(item => item.id === message_id);
         if (!item) throw Object.assign(new Error('Message receipt not found for this member.'), { status: 404 });
         const outcome = item.status === 'done' ? 'settled' : ['failed', 'cancelled'].includes(item.status) ? 'failed' : queue.paused ? 'needs-you' : Date.now() >= deadline ? 'timed-out' : '';
-        if (outcome) return { member_id, message_id, outcome, status: item.status, reply: clip(item.reply, REPLY_CHARS), reason: item.error || queue.pauseReason || '', finishedAt: item.finishedAt };
-        await new Promise(resolve => setTimeout(resolve, Math.min(POLL_INTERVAL_MS, Math.max(1, deadline - Date.now()))));
+        if (outcome) return { member_id, message_id, outcome, status: item.status, reply: clip(item.reply, REPLY_CHARS), reason: item.error || queue.pauseReason || '', finishedAt: item.finishedAt, ...(outcome === 'timed-out' ? { next: STILL_WORKING } : {}) };
+        progress(Date.now() - started, budget, item.status === 'queued' ? 'Waiting for the member\'s current work' : `Message ${item.status}`);
+        await new Promise(resolve => setTimeout(resolve, Math.min(pollDelay(Date.now() - started), Math.max(1, deadline - Date.now()))));
       }
     },
 
-    async list_artifacts({ member_id, query = '', limit = 50 } = {}) {
-      const data = await bridge.get(`/api/artifacts?${new URLSearchParams({ owner: member_id || '', query })}`);
-      return { artifacts: (data.artifacts || []).slice(0, limit) };
+    async list_artifacts({ member_id, query = '', limit = 20, offset = 0 } = {}) {
+      const all = (await bridge.get(`/api/artifacts?${new URLSearchParams({ owner: member_id || '', query })}`)).artifacts || [];
+      return { artifacts: all.slice(offset, offset + limit).map(artifactRow), total: all.length, offset, hasMore: offset + limit < all.length };
     },
 
     async get_artifact({ artifact_id } = {}) { return bridge.get(`/api/artifacts/${encodeURIComponent(artifact_id)}`); },
 
-    async list_memories({ member_id, query = '', limit = 50, offset = 0 } = {}) {
-      return bridge.get(`/api/memory?${new URLSearchParams({ owner: member_id || '', query, limit: String(limit), offset: String(offset) })}`);
+    async list_memories({ member_id, query = '', limit = 20, offset = 0, detail = 'summary' } = {}) {
+      const data = await bridge.get(`/api/memory?${new URLSearchParams({ owner: member_id || '', query, limit: String(limit), offset: String(offset) })}`);
+      if (detail === 'full') return data;
+      return { records: (data.records || []).map(memoryRow), total: data.total, offset: data.offset, hasMore: data.hasMore, ...(data.warnings?.length ? { warnings: data.warnings } : {}) };
     },
 
     async read_memory({ memory_id } = {}) { return bridge.get(`/api/memory/${encodeURIComponent(memory_id)}`); },
@@ -464,7 +563,22 @@ const TOOL_BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
 export function createRpcHandler(tools, { bridgeUrl } = {}) {
   const inflight = new Map();
-  async function callTool(params, id) {
+  /**
+   * `notifications/progress` for a call whose client sent a progressToken
+   * (MCP 2025-06-18): the first after five seconds, then every five. Clients
+   * that restart their timeout on progress can then wait as long as they ask.
+   */
+  function progressFor(params, notify) {
+    const token = params?._meta?.progressToken;
+    if (!notify || (typeof token !== 'string' && typeof token !== 'number')) return undefined;
+    let last = 0;
+    return (elapsedMs, totalMs, message) => {
+      if (elapsedMs - last < PROGRESS_INTERVAL_MS) return;
+      last = elapsedMs;
+      notify({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: Math.round(elapsedMs / 1000), total: Math.round(totalMs / 1000), message } });
+    };
+  }
+  async function callTool(params, id, notify) {
     const name = String(params?.name || '');
     const tool = TOOL_BY_NAME.get(name);
     if (!tool) throw Object.assign(new Error(`unknown tool ${name || '(empty)'}`), { rpc: -32602 });
@@ -476,10 +590,10 @@ export function createRpcHandler(tools, { bridgeUrl } = {}) {
     if (id !== undefined && id !== null) inflight.set(id, controller);
     try {
       const redact = value => typeof value === 'string' ? redactSecrets(value) : Array.isArray(value) ? value.map(redact) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redact(entry)])) : value;
-      const result = redact(await tools[name](args, { signal: controller.signal }));
-      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result, isError: false };
+      const result = redact(await tools[name](args, { signal: controller.signal, progress: progressFor(params, notify) }));
+      return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: false };
     } catch (error) {
-      const message = redactSecrets(error?.code === NOT_AVAILABLE_CODE ? error.message : `${name} failed: ${error?.message || error}`);
+      const message = redactSecrets(`${name} failed: ${error?.message || error}`);
       const payload = { error: message, ...(error?.code ? { code: error.code } : {}), ...(error?.status ? { status: error.status } : {}) };
       return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload, isError: true };
     } finally {
@@ -487,7 +601,7 @@ export function createRpcHandler(tools, { bridgeUrl } = {}) {
     }
   }
 
-  return async function handle(request) {
+  return async function handle(request, { notify } = {}) {
     if (!request || typeof request !== 'object' || request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
       return { jsonrpc: '2.0', id: request?.id ?? null, error: { code: -32600, message: 'invalid request' } };
     }
@@ -505,14 +619,14 @@ export function createRpcHandler(tools, { bridgeUrl } = {}) {
           protocolVersion: negotiateProtocol(params?.protocolVersion),
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-          instructions: `Coordinates the Autohand Squad bridge at ${bridgeUrl}. Use list_members to select an agent, message_member for a queued direct conversation, get_conversation for history and wait_for_message for its reply. Use get_member_profile before revision-checked profile, ability, folder or skill edits. Channels support private groups and explicit recipient dispatch; routines support timezone previews, saved schedules and manual runs. Also reads Library artifacts and memories and independent runs/goals. Delete saved conversations only when the person explicitly asks; delete_channel requires confirm_delete:true. Notification preferences belong to the person using this operator connection. Approvals, credentials and computer lifecycle stay in the app.`,
+          instructions: `Coordinates the Autohand Squad bridge at ${bridgeUrl}. Use list_members to select an agent, message_member to talk to them, assign_task to give them work, send_channel_message to post in a channel, and wait_for_reply for any of the answers; get_conversation reads the history. set_model changes what a member runs on, with ids from list_models. Use get_member_profile before revision-checked profile, ability, folder or skill edits. Channels support private groups and explicit recipient dispatch; routines support timezone previews, saved schedules and manual runs. Also reads Library artifacts and memories and independent runs/goals. Delete saved conversations only when the person explicitly asks; delete_channel requires confirm_delete:true. Notification preferences belong to the person using this operator connection. list_pending_approvals shows what waits for the person; answering it, credentials and computer lifecycle stay in the app.`,
         };
       } else if (method === 'ping') {
         result = {};
       } else if (method === 'tools/list') {
         result = { tools: TOOLS };
       } else if (method === 'tools/call') {
-        result = await callTool(params, id);
+        result = await callTool(params, id, notify);
       } else {
         throw Object.assign(new Error(`method not found: ${method}`), { rpc: -32601 });
       }
@@ -539,7 +653,7 @@ export async function serveStdio({ input = process.stdin, output = process.stdou
       if (responses.length) write(responses, framing);
       return;
     }
-    write(await handle(parsed), framing);
+    write(await handle(parsed, { notify: (message) => write(message, framing) }), framing);
   };
   await new Promise((resolve) => {
     const onData = (chunk) => {

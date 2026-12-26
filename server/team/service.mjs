@@ -22,6 +22,7 @@ import { PROFILE_LIMITS } from "../../src/lib/member-shaping.js";
 import { BIRDS, searchBirds } from "../../src/lib/bird-cast.js";
 import { MANAGED_MANAGEMENT_TOOLS } from '../control-plane/management.mjs';
 import { SERVER_VERSION } from '../control-plane/control-plane.mjs';
+import { toolAnnotations } from '../control-plane/tool-safety.mjs';
 
 export const TEAM_MCP_SERVER_NAME = "autohand-squad";
 export const TEAM_MAX_DEPTH = 3;
@@ -153,7 +154,6 @@ const TOOLS = [
     name: "squad_get_profile",
     description: "Read your persisted name, role, description, instructions, personality and selected skills. Use the returned revision to verify a profile change. Teammates' public roles, capabilities and project folders are in squad_team.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    annotations: { readOnlyHint: true },
   },
   {
     name: "squad_update_memory",
@@ -164,13 +164,11 @@ const TOOLS = [
     name: "squad_channels",
     description: "List channels you belong to, with ids, purpose, members and reply display mode. Listing a channel does not grant access to any teammate's project files.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    annotations: { readOnlyHint: true },
   },
   {
     name: "squad_channel_messages",
     description: "Read recent messages in a channel you belong to. Pass its ID, unique name or #name in channel_id and optionally restrict to one thread. Returns persisted pending, failed and completed states without presenting unfinished work as a reply.",
     inputSchema: { type: "object", properties: { channel_id: { type: "string", minLength: 1, maxLength: 200 }, thread_id: { type: "string", maxLength: 200 }, limit: { type: "integer", minimum: 1, maximum: 100 } }, required: ["channel_id"], additionalProperties: false },
-    annotations: { readOnlyHint: true },
   },
   {
     name: "squad_post_channel",
@@ -186,7 +184,6 @@ const TOOLS = [
     name: "squad_work_plan",
     description: "Read your own persisted work plan, including task ids and their current states. Use squad_task to add, update or finish one. Use squad_assign_task to queue work for a teammate.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    annotations: { readOnlyHint: true },
   },
   {
     name: "squad_assign_task",
@@ -212,25 +209,21 @@ const TOOLS = [
     name: "squad_search_memory",
     description: "Search collected Squad memories, saved profile Markdown and your own Autohand memory by words and local text similarity. Only team, your own, explicitly shared and current-project memories are returned. No external embedding API is called.",
     inputSchema: { type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 2000 }, limit: { type: "integer", minimum: 1, maximum: 20 } }, required: ["query"], additionalProperties: false },
-    annotations: { readOnlyHint: true },
   },
   {
     name: "squad_memory_graph",
     description: "Inspect memories and saved relationships you may read. Computed text similarity is optional and labelled derived; it is not evidence of a saved relationship.",
     inputSchema: { type: "object", properties: { query: { type: "string", maxLength: 2000 }, similarity: { type: "boolean" } }, additionalProperties: false },
-    annotations: { readOnlyHint: true },
   },
   {
     name: "squad_read_memory",
     description: "Read a collected memory by its exact id from search or the graph, including its source and visibility. Private and other-project memories remain inaccessible.",
     inputSchema: { type: "object", properties: { id: { type: "string", maxLength: 256 } }, required: ["id"], additionalProperties: false },
-    annotations: { readOnlyHint: true },
   },
   {
     name: "squad_dream_log",
     description: "Read your Dreaming record: when you last tidied your memory between chats, what each run added, removed, moved into notes or had rejected by Squad's checks, and your note topics. Read-only; notes themselves are found with squad_search_memory. To change a memory, the person tells you and you use squad_remember, squad_update_memory or squad_forget.",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 20 } }, additionalProperties: false },
-    annotations: { readOnlyHint: true },
   },
   {
     name: "squad_share_memory",
@@ -361,6 +354,13 @@ TOOLS.push(
   { name: "squad_member_files", description: "List your own managed files and their portable paths and checksums. Runtime credentials and external working-folder contents are excluded.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "squad_export_member", description: "Save your own JSON/YAML portable backup with managed files for the person to download in Squad. Does not export the whole account/team or change ownership. Runtime credentials and external project contents are excluded.", inputSchema: { type: "object", properties: { format: { type: "string", enum: ["json", "yaml"] } }, additionalProperties: false } },
 );
+TOOLS.push({
+  name: "squad_requests",
+  description: "See the changes you asked to make that wait for the person, and what they answered (waiting, allowed, denied, failed, expired). A change that returned waiting_for_person is applied by Squad when they allow it; do not send it again.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+});
+// What each tool may do, said once for every tool (ADR-0356).
+for (const tool of TOOLS) tool.annotations = toolAnnotations(tool.name);
 export const TEAM_TOOL_NAMES = TOOLS.map((tool) => tool.name);
 const CHAT_READ_CHARS = 14_000;
 
@@ -382,7 +382,7 @@ export function savedChatTranscript(record) {
 }
 
 const record = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const text = (value) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }], structuredContent: typeof value === "string" ? { message: value } : value });
+const text = (value) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }], structuredContent: typeof value === "string" ? { message: value } : value });
 const failure = (message) => ({ content: [{ type: "text", text: message }], structuredContent: { error: message }, isError: true });
 const clip = (value, limit) => { const s = String(value ?? ""); return s.length > limit ? `${s.slice(0, limit)}…` : s; };
 // MCP results become the next model prompt. Collected files can be much
@@ -482,7 +482,7 @@ export function teamInstructions({ memory = [], memberId = "", depth = 0 } = {})
   return sections.join("\n\n");
 }
 
-export function createTeamService({ replyEmail = null, emailPolicyFor = null, reportFeedback = null, recipes = null, stateDir, rootDir, bridgeUrl, nodePath = process.execPath, members, isBusy, deliver, runAction, assignTask, getProfile, getWorkPlan, getModels, setFallbacks, setAvatar, memoryLibrary, dreams = () => null, artifacts, ownedData, manageMembers, suggestTeammate, channels = {}, chats = null, askPerson = null, emit = () => {} }) {
+export function createTeamService({ replyEmail = null, emailPolicyFor = null, reportFeedback = null, recipes = null, memberRequests = null, stateDir, rootDir, bridgeUrl, nodePath = process.execPath, members, isBusy, deliver, runAction, assignTask, getProfile, getWorkPlan, getModels, setFallbacks, setAvatar, memoryLibrary, dreams = () => null, artifacts, ownedData, manageMembers, suggestTeammate, channels = {}, chats = null, askPerson = null, emit = () => {} }) {
   const store = createTeamStore({ stateDir });
   const sessions = new Map();
   const byToken = new Map();
@@ -748,6 +748,11 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
           }
           addReceipt(session, { id: `team-teaching-${operationId}`, type: "team_teaching", actorId: self.id, status: "applied", memoryId: memory.id, deliveryIds: deliveries.map(item => item.deliveryId), message: `Saved the lesson for the team; ${deliveries.length} teammate ${deliveries.length === 1 ? "delivery" : "deliveries"} recorded.` });
           return text({ memoryId: memory.id, saved: !memory.duplicate, deliveries, note: "The lesson is saved. Report each delivery's state; collect answers with squad_replies before claiming teammates replied." });
+        }
+        case "squad_requests": {
+          if (!memberRequests) throw new TeamError("Requests are unavailable in this runtime.");
+          const rows = (await memberRequests(session.memberId)).slice(0, 20);
+          return text({ requests: rows.map((row) => ({ request_id: row.id, change: row.summary, status: row.status === "pending" ? "waiting" : row.status, asked_at: row.createdAt, ...(row.decidedAt ? { answered_at: row.decidedAt, result: row.result } : {}) })) });
         }
         case "squad_replies": {
           const { replies, waiting } = await store.takeReplies(session.memberId);

@@ -59,7 +59,7 @@ export function createTaskAssignments({ work, queue, dispatcher, prepare, emit =
       } else {
         // Resolve and validate the saved target before recording a commitment.
         await prepare(to.id);
-        task = taskInputFrom({ title, detail }, null, { memberId: to.id, source: 'handoff', by: 'member' });
+        task = taskInputFrom({ title, detail }, null, from.id === 'person' ? { memberId: to.id, source: 'person', by: 'person' } : { memberId: to.id, source: 'handoff', by: 'member' });
         task.assignment = { fromId: from.id, fromName: from.name || from.id, requestKey: key, digest, queueItemId: '', state: 'pending', depth, ancestorIds };
         work.replaceTask(task);
         await work.save();

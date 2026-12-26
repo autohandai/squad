@@ -6,16 +6,17 @@
 import { MANAGEMENT_TOOLS } from './management.mjs';
 import { isLiveRunStatus } from '../../src/lib/run-status.js';
 import { OWNERSHIP_TOOLS } from './ownership-tools.mjs';
+import { toolAnnotations } from './tool-safety.mjs';
 
 export const SERVER_NAME = 'autohand-squad-control-plane';
-export const SERVER_VERSION = '2.4.0';
+export const SERVER_VERSION = '2.5.0';
 export const PROTOCOL_VERSIONS = ['2024-11-05', '2025-03-26', '2025-06-18'];
 export const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:19821';
-export const NOT_AVAILABLE_CODE = 'not_available_from_bridge';
 export const MAX_MESSAGES = 200;
 export const MAX_TAIL_LINES = 60;
 export const MAX_WAIT_MS = 600_000;
-export const DEFAULT_WAIT_MS = 60_000;
+export const DEFAULT_WAIT_MS = 45_000; // under the 60 s after which many clients give up on a call
+export const PROGRESS_INTERVAL_MS = 5_000;
 export const POLL_INTERVAL_MS = 400;
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
@@ -111,8 +112,8 @@ const id = (description) => ({ type: 'string', minLength: 1, maxLength: 200, des
 export const TOOLS = [
   {
     name: 'list_members',
-    description: 'List only canonical members belonging to the selected personal/team Squad, supplemented with available live presence and work metadata. Use member ids to address messages unambiguously.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    description: 'The members of the selected Squad: id, name, role, whether they are working now, their engine and last folder. Start here; every other tool takes the member id. query narrows by name or role.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string', maxLength: 100 } }, additionalProperties: false },
   },
   {
     name: 'list_channels',
@@ -165,7 +166,7 @@ export const TOOLS = [
   },
   {
     name: 'send_message',
-    description: 'Post text to a channel (channel_id) and, when member_id is also given, start a bridge-owned run for that member in the new thread. Or send directly to a member (member_id only): starts a bridge-owned run (mode "run", default) or a durable goal (mode "goal") and returns its id for wait_for_reply. The bridge has no automatic channel responder: a channel message without member_id is posted but nobody is dispatched. Runs need a workspace folder; when omitted, the member\'s last bridge-owned workspace is reused.',
+    description: 'Start separate work outside the member\'s chat: an independent run (mode "run", default) or a long-running goal (mode "goal"), which appears under Work and not in their conversation. To talk to a member use message_member; to give them a task use assign_task; to post in a channel use send_channel_message. Also accepts channel_id (with member_id to have one member answer in the thread) for existing integrations. Runs need a workspace folder; when omitted, the member\'s last one is reused.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -183,13 +184,15 @@ export const TOOLS = [
   },
   {
     name: 'wait_for_reply',
-    description: `Wait for a run (run_id) or goal (goal_id) started by send_message. Returns settled, needs-you, failed or timed-out with the reply and a redacted log tail; keys and tokens are replaced with [redacted]. A settled channel run also posts its reply into the thread.`,
+    description: `Wait for an answer. Pass what the sending tool returned: run_id (send_message, send_channel_message), goal_id, or member_id with message_id (message_member, assign_task). Returns outcome settled, needs-you, failed or timed-out, with the reply; keys and tokens are replaced with [redacted]. timed-out means the work is still going: call again with the same ids. Waiting never cancels or resends anything. Reports progress every few seconds to clients that ask for it.`,
     inputSchema: {
       type: 'object',
       properties: {
         run_id: id('Run to wait for.'),
         goal_id: id('Goal to wait for.'),
-        timeout_ms: { type: 'integer', minimum: 1000, maximum: MAX_WAIT_MS, description: `Default ${DEFAULT_WAIT_MS}.` },
+        member_id: id('With message_id: the member it was sent to.'),
+        message_id: id('Message receipt to wait for.'),
+        timeout_ms: { type: 'integer', minimum: 1000, maximum: MAX_WAIT_MS, description: `Default ${DEFAULT_WAIT_MS}. Many clients stop a call after 60 seconds; ask for longer only if yours allows it.` },
         tail_lines: { type: 'integer', minimum: 1, maximum: MAX_TAIL_LINES, description: 'Log lines in the tail (default 20).' },
       },
       additionalProperties: false,
@@ -206,16 +209,48 @@ export const TOOLS = [
   },
   {
     name: 'set_model',
-    description: 'Not available from the bridge: a member\'s harness and model are chosen in the app and sent with each turn; the bridge only holds the global provider settings. This tool always returns the documented error.',
+    description: 'Change the engine, model or reasoning effort a member runs with. Send only what changes: a model alone keeps the engine; a new engine starts on its own default model unless you name one. Get exact ids from list_models. Saved with a revision check and used from the member\'s next turn; work already running is not interrupted. Members on another computer are changed on that computer.',
     inputSchema: {
       type: 'object',
-      properties: { member_id: id('Member.'), model: { type: 'string', maxLength: 120 }, provider: { type: 'string', maxLength: 60 } },
+      properties: {
+        member_id: id('Member id from list_members.'),
+        engine: { type: 'string', minLength: 1, maxLength: 120, description: 'Engine id from list_models, such as codex or claude. Omit to keep the current one.' },
+        model: { type: 'string', maxLength: 200, description: 'Exact model id from list_models; an empty string returns to the engine\'s default.' },
+        effort: { type: 'string', maxLength: 20, description: 'Reasoning effort the engine and model take; an empty string returns to the default.' },
+        expected_revision: { type: 'integer', minimum: 0, description: 'Refuse the change if the member\'s profile was edited since this revision.' },
+      },
+      required: ['member_id'],
       additionalProperties: false,
     },
   },
   {
+    name: 'list_models',
+    description: 'Without engine: the engines on this computer and whether each is ready. With engine: the model ids that engine reports, for set_model. Runs no model and changes nothing.',
+    inputSchema: { type: 'object', properties: { engine: { type: 'string', minLength: 1, maxLength: 120 }, query: { type: 'string', maxLength: 100, description: 'Only models whose id or name contains this.' } }, additionalProperties: false },
+  },
+  {
+    name: 'assign_task',
+    description: 'Give a member a task. It appears in their Tasks and is queued behind their current work; they report its outcome on the task. Use this for work to be done, message_member for conversation. Reuse request_id when retrying: the same task is never added twice. Wait with wait_for_reply (member_id and the returned message_id), or check later with get_task.',
+    inputSchema: { type: 'object', properties: { member_id: id('Member who does the work.'), title: { type: 'string', minLength: 1, maxLength: 160 }, detail: { type: 'string', maxLength: 2000, description: 'What done looks like, self-contained.' }, request_id: { type: 'string', minLength: 1, maxLength: 128 } }, required: ['member_id', 'title', 'request_id'], additionalProperties: false },
+  },
+  {
+    name: 'list_tasks',
+    description: 'Members\' tasks, most recently changed first, with status and outcome. Unfinished ones unless you ask for a status.',
+    inputSchema: { type: 'object', properties: { member_id: id('Only this member.'), status: { type: 'string', enum: ['unfinished', 'open', 'doing', 'blocked', 'done', 'all'] }, limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: { type: 'integer', minimum: 0, maximum: 100000 } }, additionalProperties: false },
+  },
+  {
+    name: 'get_task',
+    description: 'Read one task in full: detail, status, outcome and history.',
+    inputSchema: { type: 'object', properties: { task_id: id('Task id from assign_task or list_tasks.') }, required: ['task_id'], additionalProperties: false },
+  },
+  {
+    name: 'list_pending_approvals',
+    description: 'What is waiting for the person right now: members\' permission requests and questions, changes members asked to make, proposed routines and channels, suggested teammates, and secrets or payments they need. Read-only on purpose: only the person can answer, in Squad, so tell them what is waiting.',
+    inputSchema: { type: 'object', properties: { member_id: id('Only this member.') }, additionalProperties: false },
+  },
+  {
     name: 'message_member',
-    description: 'Send a real direct message to an existing Squad member. Returns a durable message_id immediately. Messages run in queue order without interrupting current work, reuse the member\'s saved workspace when omitted, and appear in the app conversation. Does not resume a paused queue. Use wait_for_message for the reply.',
+    description: 'Talk to a member: a direct message in their conversation, the same one the person sees in Squad. This is the usual way to ask a member something. Returns a durable message_id at once; messages run in order without interrupting current work, in the member\'s saved workspace unless you pass one. Does not resume a paused queue. Read the answer with wait_for_reply (member_id and message_id).',
     inputSchema: { type: 'object', properties: { member_id: id('Recipient member id from list_members.'), text: { type: 'string', minLength: 1, maxLength: 20000 }, workspace: { type: 'string', minLength: 1, maxLength: 1000, description: 'Explicit project override; otherwise reuse the member workspace.' } }, required: ['member_id', 'text'], additionalProperties: false },
   },
   {
@@ -230,13 +265,13 @@ export const TOOLS = [
   },
   {
     name: 'wait_for_message',
-    description: 'Wait for a direct-message receipt from message_member. Returns settled, failed, needs-you (paused queue), or timed-out; waiting never cancels or resends the message.',
-    inputSchema: { type: 'object', properties: { member_id: id('Recipient member id.'), message_id: id('Durable message receipt id.'), timeout_ms: { type: 'integer', minimum: 1000, maximum: 25000, description: 'Default 20000; repeat with the same receipt if timed out.' } }, required: ['member_id', 'message_id'], additionalProperties: false },
+    description: 'The same as wait_for_reply with member_id and message_id, kept for existing integrations.',
+    inputSchema: { type: 'object', properties: { member_id: id('Recipient member id.'), message_id: id('Durable message receipt id.'), timeout_ms: { type: 'integer', minimum: 1000, maximum: MAX_WAIT_MS, description: 'Default 20000; repeat with the same receipt if timed out.' } }, required: ['member_id', 'message_id'], additionalProperties: false },
   },
   {
     name: 'list_artifacts',
-    description: 'Find published agent artifacts in the Squad Library. Returns metadata and local preview/download links, without executing artifact content.',
-    inputSchema: { type: 'object', properties: { member_id: id('Filter by owner.'), query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false },
+    description: 'Find published agent artifacts in the Squad Library. Returns the newest 20 by default with their links; get_artifact reads one in full. Never executes artifact content.',
+    inputSchema: { type: 'object', properties: { member_id: id('Filter by owner.'), query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: { type: 'integer', minimum: 0, maximum: 100000 } }, additionalProperties: false },
   },
   {
     name: 'get_artifact',
@@ -245,8 +280,8 @@ export const TOOLS = [
   },
   {
     name: 'list_memories',
-    description: 'Search the Squad knowledge library, optionally by member. This operator connection reads memories visible to the person; it is never supplied to a managed Squad member.',
-    inputSchema: { type: 'object', properties: { member_id: id('Filter by owner.'), query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: { type: 'integer', minimum: 0, maximum: 100000 } }, additionalProperties: false },
+    description: 'Search the Squad knowledge library, optionally by member. This operator connection reads memories visible to the person; it is never supplied to a managed Squad member. Returns 20 at a time, long ones shortened; read_memory reads one in full. detail:"full" adds the library\'s members, groups, links, sources and settings.',
+    inputSchema: { type: 'object', properties: { member_id: id('Filter by owner.'), query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: { type: 'integer', minimum: 0, maximum: 100000 }, detail: { type: 'string', enum: ['summary', 'full'] } }, additionalProperties: false },
   },
   {
     name: 'read_memory',
@@ -256,6 +291,7 @@ export const TOOLS = [
 ];
 
 TOOLS.push(...MANAGEMENT_TOOLS, ...OWNERSHIP_TOOLS);
+for (const tool of TOOLS) tool.annotations = toolAnnotations(tool.name);
 export const TOOL_NAMES = TOOLS.map((tool) => tool.name);
 
 /** Small JSON-schema subset validator: types, enums, bounds, required, unknown fields. */
@@ -351,9 +387,4 @@ export function decodeFrames(buffer) {
 /** Choose the protocol version to answer initialize with. */
 export function negotiateProtocol(requested) {
   return PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS.at(-1);
-}
-
-/** Documented refusal for tools the bridge cannot honour. */
-export function notAvailable(tool, why, next) {
-  return Object.assign(new Error(`${tool} is not available from the bridge: ${why} ${next}`), { code: NOT_AVAILABLE_CODE });
 }

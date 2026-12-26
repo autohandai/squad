@@ -16,6 +16,7 @@ import { TEAM_TOOL_NAMES, resolveTeammate, teamInstructions } from "../server/te
 import { cleanMemoryText, looksSecret, memoryKey } from "../server/team/store.mjs";
 import { asksForRole, needsShapingInstruction } from "../src/lib/member-shaping.js";
 import { SQUAD_TEAM_TOOLS } from "../src/lib/permission-policy.js";
+import { toolAnnotations, toolKind } from "../server/control-plane/tool-safety.mjs";
 import { createOwnedBridgeFixture } from "./lib/owned-bridge-fixture.mjs";
 import { spawnBridge } from './lib/hermetic.mjs';
 
@@ -199,7 +200,11 @@ const say = (text) => { console.log(JSON.stringify({ type: 'thread.started', thr
 
 try {
   // --- pure pieces --------------------------------------------------------
-  assert.deepEqual(TEAM_TOOL_NAMES, ['squad_create_member', 'squad_get_member_email', 'squad_register_member_email', 'squad_get_member_profile', 'squad_update_member_profile', 'squad_set_member_memories', 'squad_set_member_permissions', 'squad_set_member_workspace', 'squad_list_skills', 'squad_set_member_skills', 'squad_list_group_chats', 'squad_get_group_chat', 'squad_create_group_chat', 'squad_convert_group_chat', 'squad_delete_group_chat', 'squad_list_routines', 'squad_create_routine', 'squad_update_routine', "squad_team", "squad_message", "squad_replies", "squad_teach", "squad_remember", "squad_recall", "squad_forget", "squad_set_profile", "squad_avatars", "squad_set_avatar", "squad_schedule", "squad_get_profile", "squad_update_memory", "squad_channels", "squad_channel_messages", "squad_post_channel", "squad_create_channel", "squad_work_plan", "squad_assign_task", "squad_task", "squad_models", "squad_set_fallbacks", "squad_search_memory", "squad_memory_graph", "squad_read_memory", "squad_dream_log", "squad_share_memory", "squad_relate_memories", "squad_organize_memory", "squad_save_recipe", "squad_list_recipes", "squad_report_bug", "squad_give_feedback", "squad_suggest_teammate", "squad_propose_team", "squad_read_chat", "squad_ask", "squad_reply_email", "squad_publish_artifact", "squad_member_data", "squad_member_files", "squad_export_member"]);
+  assert.deepEqual(TEAM_TOOL_NAMES, ['squad_create_member', 'squad_get_member_email', 'squad_register_member_email', 'squad_get_member_profile', 'squad_update_member_profile', 'squad_set_member_memories', 'squad_set_member_permissions', 'squad_set_member_workspace', 'squad_list_skills', 'squad_set_member_skills', 'squad_list_group_chats', 'squad_get_group_chat', 'squad_create_group_chat', 'squad_convert_group_chat', 'squad_delete_group_chat', 'squad_list_routines', 'squad_create_routine', 'squad_update_routine', "squad_team", "squad_message", "squad_replies", "squad_teach", "squad_remember", "squad_recall", "squad_forget", "squad_set_profile", "squad_avatars", "squad_set_avatar", "squad_schedule", "squad_get_profile", "squad_update_memory", "squad_channels", "squad_channel_messages", "squad_post_channel", "squad_create_channel", "squad_work_plan", "squad_assign_task", "squad_task", "squad_models", "squad_set_fallbacks", "squad_search_memory", "squad_memory_graph", "squad_read_memory", "squad_dream_log", "squad_share_memory", "squad_relate_memories", "squad_organize_memory", "squad_save_recipe", "squad_list_recipes", "squad_report_bug", "squad_give_feedback", "squad_suggest_teammate", "squad_propose_team", "squad_read_chat", "squad_ask", "squad_reply_email", "squad_publish_artifact", "squad_member_data", "squad_member_files", "squad_export_member", "squad_requests"]);
+  // Every tool says what it may do, so an engine that asks first asks about the right ones (ADR-0356).
+  for (const name of TEAM_TOOL_NAMES) assert.ok(toolKind(name), `${name} is listed in tool-safety.mjs`);
+  assert.equal(toolAnnotations("squad_replies").readOnlyHint, false, "reading replies hands them over once");
+  assert.equal(toolAnnotations("squad_unlisted").destructiveHint, true, "an unlisted tool is announced as the careful kind");
   assert.deepEqual([...SQUAD_TEAM_TOOLS].sort(), [...TEAM_TOOL_NAMES].sort(), "the permission rows people see are exactly the tools the team server offers (ADR-0161)");
   const roster = [{ id: "a1", name: "Eva Green" }, { id: "a2", name: "Noah" }, { id: "a3", name: "Max Power" }, { id: "a4", name: "Max Steel" }];
   assert.equal(resolveTeammate("@Eva,", roster).member?.id, "a1", "a first name with @ and a comma finds the teammate");
@@ -579,7 +584,7 @@ try {
   result = await chat(noah, 'team-scenario-groups');
   assert.equal(result.success, true, result.text);
   const groupCalls = (await entries()).filter(entry => entry.kind === 'tool' && entry.scenario === 'groups');
-  assert.equal((await entries()).filter(entry => entry.kind === 'initialize').at(-1).response.result.serverInfo.version, '2.4.0');
+  assert.equal((await entries()).filter(entry => entry.kind === 'initialize').at(-1).response.result.serverInfo.version, '2.5.0');
   assert.equal(groupCalls.length, 10);
   for (const [index, entry] of groupCalls.entries()) assert.equal(entry.response.result?.isError === true, index === 7, JSON.stringify(entry));
   const group = groupCalls[0].response.result.structuredContent.channel;

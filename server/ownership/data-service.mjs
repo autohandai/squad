@@ -32,7 +32,7 @@ export function createOwnedDataService({ context, assertCurrent, readBody, json,
     if(url.pathname==='/api/owned/events'&&req.method==='GET') {
       if(!context.canWrite||!events||!startEventStream)throw Object.assign(Error('Live execution updates are unavailable in this data view.'),{status:403});
       const stream=startEventStream(res),listeners=[];
-      const subscriptions={ 'teammate.suggestions.changed':'teammate.suggestions.changed','channels.changed':'channels.changed','notifications.settings.changed':'notifications.settings.changed','vault.request.pending':'vault.changed','vault.request.resolved':'vault.changed',
+      const subscriptions={ 'teammate.suggestions.changed':'teammate.suggestions.changed','member.requests.changed':'member.requests.changed','channels.changed':'channels.changed','notifications.settings.changed':'notifications.settings.changed','vault.request.pending':'vault.changed','vault.request.resolved':'vault.changed',
         'relay.message':'relay.message','relay.channel':'relay.channel','relay.presence':'relay.presence','relay.status':'relay.status','mobile.decisions.changed':'mobile.decisions' };
       for(const [source,target]of Object.entries(subscriptions)) {
         const listener=()=>{try{assertCurrent();stream.send(target);}catch{stream.end();}};
