@@ -53,8 +53,8 @@ A review of the Squad MCP server from a connected client's side found:
   decide what is allowed.
 - The number of tools was not cut (the owner's choice): 84, about 60,700
   characters of definitions, which some clients load on every turn.
-- `list_pending_approvals` cannot see folder requests, handoffs, workflow steps
-  or memory proposals, because only the Squad window holds them. It says so.
+- `list_pending_approvals` could not see folder requests, handoffs, workflow
+  steps or memory proposals. Fixed; see the second amendment below.
 - Progress is sent over stdio only.
 - Changing engine drops a pinned executable path, as it already did in the app.
 
@@ -69,3 +69,17 @@ not see `set_model` at all, because that tool built its path in a variable.
 
 Both routes are now listed. The comparison also runs in `check-control-plane`,
 which CI runs, and it fails when a tool writes to a path it doesn't spell out.
+
+## Amendment, 2026-12-27: every kind of approval is listed
+
+This record said only the Squad window holds folder requests, handoffs,
+workflow steps and memory proposals. That was half wrong. Memory proposals and
+workflow runs were already on the bridge, and nobody had looked. Folder
+requests and handoffs really are in the window's own storage, so the window now
+leaves a copy at `/api/window-approvals` whenever its lists change. The tool
+reads all four.
+
+The copy is as old as the window's last change. With Squad closed it shows what
+was waiting when it closed. Two windows with different storage (the app and a
+paired browser) overwrite each other's copy; the last one to change wins. A
+member can't write it, and neither can an app's token.

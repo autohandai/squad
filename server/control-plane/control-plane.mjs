@@ -245,7 +245,7 @@ export const TOOLS = [
   },
   {
     name: 'list_pending_approvals',
-    description: 'What is waiting for the person right now: members\' permission requests and questions, changes members asked to make, proposed routines and channels, suggested teammates, and secrets or payments they need. Read-only on purpose: only the person can answer, in Squad, so tell them what is waiting.',
+    description: 'What is waiting for the person right now: members\' permission requests and questions, changes members asked to make, proposed routines and channels, suggested teammates, folder requests, handoffs, workflow steps, memory proposals, and secrets or payments they need. Read-only on purpose: only the person can answer, in Squad, so tell them what is waiting.',
     inputSchema: { type: 'object', properties: { member_id: id('Only this member.') }, additionalProperties: false },
   },
   {

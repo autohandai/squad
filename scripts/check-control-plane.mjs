@@ -99,6 +99,10 @@ for (const [name, readOnly, destructive] of [['list_tasks', true, false], ['mess
   eq((await lists.list_routines({ detail: 'full' })).routines[0].runs.length, 1, 'detail full keeps the runs');
 }
 {
+  const waiting = createTools({ get: async (path) => (path === '/api/workflows' ? { channels: { general: [{ id: 'w', name: 'Release', steps: [{ id: 's1', memberId: 'kai', title: 'Publish' }], runs: [{ id: 'run-1', status: 'waiting_approval', pendingApproval: { stepId: 's1', requestedAt: 'now' } }, { id: 'run-0', status: 'completed' }] }] } } : {}) });
+  assert.deepEqual((await waiting.list_pending_approvals()).pending.map((row) => [row.kind, row.id, row.member_id, row.summary]), [['workflow', 'run-1', 'kai', 'Continue Release at Publish']], 'a waiting workflow step is listed'); passed += 1;
+}
+{
   // Progress reaches only a client that sent a token, and on the wait's clock.
   const clock = Date.now, timer = globalThis.setTimeout;
   let now = 1000; const sent = [];
@@ -463,6 +467,14 @@ if(prompt.includes('DELAY GROUP fixture'))setTimeout(finish,600);else finish();
   eq(engineBack.data.previous.engine, 'claude', 'the reply says what it was before'); eq(engineBack.data.engine, 'codex', 'and it can be changed back');
   const waitingNow = await client.call('list_pending_approvals');
   ok(!waitingNow.isError && !waitingNow.data.could_not_read, `every kind of approval is readable: ${JSON.stringify(waitingNow.data)}`);
+
+  // What only the window or another store keeps is listed too (ADR-0356).
+  await api('/api/window-approvals', { folders: [{ id: 'folder-1', memberId: 'kai', folder: '/tmp/notes', prompt: 'read my notes', createdAt: '2026-10-13T08:00:00.000Z' }], handoffs: [{ id: 'handoff-1', memberId: 'iris', title: 'Review the plan', detail: 'Kai → Iris', createdAt: '2026-10-13T08:01:00.000Z' }] }, 'PUT');
+  await api('/api/memory-inbox', { items: [{ id: 'memory-1', status: 'pending', ownerAgentId: 'kai', content: 'Ship on Fridays', scope: 'agent' }] }, 'PUT');
+  const everyKind = await client.call('list_pending_approvals');
+  assert.deepEqual(everyKind.data.pending.map((row) => row.kind).filter((kind) => ['folder', 'handoff', 'memory'].includes(kind)).sort(), ['folder', 'handoff', 'memory'], JSON.stringify(everyKind.data)); passed += 1;
+  ok(everyKind.data.pending.some((row) => row.summary === 'Remember: Ship on Fridays'), 'a memory proposal says what it would remember');
+  assert.deepEqual((await client.call('list_pending_approvals', { member_id: 'iris' })).data.pending.map((row) => row.kind), ['handoff'], 'and filters by member'); passed += 1;
 
   const posted = await client.call('send_message', { channel_id: 'channel-general', text: 'Hello from the control plane', author: 'Operator' });
   ok(!posted.isError, `send_message channel ok: ${posted.data?.error || ''}`);

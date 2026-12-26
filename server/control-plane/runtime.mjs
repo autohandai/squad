@@ -477,13 +477,23 @@ export function createTools(bridge) {
         read('suggested teammates', '/api/teammate-suggestions', ({ suggestions = [] }) => suggestions.map((row) => ({ kind: 'teammate', id: row.id, member_id: row.memberId || '', summary: `Add a ${row.role}`, asked_at: row.createdAt }))),
         // Only that something is needed and by whom: never a value or a field.
         read('secrets and payments', '/api/vault/requests?status=pending', ({ requests = [] }) => requests.map((row) => ({ kind: row.type === 'payment' ? 'payment' : 'secret', id: row.id, member_id: row.memberId || '', summary: row.type === 'payment' ? `Pay ${row.request?.amount || ''} ${row.request?.currency || ''} to ${row.request?.merchant || 'a shop'}` : `Needs ${row.request?.label || 'a secret'}`, asked_at: row.createdAt }))),
+        read('memory proposals', '/api/memory-inbox', ({ items = [] }) => items.filter((row) => row.status === 'pending').map((row) => ({ kind: 'memory', id: row.id, member_id: row.ownerAgentId || row.agentId || '', summary: `Remember: ${row.content || row.text || row.title || ''}`, asked_at: row.createdAt }))),
+        read('workflow steps', '/api/workflows', ({ channels = {} }) => (Array.isArray(channels) ? channels : Object.values(channels)).flatMap((entry) => (Array.isArray(entry) ? entry : entry?.workflows || [])).flatMap((workflow) => (workflow.runs || [])
+          .filter((run) => run.status === 'waiting_approval' && run.pendingApproval).map((run) => {
+            const step = (workflow.steps || []).find((item) => item.id === run.pendingApproval.stepId);
+            return { kind: 'workflow', id: run.id, member_id: step?.memberId || '', summary: `Continue ${workflow.name}${step?.title || step?.name ? ` at ${step.title || step.name}` : ''}`, asked_at: run.pendingApproval.requestedAt || run.startedAt };
+          }))),
+        read('folder requests and handoffs', '/api/window-approvals', ({ folders = [], handoffs = [] }) => [
+          ...folders.map((row) => ({ kind: 'folder', id: row.id, member_id: row.memberId, summary: `Use ${row.folder}`, asked_at: row.createdAt })),
+          ...handoffs.map((row) => ({ kind: 'handoff', id: row.id, member_id: row.memberId, summary: [row.title, row.detail].filter(Boolean).join(': '), asked_at: row.createdAt })),
+        ]),
       ]);
       const pending = lists.flat().filter((row) => !member_id || row.member_id === member_id)
         .map((row) => ({ ...row, summary: clip(redactSecrets(row.summary || ''), 300) }))
         .sort((a, b) => String(b.asked_at || '').localeCompare(String(a.asked_at || '')));
       return {
         pending, total: pending.length, ...(unread.length ? { could_not_read: unread } : {}),
-        note: 'Only the person can answer these, in Squad. Folder requests, handoffs, workflow steps and memory proposals are kept by the Squad window and are not listed here.',
+        note: 'Only the person can answer these, in Squad.',
       };
     },
 

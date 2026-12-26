@@ -31,7 +31,7 @@ export function noteChange(topic = "state") {
 }
 bridgeEvents.on("*", (event) => noteChange(event?.name || "event"));
 
-const REPORTS = new Set(["/api/notifications/focus", "/api/status/snapshot"]);
+const REPORTS = new Set(["/api/notifications/focus", "/api/status/snapshot", "/api/window-approvals"]);
 
 /** Whether a finished request should be announced as a change. */
 export function requestChanges(method, pathname) {

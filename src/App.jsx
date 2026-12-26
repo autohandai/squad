@@ -14,6 +14,7 @@ import { TeammateReview, TeammateSuggestionSetting } from "@/components/members/
 import { useTeammateSuggestions } from "@/lib/use-teammate-suggestions";
 import { MemberRequestReview } from "@/components/members/MemberRequestReview";
 import { useMemberRequests } from "@/lib/use-member-requests";
+import { useWindowApprovals } from "@/lib/use-window-approvals";
 import { useProjectObserver } from "@/lib/use-project-observer";
 import { onDesktopMenu } from "@/lib/desktop-menu";
 import { isSystemResetPending, pendingSystemReset, allowsPendingResetRequest } from "@/lib/system-reset";
@@ -7124,6 +7125,8 @@ function App({ initialData }) {
       }),
     [tasks, agents]
   );
+  useWindowApprovals(api, bridgeAnswered && !runtime?.bridgeUnavailable && runtime?.account?.signedIn === true && route.split("?")[0] !== "/quick-chat",
+    { folders: inboxFolders, handoffs: inboxHandoffs });
   const inboxVault = useMemo(() => vaultNeedsYouRows(vaultRequests.requests, agents), [vaultRequests.requests, agents]);
   // Member proposals are decisions too (ADR-0121): a channel a member wants
   // to open and a routine it wants to schedule each get a row that opens the
