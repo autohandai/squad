@@ -251,11 +251,11 @@ try{
 
   // 6d. Every fallback row's model changes from this menu with the mouse,
   //     and a failed model list never locks the picker (ADR-0355). The
-  //     owner's case: rows for Auggie (signed out) and Cline (too old) were
+  //     owner's case: rows for Harbour (signed out) and Ferry (too old) were
   //     greyed out on "Engine default" with no reason.
   await closeMenu();
   const bin=name=>join(bridge.directory,'bin',name);
-  const rows={...plain,id:'asq_rows_popover',name:'Rows Member',modelRouting:{version:1,fallbacks:[{harness:{id:'codex',model:'codex-recovery'}},{harness:{id:'claude'}},{harness:{id:'acp:auggie',executablePath:bin('acp-signed-out')}},{harness:{id:'acp:cline',executablePath:bin('acp-too-old')}}]}};
+  const rows={...plain,id:'asq_rows_popover',name:'Rows Member',modelRouting:{version:1,fallbacks:[{harness:{id:'codex',model:'codex-recovery'}},{harness:{id:'claude'}},{harness:{id:'acp:harbour',executablePath:bin('acp-signed-out')}},{harness:{id:'acp:ferry',executablePath:bin('acp-too-old')}}]}};
   await bridge.api('/api/members/'+rows.id+'/channel-access','PUT',{agent:rows,profile:''});
   await browser.navigate(bridge.origin+'/conversations/new?member='+rows.id);
   await openMenu();
@@ -273,16 +273,16 @@ try{
   await mouse(combo('Fallback 2 model'),'row 2 model');await mouseOption('Claude Fixture');
   assert.equal(await rowModel(1),'claude-fixture');
   const rowText=index=>browser.evaluate(`document.querySelector('[data-slot=popover-content] [data-fallback-row="${index}"]').innerText`);
-  await until(async()=>/Sign in with auggie login/.test(await rowText(2)),'a signed-out engine says how to see its models');
+  await until(async()=>/Sign in with harbour login/.test(await rowText(2)),'a signed-out engine says how to see its models');
   await until(async()=>/Try updating it/.test(await rowText(3)),'an engine too old to start says so');
-  for(const [index,id] of [[2,'auggie-own'],[3,'cline-own']]){
+  for(const [index,id] of [[2,'harbour-own'],[3,'ferry-own']]){
     await mouse(combo(`Fallback ${index+1} model`),`row ${index+1} model`);await mouseOption('Custom model ID');
     await until(()=>browser.evaluate(`document.activeElement?.matches('[data-fallback-row="${index}"] input')`),'custom ID field has focus');
     await browser.send('Input.insertText',{text:id});await key('Enter','Enter',13);
     assert.equal(await rowModel(index),id);
     await until(()=>browser.evaluate(`!document.querySelector('[data-fallback-row="${index}"] input')&&${combo(`Fallback ${index+1} model`)}.innerText.includes(${JSON.stringify(id)})`),'the saved ID shows in the picker and the field closes');
   }
-  assert.deepEqual((await saved(rows.id)).modelRouting.fallbacks.map(row=>row.harness.model),['codex-second','claude-fixture','auggie-own','cline-own'],'each row keeps its own choice');
+  assert.deepEqual((await saved(rows.id)).modelRouting.fallbacks.map(row=>row.harness.model),['codex-second','claude-fixture','harbour-own','ferry-own'],'each row keeps its own choice');
   // Even spacing: every row starts and ends on the same edges, and the gaps
   // between rows match.
   const layout=JSON.parse(await browser.evaluate(`JSON.stringify([...document.querySelectorAll('[data-slot=popover-content] [data-fallback-row]')].map(li=>{const e=li.querySelector('[role=combobox]').getBoundingClientRect(),m=li.querySelectorAll('[role=combobox]')[1].getBoundingClientRect(),o=li.querySelector('[aria-label$=options]').getBoundingClientRect(),r=li.getBoundingClientRect(),last=[...li.querySelectorAll('[role=combobox]')].at(-1).getBoundingClientRect();return {left:[e.left,m.left],right:[o.right,last.right,r.right],heights:[e.height,m.height],top:r.top,bottom:r.bottom};}))`));

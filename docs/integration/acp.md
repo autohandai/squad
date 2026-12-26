@@ -29,7 +29,7 @@ Module files:
 
 | Id | What runs |
 | --- | --- |
-| `acp:<registry id>` | the registry entry's launch, e.g. `acp:codex-acp`, `acp:gemini`, `acp:cursor`, `acp:antigravity-acp` (Google's `agy`; `agy` and `antigravity` are accepted as names for it) |
+| `acp:<registry id>` | the registry entry's launch, e.g. `acp:codex-acp`, `acp:gemini`, `acp:opencode`, `acp:antigravity-acp` (Google's `agy`; `agy` and `antigravity` are accepted as names for it) |
 | `pi` | the registry's `pi-acp` adapter (`npx pi-acp@<version>`), which needs `pi` on the PATH |
 | `autohand-acp` | the Autohand CLI the app already uses, with `--acp` |
 

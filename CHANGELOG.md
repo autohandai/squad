@@ -21,6 +21,10 @@ list to the section for that version.
 - **Teach a task** by doing it once. Choose it in a chat's launch options, do the work in the browser window Squad opens, check the steps and save. The member gets a new skill it can use when you ask or on a schedule. Sign-ins, passwords and card numbers are not recorded. Needs Chrome, Edge, Brave or Chromium.
 - **Rewind** a chat to before any of your messages. Your words go back in the box to change and the member forgets the rest. The whole chat stays in **History**, and **Undo** brings it back. For small folders outside Git, you can also put back the files those replies changed.
 
+### Removed
+
+- **Cline, Auggie CLI and Cursor** can no longer run a member. They are gone from every engine list and from members' fallbacks. If one was a member's main engine, its fallbacks answer until you choose another under **Runs with**.
+
 ### Fixed
 
 - The models of a member's fallbacks can be changed again from the **Runs with** menu. The list used to open below the edge of the window. When an agent's models can't be read, the menu says why, such as that you need to sign in, and still takes a model ID you type.

@@ -1,6 +1,8 @@
 // Harness (execution engine) helpers shared by member creation, the profile
 // Harness section, launch preflight, and the sidebar.
 
+import { REMOVED_ENGINES } from "./removed-engines.js";
+
 export const DEFAULT_HARNESS_ID = "autohand";
 export const HARNESS_SCHEMA_VERSION = 1;
 
@@ -33,7 +35,7 @@ const BUNDLED_ACP_NAMES = Object.freeze({
   "acp:gemini": "Gemini CLI",
   "acp:github-copilot-cli": "Copilot",
   "acp:opencode": "OpenCode",
-  "acp:cursor": "Cursor",
+  ...REMOVED_ENGINES,
   "acp:grok-build": "Grok Build",
   "acp:antigravity-acp": "Google Antigravity",
 });

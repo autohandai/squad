@@ -99,7 +99,7 @@ export async function probeClaudeModels(readiness, { cwd, timeoutMs = PROBE_MS, 
 export function modelListReason(error, { id = '', label = 'This engine' } = {}) {
   const message = String(error?.message || error || '');
   const said = `${message}\n${error?.stderr || ''}`;
-  // The engine's own words name the command when Squad doesn't know it ("Please run `auggie login`").
+  // The engine's own words name the command when Squad doesn't know it ("Please run `opencode auth login`").
   const command = signInCommandFor(id.replace(/^acp:/, '')) || said.match(/run\s+[`'"]([a-z0-9][\w ./-]{1,60})[`'"]/i)?.[1] || '';
   if (/auth|sign.?in|log.?in|unauthori[sz]ed|credential/i.test(message)) return command ? `Sign in with \`${command}\` in a terminal to see its models.` : 'Sign in to this engine to see its models.';
   if (/(unknown|unrecogni[sz]ed|unexpected|invalid)\s+(flag|option|argument|command)/i.test(said)) return `Squad can't start the installed ${label}. Try updating it.`;

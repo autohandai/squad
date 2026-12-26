@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-/** "Sign in with `auggie login`" with the command set as code. */
+/** "Sign in with `opencode auth login`" with the command set as code. */
 const withCode = (text) => String(text).split('`').map((part, index) => index % 2 ? <code key={index} className="rounded bg-muted px-1 py-0.5">{part}</code> : part);
 
 /** A catalog belongs to an engine/provider/workspace, never another row. */

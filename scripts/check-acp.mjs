@@ -43,7 +43,7 @@ assert.equal(harnessIdFor('codex-acp'), 'acp:codex-acp'); assert.equal(harnessId
 assert.equal(agentIdFromHarnessId('acp:codex-acp'), 'codex-acp'); assert.equal(agentIdFromHarnessId('pi-acp'), 'pi'); assert.equal(agentIdFromHarnessId('claude'), '');
 assert.ok(isAcpHarnessId('acp:gemini') && isAcpHarnessId('pi') && isAcpHarnessId('autohand-acp') && !isAcpHarnessId('acp:bad id') && !isAcpHarnessId('claude'));
 assert.equal(normalizeHarnessId('acp:gemini'), 'acp:gemini'); assert.equal(normalizeHarnessId('pi-acp'), 'pi'); assert.equal(normalizeHarnessId('acp:no spaces'), 'autohand');
-assert.equal(normalizeHarnessAssignment({ id: 'acp:cursor', access: 'plan' }).id, 'acp:cursor');
+assert.equal(normalizeHarnessAssignment({ id: 'acp:opencode', access: 'plan' }).id, 'acp:opencode');
 assert.equal(getAdapter('acp:codex-acp').id, 'acp:codex-acp'); assert.equal(getAdapter('acp:codex-acp').transport, 'acp'); assert.equal(getAdapter('pi').label, 'Pi');
 assert.equal(getAdapter('acp:codex-acp').label, 'Codex', 'the bundled snapshot names the agent before any fetch');
 assert.equal(clientNormalize('acp:opencode'), 'acp:opencode'); assert.equal(clientNormalize('PI-ACP'), 'pi'); assert.ok(clientIsAcp('autohand-acp'));
@@ -267,7 +267,7 @@ process.exit(0);
   assert.equal(offline.status, 200); assert.equal(offline.data.source, 'bundled', `no cache and no network: ${JSON.stringify(offline.data).slice(0, 200)}`);
   assert.match(offline.data.error, /Could not fetch/);
   const ids = offline.data.agents.map((a) => a.harnessId);
-  for (const id of ['pi', 'autohand-acp', 'acp:claude-acp', 'acp:codex-acp', 'acp:gemini', 'acp:github-copilot-cli', 'acp:opencode', 'acp:cursor', 'acp:grok-build', 'acp:antigravity-acp']) assert.ok(ids.includes(id), `${id} is in the bundled snapshot`);
+  for (const id of ['pi', 'autohand-acp', 'acp:claude-acp', 'acp:codex-acp', 'acp:gemini', 'acp:github-copilot-cli', 'acp:opencode', 'acp:grok-build', 'acp:antigravity-acp']) assert.ok(ids.includes(id), `${id} is in the bundled snapshot`);
   const codex = offline.data.agents.find((a) => a.harnessId === 'acp:codex-acp');
   assert.equal(codex.name, 'Codex'); assert.ok(codex.description.length > 0); assert.ok(['boolean'].includes(typeof codex.installed));
   assert.ok(!JSON.stringify(offline.data).includes(process.env.HOME), 'launch commands are shown without the home directory');
@@ -277,6 +277,7 @@ process.exit(0);
   await mkdir(cacheDir, { recursive: true });
   await writeFile(join(cacheDir, 'registry.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), url: 'fixture', registry: { version: '1.0.0', agents: [
     { id: 'fake-agent', name: 'Fake Agent', version: '1.0.0', description: 'A fake ACP agent used by the checks.', distribution: { npx: { package: 'fake-agent-acp@1.0.0' } }, license_url: 'x' },
+    ...['cline', 'auggie', 'cursor'].map((id) => ({ id, name: id, version: '1.0.0', distribution: { npx: { package: id } } })),
   ] } }));
   const cached = await api('/api/acp/registry');
   assert.equal(cached.data.source, 'cache'); assert.ok(cached.data.agents.some((a) => a.harnessId === 'acp:fake-agent' && a.fetchOnUse === true), 'an npx agent that is not installed is fetched on first use');
@@ -286,6 +287,15 @@ process.exit(0);
   const fakeReadiness = harnesses.find((h) => h.id === 'acp:fake-agent');
   assert.ok(fakeReadiness, '/api/harnesses lists ACP agents next to the built-in engines'); assert.equal(fakeReadiness.status, 'ready'); assert.equal(fakeReadiness.fetchOnUse, true);
   assert.ok(harnesses.some((h) => h.id === 'pi') && harnesses.some((h) => h.id === 'autohand-acp'));
+  // Removed engines (ADR-0358): published or not, never offered and never started.
+  for (const id of ['acp:cline', 'acp:auggie', 'acp:cursor']) {
+    assert.ok(!cached.data.agents.some((a) => a.harnessId === id) && !harnesses.some((h) => h.id === id), `${id} is in no list`);
+    const refused = await api('/api/harnesses/detect', { id }).catch(() => null);
+    if (refused?.data) assert.notEqual(refused.data.status, 'ready');
+  }
+  const { detectHarness } = await import('../server/harness/registry.mjs');
+  const pinned = await detectHarness('acp:cline', { explicitPath: process.execPath, refresh: true });
+  assert.equal(pinned.status, 'unsupported', 'a pinned executable does not bring it back'); assert.match(pinned.detail, /Cline is no longer available in Squad/);
   assert.ok(!harnesses.some((h) => h.executablePath), 'readiness never leaks executable paths');
 
   // 3. Plan access: the reply streams, the tool rows land in the run log, the edit and the write are refused.

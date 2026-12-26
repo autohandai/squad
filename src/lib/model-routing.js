@@ -1,4 +1,5 @@
 import { assignmentLabel, harnessLabel, normalizeHarnessAssignment, normalizeHarnessId, readinessFor } from './harness.js';
+import { removedEngineName } from './removed-engines.js';
 import { memberModelSecurity, modelSecurityFor } from './model-security.js';
 
 export function fallbackLabel(routing, { model = true } = {}) {
@@ -80,6 +81,8 @@ export function normalizeModelRouting(value, { strict = false } = {}) {
     const raw = String(row?.harness?.id || row?.id || '').trim().toLowerCase();
     const id = normalizeHarnessId(raw);
     if (!raw || (id === 'autohand' && !['autohand', 'autohand-code', 'autohandai'].includes(raw))) { if (strict) throw new Error('Choose a known coding engine.'); continue; }
+    // Dropped in strict mode too: an older window must still be able to save the rest (ADR-0358).
+    if (removedEngineName(id)) continue;
     const normalized = normalizeHarnessAssignment({ ...row.harness, id });
     // A fallback selects an engine/model, never a broader permission mode.
     const { access: _access, ...harness } = normalized;

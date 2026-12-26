@@ -2,18 +2,20 @@ import assert from 'node:assert/strict';
 import { createBridgeClient, createTools } from '../server/control-plane/runtime.mjs';
 import { startBridge } from './lib/reliability-browser.mjs';
 import { prepareModelRoutingFixture } from './lib/model-routing-fixtures.mjs';
-import { initialMemberExecution, engineInUse, routeKey } from '../src/lib/model-routing.js';
+import { initialMemberExecution, engineInUse, normalizeModelRouting, routeKey } from '../src/lib/model-routing.js';
 
 const available = [
   { id: 'autohand', isDefault: true, status: 'setup-required' },
   { id: 'codex', status: 'ready', defaults: { model: 'codex-default', effort: 'high' } },
   { id: 'acp:gemini', status: 'ready', installed: true },
-  { id: 'acp:cursor', status: 'ready', fetchOnUse: true, installed: false },
+  { id: 'acp:opencode', status: 'ready', fetchOnUse: true, installed: false },
   { id: 'claude', status: 'not-detected' },
 ];
 const automatic = initialMemberExecution(available);
 assert.equal(automatic.harness.id, 'codex', 'an unavailable default cannot displace a ready connected engine');
 assert.deepEqual(automatic.modelRouting.fallbacks.map(route => route.harness.id), ['acp:gemini'], 'automatic failover selects installed ACP connections, not fetch-on-use or unavailable engines');
+const cleaned = normalizeModelRouting({ fallbacks: [{ harness: { id: 'acp:cline' } }, { harness: { id: 'codex' } }, { harness: { id: 'acp:auggie' } }, { harness: { id: 'acp:cursor' } }] }, { strict: true });
+assert.deepEqual(cleaned.fallbacks.map(route => route.harness.id), ['codex'], 'removed engines leave saved fallbacks, and an older list still saves (ADR-0358)');
 const explicit = initialMemberExecution(available, { harness: { id: 'codex', model: 'chosen-model', effort: 'xhigh', access: 'plan' }, modelRouting: { fallbacks: [], allowAgentChanges: false } });
 assert.equal(explicit.harness.model, 'chosen-model');
 assert.equal(explicit.harness.effort, 'xhigh');

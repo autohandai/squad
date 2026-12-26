@@ -1,3 +1,4 @@
+import { removedEngineMessage, removedEngineName } from '../../src/lib/removed-engines.js';
 import { realpath, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { isAbsolute, resolve, sep } from 'node:path';
@@ -143,6 +144,7 @@ export async function runtimeChoice(ctx, agent, input) {
   keys(input, ['harness', 'model', 'effort', 'expectedRevision']);
   if (typeof input.harness !== 'string' || !input.harness.trim()) throw fail('Choose an engine.');
   const id = normalizeHarnessId(input.harness);
+  if (removedEngineName(id)) throw fail(removedEngineMessage(id));
   const catalog = await ctx.memberHarnesses();
   const engine = catalog.find(item => item.id === id);
   if (!engine || (id === 'autohand' && !['autohand', 'autohand-code', 'autohandai'].includes(input.harness.trim().toLowerCase()))) throw fail('Choose an engine this computer knows.');

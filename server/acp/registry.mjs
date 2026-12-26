@@ -17,6 +17,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removedEngineName } from "../../src/lib/removed-engines.js";
 import { findExecutable, redactHome } from "../harness/discovery.mjs";
 
 export const REGISTRY_URL = String(process.env.AUTOHAND_ACP_REGISTRY_URL || "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json");
@@ -46,7 +47,6 @@ const KNOWN_BINS = Object.freeze({
   "mistral-vibe": "vibe",
   "factory-droid": "droid",
   opencode: "opencode",
-  cursor: "cursor-agent",
 });
 
 /**
@@ -181,7 +181,7 @@ function builtInAgents(agents) {
 export function normalizeRegistry(raw) {
   const list = Array.isArray(raw?.agents) ? raw.agents : [];
   const agents = list.map(normalizeAgent).filter(Boolean);
-  const visible = agents.filter((agent) => !FOLDED[agent.id]);
+  const visible = agents.filter((agent) => !FOLDED[agent.id] && !removedEngineName(`acp:${agent.id}`));
   return { version: String(raw?.version || ""), agents: [...builtInAgents(agents), ...visible] };
 }
 

@@ -10,6 +10,7 @@ import * as claude from "./claude.mjs";
 import * as acp from "./acp.mjs";
 import { listAcpAgents } from "../acp/registry.mjs";
 import { compareVersions, guiSafeEnv } from "./discovery.mjs";
+import { removedEngineMessage, removedEngineName } from "../../src/lib/removed-engines.js";
 import { formatDuration } from "../../src/lib/duration.js";
 import { ACCOUNT_ENGINES, normalizeAccountId } from "../../src/lib/harness.js";
 import { attachmentLogReplacer, claudePromptInput } from "../attachments.mjs";
@@ -112,6 +113,7 @@ export async function detectHarness(id, { explicitPath = "", refresh = false, co
   const cached = readinessCache.get(key);
   if (!refresh && cached && Date.now() - cached.at < READINESS_TTL_MS) return cached.value;
   let readiness;
+  if (removedEngineName(adapter.id)) return { id: adapter.id, label: removedEngineName(adapter.id), vendor: adapter.vendor, isDefault: false, capabilities: adapter.capabilities, setupDocs: "", checkedAt: new Date().toISOString(), status: "unsupported", removed: true, version: "", executable: "", detail: removedEngineMessage(adapter.id), setup: "" };
   try {
     readiness = context.missing
       ? { status: "setup-required", version: "", executable: "", detail: "This member uses an account that is no longer on this computer. Choose another account in Runs with.", setup: "", missingAccount: true }
