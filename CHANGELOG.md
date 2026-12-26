@@ -48,6 +48,7 @@ list to the section for that version.
 
 ### Fixed
 
+- Find a setting now works in a narrow window.
 - Name a folder with a typo and the member uses the one you meant. When a reply says it can't reach a folder, **Allow and continue** appears under it, whatever engine the member runs on.
 - A member set to **Act on its own** could still say its shell and file tools were blocked, if it came from a template or a proposed team. Raising a member's level now turns its tools on. Members already affected show **Turn on** in their chat and Permissions menu.
 - The models of a member's fallbacks can be changed again from the **Runs with** menu. The list used to open below the edge of the window. When an agent's models can't be read, the menu says why, such as that you need to sign in, and still takes a model ID you type.

@@ -149,9 +149,9 @@ export function SettingsShell({ sections = [], activeId = "", onSelect, onBack, 
             }}
             placeholder="Find a setting"
             aria-label="Find a setting"
-            className="mb-2 hidden h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40 md:block"
+            className="mb-2 mt-3 block h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40 md:mt-0"
           />
-          {filter && !shownSections.length ? <p className="hidden px-1 py-2 text-xs text-muted-foreground md:block">No setting matches.</p> : null}
+          {filter && !shownSections.length ? <p className="px-1 py-2 text-xs text-muted-foreground">No setting matches.</p> : null}
           <nav
             ref={navRef}
             aria-label={`${title} sections`}
