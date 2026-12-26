@@ -74,7 +74,7 @@
     "check:voice": "node scripts/check-voice.mjs",
     "check:hermetic": "node scripts/check-hermetic.mjs && node scripts/check-ci-coverage.mjs",
     "check:jsx": "node scripts/check-jsx-imports.mjs",
-    "check:control-plane": "node scripts/check-control-plane.mjs",
+    "check:control-plane": "node scripts/check-control-plane.mjs && node scripts/check-control-plane-apps.mjs",
     "mcp": "node server/control-plane/mcp-server.mjs",
     "check:bridge-imports": "node scripts/check-bridge-imports.mjs",
     "check:members-presence": "node scripts/check-members-presence.mjs",

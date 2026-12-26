@@ -201,7 +201,8 @@ export async function init(ctx) {
   // Queue state is the execution record, including restart interruption.
   // An intent saved before a crash but never queued remains visibly blocked.
   for (const task of store.tasks()) {
-    const item = [...queue.items.values()].find(item => item.workTaskId === task.id);
+    const entries = [...queue.items.values()].filter(item => item.workTaskId === task.id);
+    const item = entries.find(item => item.id === task.assignment?.queueItemId) || entries.find(item => item.status !== "cancelled") || entries[0];
     if (item) await assignments.sync(item.id);
     else if (task.assignment?.state === "pending") {
       const blocked = taskInputFrom({ status: "blocked", outcome: "Squad restarted before this task was queued. Queue it when ready." }, task, { by: "bridge" });
@@ -299,6 +300,20 @@ export async function handle(req, res, url, ctx) {
       if (!requestId) return fail(ctx, res, 400, "requestId is required, so a retry never adds the task twice.");
       const receipt = await assignMemberTask({ from: { id: "person", name: "the person" }, to: { id: String(body?.memberId || "").trim() }, title: String(body?.title || "").trim(), detail: String(body?.detail || ""), requestId });
       return ok(ctx, res, receipt.duplicate ? 200 : 201, receipt);
+    } catch (error) { return fail(ctx, res, error.status || 400, error.message); }
+  }
+
+  // POST /api/work/:id/revise | reassign | cancel: a connected app corrects
+  // work it gave (ADR-0359), waiting or, when asked to stop it, under way.
+  const correction = path.match(/^\/api\/work\/([^/]+)\/(revise|reassign|cancel)$/);
+  if (correction && req.method === "POST") {
+    try {
+      if (await calledByMember(req)) return fail(ctx, res, 403, "Only the person or their connected app changes assigned work this way. Use squad_task for your own plan.");
+      const body = await ctx.readBody(req), id = decode(correction[1]), stop = body?.stop === true;
+      const data = correction[2] === "revise" ? await assignments.revise(id, { title: body?.title === undefined ? undefined : String(body.title), detail: body?.detail === undefined ? undefined : String(body.detail), stop })
+        : correction[2] === "reassign" ? await assignments.reassign(id, { memberId: String(body?.memberId || "").trim(), stop })
+          : await assignments.cancel(id, { reason: String(body?.reason || "").slice(0, 300) });
+      return ok(ctx, res, 200, data);
     } catch (error) { return fail(ctx, res, error.status || 400, error.message); }
   }
 

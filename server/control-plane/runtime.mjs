@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { SHORTENED, fitsWhole, artifactRow, memoryRow, taskRow } from './compact.mjs';
 import { createManagementTools } from './management.mjs';
+import { createAppTools } from './app-tools.mjs';
 import { createOwnershipTools } from './ownership-tools.mjs';
 
 import {
@@ -564,7 +565,7 @@ export function createTools(bridge) {
 
     async read_memory({ memory_id } = {}) { return bridge.get(`/api/memory/${encodeURIComponent(memory_id)}`); },
   };
-  return { ...tools, ...createManagementTools(bridge, tools), ...createOwnershipTools(bridge) };
+  return { ...tools, ...createManagementTools(bridge, tools), ...createOwnershipTools(bridge), ...createAppTools(bridge, tools) };
 }
 
 // ---- JSON-RPC -------------------------------------------------------------

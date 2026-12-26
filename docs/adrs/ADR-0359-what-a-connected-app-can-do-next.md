@@ -1,0 +1,32 @@
+# ADR-0359: What a connected app can do beyond asking and reading
+
+Status: accepted, 2026-12-27, by the owner, who picked all ten from a list.
+
+## Context
+
+ADR-0356 gave outside apps (Claude, an editor, any MCP client) ways to assign
+work and read lists. Ten gaps were left: an app could create a task but not
+correct it, read the library but not add to it, and had to keep asking whether
+anything had happened. Each section below is one of them, built in its own
+commit. `scripts/check-control-plane-apps.mjs` runs each against a real bridge
+with offline fixture engines.
+
+## Decisions
+
+### Correct, move and cancel tasks
+
+`update_task`, `reassign_task` and `cancel_task`. The queue holds the words a
+member will read, so correcting a waiting task cancels its queue entry and
+adds a new one. It therefore goes behind the member's other waiting work. Work
+already under way is never stopped by a correction unless the app says so.
+Cancelling keeps the task, marked blocked with the reason; only the person
+deletes.
+
+The queue used to return an existing entry for a task id whatever its state,
+so a task queued again silently got its cancelled entry back. Cancelled
+entries no longer count. The late "finished" event of the old entry is ignored
+too; without that it marked the moved task blocked.
+
+## Consequences
+
+- Files a member changed before being stopped stay changed.

@@ -5,6 +5,7 @@
 
 import { MANAGEMENT_TOOLS } from './management.mjs';
 import { isLiveRunStatus } from '../../src/lib/run-status.js';
+import { APP_TOOLS } from './app-tools.mjs';
 import { OWNERSHIP_TOOLS } from './ownership-tools.mjs';
 import { toolAnnotations } from './tool-safety.mjs';
 
@@ -290,7 +291,7 @@ export const TOOLS = [
   },
 ];
 
-TOOLS.push(...MANAGEMENT_TOOLS, ...OWNERSHIP_TOOLS);
+TOOLS.push(...MANAGEMENT_TOOLS, ...OWNERSHIP_TOOLS, ...APP_TOOLS);
 for (const tool of TOOLS) tool.annotations = toolAnnotations(tool.name);
 export const TOOL_NAMES = TOOLS.map((tool) => tool.name);
 

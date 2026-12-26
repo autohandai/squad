@@ -206,7 +206,9 @@ export class QueueStore {
     }
     const workTaskId = idOf(payload.workTaskId);
     if (workTaskId) {
-      const existing = [...this.items.values()].find(item => item.workTaskId === workTaskId);
+      // A task that was corrected or given to someone else is queued again
+      // (ADR-0359); its cancelled entry stays as history.
+      const existing = [...this.items.values()].find(item => item.workTaskId === workTaskId && item.status !== "cancelled");
       if (existing) return publicItem(existing);
     }
     const at = this.at();

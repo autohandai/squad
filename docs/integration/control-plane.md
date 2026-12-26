@@ -67,7 +67,7 @@ the bridge did not answer.
 
 ## Tools
 
-The operator server has 84 tools. Which one to use (ADR-0356):
+The operator server has 87 tools. Which one to use (ADR-0356):
 
 | You want to | Use | Then |
 | --- | --- | --- |
@@ -142,6 +142,9 @@ operator connection.
 | `get_artifact` | `artifact_id` | Read published metadata and local preview/download links; does not execute content or read arbitrary files. |
 | `list_memories` | `member_id?`, `query?`, `limit?` (default 20, ≤100), `offset?`, `detail?` | Search the person's knowledge library, optionally by owner. |
 | `read_memory` | `memory_id` | Read one knowledge-library entry; no editing/sharing/deletion. |
+| `update_task` | `task_id`, `title?`, `detail?`, `stop_current_work?` | `POST /api/work/:id/revise`: corrects the task and queues it again. 409 while the member works on it, unless told to stop. |
+| `reassign_task` | `task_id`, `member_id`, `stop_current_work?` | `POST /api/work/:id/reassign`: moves the task to another member, history included. |
+| `cancel_task` | `task_id`, `reason?` | `POST /api/work/:id/cancel`: stops it and keeps it in the plan as blocked, with the reason. |
 
 | `get_member_profile` | `member_id` | Read saved profile, revision, projects, skills, permissions and supported ability IDs. |
 | `get_member_computer_use` | `member_id` | Read an existing member's saved grant and OS readiness. Returns `enabled` and `requires_native_confirmation`; never grants access or requests OS permission. |
