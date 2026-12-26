@@ -5,11 +5,13 @@
 // no vendor, credentials, installed app or provider requests are used.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { access, chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import { createBridgeClient, createRpcHandler, createTools } from '../server/control-plane/runtime.mjs';
+import { mcpMayWrite } from '../server/ownership/owner-gate.mjs';
 import { toolKind } from '../server/control-plane/tool-safety.mjs';
 import { createOwnedBridgeFixture } from './lib/owned-bridge-fixture.mjs';
 
@@ -32,6 +34,19 @@ const eq = (actual, expected, label) => { assert.equal(actual, expected, label);
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // ---- pure checks ----------------------------------------------------------
+
+// An app with a token of its own may make exactly the writes the tools make
+// (ADR-0305). A tool whose route is not on that list works in development and
+// answers "This program can't change Squad" on a real Mac.
+{
+  const directory = new URL('../server/control-plane/', import.meta.url);
+  const sources = readdirSync(directory).filter((name) => name.endsWith('.mjs')).map((name) => readFileSync(new URL(name, directory), 'utf8')).join('\n');
+  const writes = [...sources.matchAll(/bridge\.(post|put|patch|delete)\((['`])(\/api\/[^'`?]*)\2/g)].map(([, method, , path]) => [method.toUpperCase(), path.replace(/\$\{[^}]*\}/g, 'x-1')]);
+  ok(writes.length > 30, `found ${writes.length} tool writes`);
+  assert.deepEqual(writes.filter(([method, path]) => !mcpMayWrite(method, path)).map((row) => row.join(' ')), ['DELETE /api/ownership/cloud/backups/x-1'], 'every tool write is allowed to an app token'); passed += 1;
+  // A path built elsewhere would hide from the rule above.
+  assert.deepEqual([...sources.matchAll(/bridge\.(?:post|put|patch|delete)\((?!['`]\/api\/)([^)]{0,60})/g)].map((row) => row[1]), [], 'each write names its route in place'); passed += 1;
+}
 
 eq(parseBridgeUrl('http://127.0.0.1:19821'), 'http://127.0.0.1:19821', 'loopback v4 accepted');
 eq(parseBridgeUrl('http://localhost:19821/'), 'http://localhost:19821', 'localhost accepted');

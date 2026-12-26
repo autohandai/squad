@@ -417,7 +417,7 @@ export function createTools(bridge) {
       // What isn't named stays, unless the engine or model it belonged to went.
       const nextModel = model ?? (same ? current.model || '' : '');
       const nextEffort = effort ?? (same && nextModel === (current.model || '') ? current.effort || '' : '');
-      const saved = await bridge.put(`${path}/runtime`, { harness, model: nextModel, effort: nextEffort, expectedRevision: expected_revision ?? before.revision });
+      const saved = await bridge.put(`/api/control-plane/members/${encodeURIComponent(member_id)}/runtime`, { harness, model: nextModel, effort: nextEffort, expectedRevision: expected_revision ?? before.revision });
       return {
         member_id, name: saved.name, revision: saved.revision,
         engine: saved.harness?.id || harness, model: saved.harness?.model || 'engine default', effort: saved.harness?.effort || 'default',

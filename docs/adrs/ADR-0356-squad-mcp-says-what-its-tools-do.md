@@ -57,3 +57,15 @@ A review of the Squad MCP server from a connected client's side found:
   or memory proposals, because only the Squad window holds them. It says so.
 - Progress is sent over stdio only.
 - Changing engine drops a pinned executable path, as it already did in the app.
+
+## Amendment, 2026-12-27: two of these tools were refused for apps with a token
+
+`set_model` and `assign_task` worked in every check and would have failed on a
+Mac running the installed app. An app's token may only reach the routes listed
+in `owner-gate.mjs` (ADR-0305), and neither route was added. The checks start
+the bridge in development mode, which has no such list. `check-owner-gate`
+does compare the list with the tools, but it is not part of CI, and it could
+not see `set_model` at all, because that tool built its path in a variable.
+
+Both routes are now listed. The comparison also runs in `check-control-plane`,
+which CI runs, and it fails when a tool writes to a path it doesn't spell out.
