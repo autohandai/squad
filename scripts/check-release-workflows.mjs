@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { changelogSection, newerRelease } from '../server/whats-new.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -272,6 +273,9 @@ assertIncludes(nightlyWorkflow, '-canary.', 'Nightly builds publish on the canar
 assertIncludes(nightlyWorkflow, '--cleanup-tag', 'Nightly workflow prunes old nightlies');
 assertIncludes(ciWorkflow, 'bun run desktop:check', 'CI compiles the desktop shell');
 assertIncludes(changelog, '## [Unreleased]', 'CHANGELOG keeps an Unreleased section for nightly notes');
+// What's new after an update comes from here (ADR-0366). 0.1.29 predates it.
+const releasing = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+if (newerRelease(releasing, '0.1.29')) assertIncludes(changelogSection(changelog, releasing), '### Highlights\n\n- ', `CHANGELOG gives ${releasing} the highlights Squad shows after the update`);
 assertIncludes(releaseNotes, '- desktop', 'Release note categories cover desktop changes');
 assertIncludes(releaseWorkflow, '- "v[0-9]*"', 'Release workflow handles v-prefixed SemVer tags');
 assertNotIncludes(releaseWorkflow, 'branches:', 'Release workflow does not publish branch pushes');

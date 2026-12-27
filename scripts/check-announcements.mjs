@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAnnouncements } from "../server/announcements.mjs";
+import { createWhatsNew, highlightsOf, newerRelease } from "../server/whats-new.mjs";
 import { startBridge, until } from "./lib/reliability-browser.mjs";
 
 let credential = "fixture-only-no-provider", redirect = false, failed = false;
@@ -18,7 +20,29 @@ const upstream = createServer(async (req, res) => {
 await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${upstream.address().port}`;
 let bridge;
+// What's new after an update (ADR-0366).
+const installed = await mkdtemp(join(tmpdir(), "squad-whats-new-"));
 try {
+  const changelog = "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2027-01-01\n\n### Highlights\n\n- **Pick up on your phone.** Your chats\n  [follow you](https://example.test).\n- Only `words`, with **some** bold.\n\n### Added\n\n- Something else.\n\n## [0.1.9] - 2026-12-01\n\n### Fixed\n\n- One.\n- Two.\n";
+  assert.deepEqual(highlightsOf(changelog, "0.2.0"), [{ title: "Pick up on your phone", description: "Your chats follow you." }, { title: "", description: "Only words, with some bold." }]);
+  assert.deepEqual(highlightsOf(changelog, "0.1.9").map(row => row.description), ["One.", "Two."], "a version without highlights shows its first changes");
+  assert.deepEqual([newerRelease("0.2.0", "0.1.9"), newerRelease("0.2.0", "0.2.0"), newerRelease("0.1.10", "0.1.9"), newerRelease("0.1.9", "0.2.0"), newerRelease("0.2.0-canary.1", "0.1.9"), newerRelease("0.2.0", "0.2.0-canary.1")], [true, false, true, false, false, true]);
+  const file = join(installed, "squad", "whats-new.json"), start = (version, hasSquad = true, rootDir = installed) => createWhatsNew({ file, hasSquad, version, rootDir });
+  assert.equal(start("0.2.0").item(), null, "a checkout has no app information and says nothing");
+  await writeFile(join(installed, "APP_INFO.json"), JSON.stringify({ changelog }));
+  assert.equal(start("0.2.0").item().highlights.length, 2, "the first version with this feature greets a Squad that was here before it");
+  assert.equal(start("0.1.9", false).item(), null, "nothing is new to a new install");
+  const updated = start("0.2.0"), item = updated.item();
+  assert.equal(item.id, "whats-new-0-2-0"); assert.equal(item.placement, "modal");
+  let sent = 0, offline = false;
+  const news = createAnnouncements({ token: () => "fixture", version: "0.2.0", baseUrl: "http://127.0.0.1:9", whatsNew: updated, fetchImpl: async () => { sent += 1; if (offline) throw Error("offline"); return Response.json({ announcements: [{ id: "news", title: "News" }] }); } });
+  assert.deepEqual((await news.list()).announcements.map(row => row.id), ["whats-new-0-2-0", "news"]);
+  assert.deepEqual((await news.list({ platform: "ios", version: "0.2.0" })).announcements.map(row => row.id), ["news"], "a phone has its own version");
+  offline = true;
+  const alone = await news.list(); assert.equal(alone.announcements.length, 1, "it needs no network"); assert.match(alone.error, /offline/); offline = false;
+  const reached = sent; await news.act(item.id, "seen", 0); assert.ok(updated.item(), "reading is not dismissing");
+  await news.act(item.id, "dismiss"); assert.equal(updated.item(), null); assert.equal(sent, reached, "it is this computer's own, nothing is sent");
+  assert.equal(JSON.parse(await readFile(file, "utf8")).seen, "0.2.0"); assert.equal(start("0.2.0").item(), null, "still gone after a restart");
   const service = createAnnouncements({ token: () => credential, version: "0.1.16", platform: "darwin", baseUrl: origin });
   const result = await service.list();
   assert.equal(result.announcements[0].ctaUrl, "");
@@ -55,5 +79,5 @@ try {
   await writeFile(join(bridge.directory, "config.json"), "{}");
   await until(async () => (await bridge.api('/api/ownership/context')).data.state === 'signed_out', 'announcement account revoked');
   assert.equal((await bridge.api("/api/announcements")).status, 401, 'signed-out clients cannot reach a private feed');
-  console.log("PASS real bridge feed/seen/dismiss, Squad/version/platform targeting, server-only auth, account changes/sign-out, safe URLs, redirect refusal and failed-dismiss retry. Upstream API fixture only.");
-} finally { await bridge?.close(); await new Promise(resolve => upstream.close(resolve)); }
+  console.log("PASS what's new once per update; real bridge feed/seen/dismiss, Squad/version/platform targeting, server-only auth, account changes/sign-out, safe URLs, redirect refusal and failed-dismiss retry. Upstream API fixture only.");
+} finally { await rm(installed, { recursive: true, force: true }); await bridge?.close(); await new Promise(resolve => upstream.close(resolve)); }

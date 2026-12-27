@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createServer } from "node:http";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { startBridge } from "../scripts/lib/reliability-browser.mjs";
 
 test("Squad news opens, records steps and stays dismissed after reload", async ({ page }, info) => {
@@ -77,4 +79,38 @@ test("a modal announcement waits until another dialog is closed", async ({ page 
     await expect(news).toHaveCount(0);
     expect(dismissed).toBe(true);
   } finally { release(); await bridge.close(); }
+});
+
+test("after an update Squad shows what's new once, by itself", async ({ page }, info) => {
+  const version = JSON.parse(await readFile("package.json", "utf8")).version;
+  const changelog = `# Changelog\n\n## [${version}] - 2027-01-01\n\n### Highlights\n\n- **New members ask to be set up.** Open one and it says what it still needs.\n- **Connect an app from your phone.** Tap Connect and finish signing in on your computer.\n- **What’s new, after each update.** You are reading it.\n\n### Added\n\n- A smaller thing.\n`;
+  const bridge = await startBridge({ prepare: async directory => {
+    await writeFile(join(directory, "APP_INFO.json"), JSON.stringify({ schemaVersion: 1, version, changelog }));
+    // A Squad that was here before the update.
+    await mkdir(join(directory, "squad"), { recursive: true });
+    await writeFile(join(directory, "squad", "channels.json"), JSON.stringify({ version: 1, channels: [], messages: {} }));
+    return { AUTOHAND_SQUAD_APP_INFO_DIR: directory };
+  } });
+  try {
+    await page.clock.install();
+    await page.addInitScript(() => localStorage.setItem("autohandSquad.v1.onboarding", '{"version":1,"status":"skipped"}'));
+    await page.goto(bridge.origin + "/settings/updates");
+    const notice = page.getByTestId("squad-announcement");
+    await expect(notice).toContainText(`What’s new in Squad ${version}`);
+    await page.clock.fastForward(6000);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("heading", { name: `What’s new in Squad ${version}` })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Done", exact: true })).toBeFocused();
+    await expect(dialog.getByRole("listitem")).toHaveCount(3);
+    await expect(dialog).not.toContainText("A smaller thing");
+    await expect(dialog.getByRole("button", { name: "See every change" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("whats-new.png") });
+    await page.screenshot({ path: `.codex-artifacts/whats-new/${info.project.name}.png` });
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(dialog).toHaveCount(0); await expect(notice).toHaveCount(0);
+    await page.reload(); await page.clock.fastForward(6000);
+    await expect(page.getByRole("heading", { name: "Updates", exact: true }).first()).toBeVisible();
+    await expect(notice).toHaveCount(0); await expect(dialog).toHaveCount(0);
+  } finally { await bridge.close(); }
 });

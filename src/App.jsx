@@ -10907,7 +10907,7 @@ function App({ initialData }) {
             onCollapsedChange={setDesktopSidebarCollapsed}
           />}
           <main className="app-main min-w-0">
-            <SquadAnnouncements key={runtime?.account?.email || "signed-out"} api={api} enabled={!isOnboarding && runtime?.account?.signedIn === true} busy={agents.some(agent => entryFor(agent).state === "working")} showErrors={routePath === "/settings/updates"} />
+            <SquadAnnouncements key={runtime?.account?.email || "signed-out"} api={api} enabled={!isOnboarding && runtime?.account?.signedIn === true} busy={agents.some(agent => entryFor(agent).state === "working")} showErrors={routePath === "/settings/updates"} onAllChanges={() => openAppInfo("changelog")} />
             <UpdateConsentNotice updates={updates} operation={updatesUpgradeResult} onReview={() => openSettings("updates")} hidden={isOnboarding || routePath === "/settings/updates"} />
             <OwnerAccessNotice />
             <LegacyImportNotice api={api} onOpenBackups={() => openSettings("backups")} />

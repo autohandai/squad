@@ -16,6 +16,7 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import process from 'node:process';
+import { changelogSection } from '../server/whats-new.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const version = required('version');
@@ -78,25 +79,6 @@ export function renderNotes({ version, channel, tag, repository, sourceSha, chan
     '',
   );
   return lines.join('\n');
-}
-
-export function changelogSection(text, heading) {
-  if (!text) return '';
-  const wanted = heading.toLowerCase();
-  const lines = text.split(/\r?\n/);
-  let collecting = false;
-  const body = [];
-  for (const line of lines) {
-    const match = line.match(/^## \[?([^\]]+?)\]?(?:\s+-\s+.*)?$/);
-    if (match) {
-      if (collecting) break;
-      collecting = match[1].trim().toLowerCase() === wanted;
-      continue;
-    }
-    if (collecting) body.push(line);
-  }
-  const trimmed = body.join('\n').trim();
-  return trimmed;
 }
 
 export function downloadRows(assets, base) {

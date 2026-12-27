@@ -22,7 +22,7 @@ function announcement(item) {
   };
 }
 
-export function createAnnouncements({ token, version, platform = process.platform, baseUrl = process.env.AUTOHAND_API_URL || "https://api.autohand.ai", fetchImpl = fetch }) {
+export function createAnnouncements({ token, version, platform = process.platform, baseUrl = process.env.AUTOHAND_API_URL || "https://api.autohand.ai", fetchImpl = fetch, whatsNew = null }) {
   const origin = squadApiUrl(baseUrl);
   async function request(path, body) {
     const credential = token();
@@ -43,13 +43,21 @@ export function createAnnouncements({ token, version, platform = process.platfor
   }
   return {
     async list({ platform: targetPlatform = platform, version: targetVersion = version } = {}) {
-      if (!token()) return { announcements: [] };
+      // This computer's own update, before anything sent to everyone. A phone has its own version.
+      const own = targetPlatform === "ios" ? null : whatsNew?.item() || null;
+      if (!token()) return { announcements: own ? [own] : [] };
       const query = new URLSearchParams({ clientType: "squad", appVersion: targetVersion, platform: ({ darwin: "macos", win32: "windows" })[targetPlatform] || targetPlatform });
-      const result = await request(`?${query}`);
-      return { announcements: (Array.isArray(result.announcements) ? result.announcements : []).slice(0, 50).map(announcement).filter(Boolean) };
+      let result;
+      try { result = await request(`?${query}`); }
+      catch (error) {
+        if (!own) throw error;
+        return { announcements: [own], error: error.message };
+      }
+      return { announcements: [...(own ? [own] : []), ...(Array.isArray(result.announcements) ? result.announcements : []).slice(0, 50).map(announcement).filter(Boolean)] };
     },
     async act(id, action, step) {
       if (!/^[\w-]{1,100}$/.test(id) || !["seen", "dismiss"].includes(action)) throw fail("Invalid announcement action.", 400);
+      if (whatsNew?.owns(id)) { if (action === "dismiss") whatsNew.dismiss(); return { ok: true }; }
       await request(`/${encodeURIComponent(id)}/${action}`, action === "seen" ? { lastStep: Math.max(0, Math.min(49, Number.isInteger(step) ? step : 0)) } : {});
       return { ok: true };
     },

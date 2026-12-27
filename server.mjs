@@ -21,6 +21,7 @@ import { updateDaemonAdmission } from "./server/mac-update.mjs";
 import { createUpdateFlow } from "./server/update-flow.mjs";
 import { createAutomaticUpdates } from "./server/automatic-updates.mjs";
 import { createAnnouncements } from "./server/announcements.mjs";
+import { createWhatsNew } from "./server/whats-new.mjs";
 import { desktopUpdateStatus, openDesktopTarget, RELEASES_URL } from "./server/desktop-updates.mjs";
 import { createUsageLedgerCache, usageLedger } from "./server/usage/ledger.mjs";
 import { autoCheckUpdatesEnabled, readSystemSettings } from "./server/system/settings.mjs";
@@ -575,7 +576,7 @@ const feedbackApiBaseUrl = (process.env.AUTOHAND_SQUAD_API_BASE_URL || process.e
 const announcements = createAnnouncements({ version: packageMetadata.version || "", token: () => {
   const auth = readAutohandAuth(userConfigPath);
   return autohandAuthUsable(auth) ? auth.token : '';
-} });
+}, whatsNew: createWhatsNew({ file: join(squadStateDir, "whats-new.json"), hasSquad: existsSync(channelsStatePath), version: packageMetadata.version || "", rootDir: process.env.AUTOHAND_SQUAD_APP_INFO_DIR || rootDir }) });
 const desktopUpdates = createUpdateFlow({
   appStateDir, serviceStateDir: squadServiceDir, appVersion: packageMetadata.version || "",
   checkFresh: () => desktopUpdateStatus({ squadStateDir: squadServiceDir, appVersion: packageMetadata.version || "", refresh: true }),

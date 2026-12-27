@@ -10,7 +10,17 @@ list to the section for that version.
 
 ## [Unreleased]
 
+### Highlights
+
+- **New members ask to be set up.** Open one and it asks for the tools, folder and app its job needs. Answer with a button and it gets going.
+- **Connect apps and allow folders from your iPhone.** When a member needs one, a card in the chat asks. Allow a folder with a tap, or start connecting an app and finish signing in on this computer.
+- **Quote and ⌘L in channels.** Highlight part of a message to ask about it, and jump to the message box from anywhere.
+- **What's new, after each update.** Squad now shows you this once when it has a new version.
+
 ### Added
+
+- After an update, Squad shows what's new in that version, once. **See every change** opens the full list.
+- Connect an app or allow a folder from a chat on your iPhone. Needs the matching Squad for iPhone.
 
 - **New members ask to be set up.** The first time you open a member, it tells you what it can't do yet and asks: how it should work, which folder, and the app its job needs. You answer with a button, it says what it found, and offers something to start with.
 - Quote part of a message, jump to the message box with ⌘L (Ctrl L) and make the box taller in channels too.

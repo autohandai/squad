@@ -50,7 +50,9 @@ stable takes the newest non-prerelease, beta the newest pre-release without
 ## Release Flow
 
 1. Keep `CHANGELOG.md` current as work lands: add entries under
-   **Unreleased**. Nightlies publish that section verbatim.
+   **Unreleased**. Nightlies publish that section verbatim. Start the section
+   with `### Highlights`: up to five bullets, `- **What it is.** What you can do.`
+   Squad shows them once after the update (ADR-0366).
 2. For a stable release, move the Unreleased entries under `## [x.y.z] - date`,
    set `version` in `package.json`, `daemon/Cargo.toml`, and
    `src-tauri/Cargo.toml`, merge, then tag the exact reviewed commit:
