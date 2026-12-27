@@ -10,6 +10,8 @@ list to the section for that version.
 
 ## [Unreleased]
 
+## [0.1.29] - 2026-12-27
+
 ### Added
 
 - Before you save an automation that needs an app, Squad checks that the app is connected.
@@ -997,7 +999,8 @@ Local review candidate; GitHub publication is pending user confirmation.
 - Installable desktop release pipeline with signed and notarised builds when
   credentials are present.
 
-[Unreleased]: https://github.com/autohandai/squad/compare/v0.1.28...HEAD
+[Unreleased]: https://github.com/autohandai/squad/compare/v0.1.29...HEAD
+[0.1.29]: https://github.com/autohandai/squad/compare/v0.1.28...v0.1.29
 [0.1.28]: https://github.com/autohandai/squad/compare/v0.1.26...v0.1.28
 [0.1.27]: https://github.com/autohandai/squad/compare/v0.1.26...v0.1.27
 [0.1.26]: https://github.com/autohandai/squad/compare/v0.1.25...v0.1.26

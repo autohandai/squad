@@ -10,7 +10,9 @@ test.beforeAll(async () => {
   const created = await bridge.api('/api/group-chats', 'POST', { requestId: 'grut-reviewers', name: 'Release reviewers', memberIds: [member.id, other.id] });
   expect(created.success, created.error).toBe(true); group = created.data;
   const current = (await bridge.api('/api/owned/browser-state')).data;
-  const now = Date.now();
+  // Messages on two days never group, so just after midnight these are dated before it.
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const now = Date.now() - midnight < 180000 ? midnight - 1000 : Date.now();
   const clock = at => new Date(at).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' });
   const saved = await bridge.api('/api/owned/browser-state', 'PUT', { baseRevision: current.revision || 0, messagesByAgent: {
     [member.id]: [
