@@ -343,7 +343,7 @@ import { QuestionCard } from "@/components/chat/QuestionCard";
 import { HeldBackTools } from "@/components/members/HeldBackTools";
 import { MemberSetup } from "@/components/members/MemberSetup";
 import { FolderOffer } from "@/components/chat/FolderOffer";
-import { ConnectorChatContext, ConnectorOffer } from "@/components/chat/ConnectorOffer";
+import { ConnectorChatContext, ConnectorOffer, PhoneConnect } from "@/components/chat/ConnectorOffer";
 import { ScheduleOffer } from "@/components/chat/ScheduleOffer";
 import { TeamProposalCard } from "@/components/chat/TeamProposalCard";
 import { pendingPermissionRequests } from "@/lib/permission-requests";
@@ -6486,6 +6486,18 @@ function App({ initialData }) {
       }
     }
   };
+  // An app the phone asked to connect (ADR-0367): one sign-in at a time.
+  const [phoneOffer, setPhoneOffer] = useState(null);
+  const mobileOffersRef = useRef(null);
+  mobileOffersRef.current = async () => {
+    if (phoneOffer) return;
+    let waiting = [];
+    try { waiting = (await api("/api/mobile/offers")).offers || []; } catch { return; }
+    for (const offer of waiting) {
+      try { if ((await api("/api/mobile/offers/claim", { method: "POST", body: JSON.stringify({ cardID: offer.cardID }) })).claimed) { setPhoneOffer(offer); return; } } catch { /* another window has it */ }
+    }
+  };
+  const closePhoneOffer = useCallback(() => { setPhoneOffer(null); window.setTimeout(() => void mobileOffersRef.current?.(), 0); }, []);
   // A marketplace agent or team added from a paired phone (ADR-0256). The
   // person saw its skills and what it may touch on the phone and tapped Add;
   // this window carries it out through the same verified template and import
@@ -6563,7 +6575,7 @@ function App({ initialData }) {
     });
     source.addEventListener("notifications.settings.changed", () => void loadNotificationSettings().catch(() => {}));
     source.addEventListener("vault.changed",()=>void vaultRequests.reload());
-    source.addEventListener("mobile.decisions", () => { void mobileTeamDecisionsRef.current?.(); void mobileMarketplaceRef.current?.(); });
+    source.addEventListener("mobile.decisions", () => { void mobileTeamDecisionsRef.current?.(); void mobileMarketplaceRef.current?.(); void mobileOffersRef.current?.(); });
     if(relayConfig.enabled) {
       source.addEventListener("relay.message", onChanged);
       source.addEventListener("relay.channel", onChanged);
@@ -10911,6 +10923,7 @@ function App({ initialData }) {
             <UpdateConsentNotice updates={updates} operation={updatesUpgradeResult} onReview={() => openSettings("updates")} hidden={isOnboarding || routePath === "/settings/updates"} />
             <OwnerAccessNotice />
             <LegacyImportNotice api={api} onOpenBackups={() => openSettings("backups")} />
+            {phoneOffer ? <PhoneConnect key={phoneOffer.cardID} api={api} offer={phoneOffer} onDone={closePhoneOffer} /> : null}
             {updateScreen.open ? <UpdateScreen updates={updates} operation={updatesUpgradeResult} error={updatesError} requested={updateScreen.pending} onRetry={() => void installUpdate()} onDownload={() => { setUpdateScreen({ open: false, pending: false }); void upgradeApp(); }} onOpenReleases={openReleasePage} onClose={() => { setUpdateScreen({ open: false, pending: false }); setUpdatesError(""); }} /> : null}
             {bridgeLine ? <div role="status" aria-live="polite" data-testid="bridge-status" className="px-6 py-2 text-xs text-muted-foreground">{bridgeLine}</div> : null}
             {continuityNotice ? <div role="status" className="flex items-start gap-3 px-6 py-2 text-sm text-muted-foreground" data-testid="chat-continuity-notice">

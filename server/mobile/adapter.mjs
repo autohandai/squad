@@ -1,3 +1,4 @@
+import { createPhoneOffers, withoutAsks } from './offers.mjs';
 import { memberVoices, voiceById } from '../../src/lib/member-voice.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -126,6 +127,14 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
     }
     return byTurn;
   }
+  // An app to connect or a folder to allow, asked in a chat (contract 0.21, ADR-0367).
+  const offers = cards && enqueue ? createPhoneOffers({ bridge, cards, emit, member: id => member(id), requireWritable: () => requireWritable(), requireLocalExecution: id => requireLocalExecution(id),
+    // The desktop sends these same words as the person. No typed words: they teach no dream.
+    sendOn: async (id, text, cardID) => {
+      const recipient = await member(id);
+      return enqueue(id, { text, typedBy: 'person', workspace: recipient.lastWorkspace, clientRequestId: `phone_offer_${cardID.replace(':', '_')}` });
+    } }) : null;
+  offers?.onRequest(async (id, turn) => (await tools.get_conversation({ member_id: id, limit: 60 })).messages.find(row => row.role === 'user' && (row.requestId === turn || row.id === turn))?.body || '');
   // The phone's Inbox (contract 0.6, ADR-0263): decisions waiting on the
   // person across every member, each as the same card the chat shows so it
   // can be answered in place, and replies that stopped in the last two days.
@@ -179,6 +188,7 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
     return { decisions: decisions.sort((a, b) => String(b.at).localeCompare(String(a.at))), stopped, questions };
   }
   async function decide(cardID, action) {
+    if (offers?.handles(cardID)) return offers.decide(cardID, action);
     const [kind, ...rest] = String(cardID).split(':');
     if (kind === 'permission') {
       const requestId = rest.join(':'), entry = cards.get(cardID), memberName = entry?.title?.split(' asks to use ')[0] || 'The member';
@@ -312,7 +322,7 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
           const transcript = await tools.get_conversation({ member_id: row.id, limit: 1 }).catch(() => null);
           const last = (transcript?.messages || []).at(-1);
           // The newest message's first words, for the phone's widgets (0.19).
-          if (last?.body && (last.role === 'user' || last.completedAt)) previews.set(row.id, { from: last.role === 'user' ? 'you' : 'member', text: clip(last.body, 140) });
+          if (last?.body && (last.role === 'user' || last.completedAt)) previews.set(row.id, { from: last.role === 'user' ? 'you' : 'member', text: clip(withoutAsks(last.body), 140) });
           return [row.id, last ? last.completedAt || last.startedAt || null : null];
         })));
         const groups = groupsOf(channels).map(group => {
@@ -325,7 +335,7 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
         const jobResults = latestJobResults((await bridge.get('/api/routines').catch(() => null))?.routines || []);
         for (const [id, result] of jobResults) if (!lastTurns.get(id) || String(result.at) > String(lastTurns.get(id))) lastTurns.set(id, result.at);
         return { computer: { id: computerID, name: computerName, version, connectedAt: new Date().toISOString() },
-          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), 'dream-words', 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', 'queues', 'mailbox', ...(cards ? ['questions', 'watch'] : []), ...(uploads ? ['attachments'] : [])],
+          capabilities: [...(assignTask ? ['tasks', ...(context.canWrite ? ['delegate'] : [])] : []), ...(announcements ? ['announcements'] : []), ...(rootDir ? ['avatars'] : []), ...(channels ? ['groups'] : []), ...(cards ? ['cards', 'inbox'] : []), ...(offers ? ['offers'] : []), 'dream-words', 'marketplace', 'feedback', 'voices', 'profiles', 'profileEdits', 'publish', 'runtime', 'onboardingLink', 'push', 'activity', 'activityPush', 'jobs', 'queues', 'mailbox', ...(cards ? ['questions', 'watch'] : []), ...(uploads ? ['attachments'] : [])],
           ...(context.actor ? { account: { id: context.actor.id, name: context.actor.name || '', email: context.actor.email || '' } } : {}),
           members: members.map(row => {
             const remote = (Array.isArray(remotes) ? remotes : remotes?.members || []).find(remote => remote.memberId === row.id);
@@ -354,6 +364,10 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
           attachmentsForPhone: phoneAttachments, saved: state.saved, incoming: transcript.messages, queue: state.queue, deviceID,
         });
         const byTurn = await cardsFor(id, recipient.name || id, messages);
+        // A failure here must not cost the person the conversation.
+        const asked = await offers?.cardsFor(id, recipient.name || id, turns).catch(failure => { log(`Connect and folder cards were left out: ${failure.message}`); return null; });
+        for (const [turn, list] of asked || []) byTurn.set(turn, [...(byTurn.get(turn) || []), ...list]);
+        if (offers) for (const turn of turns) turn.reply = withoutAsks(turn.reply);
         // Prefer links in the newest replies. Older messages may precede them in this page.
         const previewLinks = new Map();
         if (artifacts) for (const row of messages.toReversed()) {
@@ -514,7 +528,9 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
       if (command === 'card.act' && cards) {
         const { cardID, action } = z.object({ cardID: z.string().min(3).max(300), action: z.string().regex(/^[a-z_]{1,40}$/) }).strict().parse(parameters);
         effects.begin();
-        return { card: await decide(cardID, action) };
+        try { return { card: await decide(cardID, action) }; }
+        // Allowing twice is allowing once and the message has one receipt, so Retry may run it again.
+        catch (failure) { if (offers?.handles(cardID)) effects.refused?.(); throw failure; }
       }
       // The person's answer to a member's question (contract 0.20): the same
       // route the desktop's question card posts to. Receipt-protected, so a
@@ -685,6 +701,10 @@ export function createMobileAdapter({ brokerHeaders = () => ({}), readHistory, p
   return {
     /** Marketplace adds a phone decided, for the Squad window (ADR-0256). */
     marketplacePending: () => marketplace.pending(),
+    /** Sign-ins a phone sent here, for the Squad window (ADR-0367). */
+    offers: () => offers?.pending() || [],
+    claimOffer: async id => offers ? offers.claim(id) : false,
+    closeOffer: async id => offers ? offers.closed(id) : '',
     claimMarketplace: requestID => marketplace.claim(requestID),
     settleMarketplace: value => marketplace.settle(value),
     assertCurrent: () => bridge.get('/api/ownership/context'),

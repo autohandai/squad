@@ -48,6 +48,10 @@ if (prompt.includes('WAIT_FOR_PHONE')) {
 if(prompt.includes('PROPOSE_TEAM'))text+='\\nSQUAD_ACTION: '+JSON.stringify({type:'team',name:'Launch crew',objective:'Ship the launch page.',members:[{name:'Ada',role:'Frontend Developer',purpose:'Owns the pages.'},{name:'Lin',role:'QA Engineer',purpose:'Tests every flow.'}]});
 // A scheduled job's run (ADR-0326): its reply, and whether the prompt said it started late.
 if(prompt.includes('is due now'))text='Overnight summary: 2 new issues, none urgent.'+(/starting .* late, because/.test(prompt)?' (This ran late.)':'');
+// An app and a folder the member asks for in its own words (ADR-0367).
+if(prompt.includes('ASK_NOTION'))text='I need your workspace first.\\n\\n\`\`\`connect\\n{"app":"notion","reason":"The roadmap is in Notion."}\\n\`\`\`';
+if(prompt.includes('ASK_FOLDER'))text='\`\`\`folder\\n{"path":"~/notes","reason":"Your notes are there."}\\n\`\`\`';
+if(prompt.includes('is connected now')||prompt.includes('You now have access to'))text='Going on.';
 if(prompt.includes('PROPOSE_SCHEDULE'))text+='\\nSQUAD_ACTION: '+JSON.stringify({type:'schedule',mode:'propose',title:'Morning check',instructions:'Check the build.',timezone:'Europe/London',schedule:{kind:'daily',time:'09:00'}});
 console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text}}));
 console.log(JSON.stringify({type:'turn.completed'}));

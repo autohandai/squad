@@ -10,6 +10,7 @@
 // and its queue not paused. Anything else keeps the item queued; nothing is
 // ever dropped or re-sent silently.
 
+import { withoutAsks } from '../mobile/offers.mjs';
 import { queuedWords } from "../memory/owner-turn.mjs";
 import { BREAK_PAUSE_REASON, STOP_PAUSE_REASON, publicItem } from "./store.mjs";
 
@@ -197,10 +198,10 @@ export class QueueDispatcher {
         this.workers.delete(memberId);
         if (item.status !== "queued") {
           const snapshot = publicItem(item);
-          this.emit("queue.finished", { memberId, itemId: item.id, clientRequestId: item.clientRequestId, status: item.status, preview: String(item.reply || item.error || "").slice(0, 140) });
+          this.emit("queue.finished", { memberId, itemId: item.id, clientRequestId: item.clientRequestId, status: item.status, preview: withoutAsks(item.reply || item.error).slice(0, 140) });
           // A cancelled item is a stopped chat: the person stopped it, so it
           // is not "could not reply" (ADR-0295).
-          this.emit("chat.finished", { memberId, status: CHAT_STATUS[item.status] || "failed", channelId: "", preview: String(item.reply || item.error || "").slice(0, 140), queueItemId: item.id, queueItem: snapshot });
+          this.emit("chat.finished", { memberId, status: CHAT_STATUS[item.status] || "failed", channelId: "", preview: withoutAsks(item.reply || item.error).slice(0, 140), queueItemId: item.id, queueItem: snapshot });
         }
         this.schedule();
       }

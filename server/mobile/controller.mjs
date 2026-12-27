@@ -32,6 +32,7 @@ const configuration = z.object({
   relayUrl: z.string().max(300).default(''),
 }).strict();
 const legacyConfiguration = z.object({ enabled: z.boolean(), mode: z.enum(['local', 'tunnel', 'relay']), endpoint: z.string().max(1000).default(''), port: z.number().int().min(0).max(65535).default(29323) }).strict();
+const offerInput = z.object({ cardID: z.string().regex(/^connect:[a-f0-9]{32}$/) }).strict();
 const defaults = { enabled: false, local: true, relay: true, tunnel: false, icloud: false, endpoint: '', port: 29323, relayUrl: '' };
 /** The relay phones use away from home: Squad's own unless the person chose another (ADR-0282). */
 export const AUTOHAND_RELAY = Object.freeze({ name: 'Squad relay by Autohand', url: squadApiUrl() });
@@ -293,6 +294,10 @@ export async function createMobileController(ctx) {
       await writePersistentJson(preferencesFile, preferences);
       return status();
     },
+    // An app the phone asked to connect: the window opens the sign-in (ADR-0367).
+    offers: () => ({ offers: adapter.offers() }),
+    claimOffer: async input => ({ claimed: await adapter.claimOffer(offerInput.parse(input).cardID) }),
+    closeOffer: async input => ({ state: await adapter.closeOffer(offerInput.parse(input).cardID), offers: adapter.offers() }),
     // Marketplace adds a phone decided; the Squad window carries them out (ADR-0256).
     marketplaceRequests: () => ({ requests: adapter.marketplacePending() }),
     claimMarketplace: async input => ({ claimed: await adapter.claimMarketplace(z.object({ requestID: z.string().min(3).max(300) }).strict().parse(input).requestID) }),

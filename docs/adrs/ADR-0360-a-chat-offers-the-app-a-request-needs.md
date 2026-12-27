@@ -41,6 +41,6 @@ and reads what the engine received: the request came back exactly once.
   opens the other connected apps. The line says "your connectors".
 - Gmail, Calendar and Drive still need the person's own Google client, or
   Composio, exactly as in Settings. This doesn't shorten that step.
-- The iPhone app shows a `connect` block as text; connecting happens on the computer.
+- The iPhone app showed a `connect` block as text until ADR-0367, which sends it as a card.
 - Squad can't see apps an engine is signed in to on its own, so it may offer
   one the engine already reaches. Not now ends that.

@@ -34,8 +34,9 @@ export function ConnectApp({ api, app, onClose, onReady, data }) {
   async function close(open) {
     if (open) return;
     const connectors = await refresh();
-    onClose();
-    if (!connectorGap({ connectors, app, allowed: true })) onReady?.();
+    const ready = !connectorGap({ connectors, app, allowed: true });
+    onClose(ready);
+    if (ready) onReady?.();
   }
   if (error) return <p role="alert" className="mt-1 text-xs text-destructive">{app.name} couldn’t be opened: {error} <button type="button" className="underline underline-offset-2" onClick={onClose}>Close</button></p>;
   return entry ? <Suspense fallback={null}><InstallDialog api={api} entry={entry} open onOpenChange={close} onInstalled={data.patch} googleClient={data.googleClient} onGoogleClient={saveGoogleClient} signIn={signIn} /></Suspense> : null;
@@ -97,6 +98,21 @@ function Offer({ app, reason, request, chat, onDone, asked = false }) {
       {dialog ? <ConnectApp api={api} app={app} data={data} onClose={() => setDialog(false)} onReady={allow} /> : null}
     </div>
   );
+}
+
+/**
+ * An app someone tapped Connect on from their phone (ADR-0367): the sign-in
+ * opens here, whatever is on screen. The bridge checks the app itself once
+ * this closes, lets the member use it and sends it on.
+ */
+export function PhoneConnect({ api, offer, onDone }) {
+  const data = useConnectorsState(api);
+  const app = connectorApp(offer.app);
+  const close = useCallback(async () => {
+    await api("/api/mobile/offers/closed", { method: "POST", body: JSON.stringify({ cardID: offer.cardID }) }).catch(() => {});
+    onDone();
+  }, [api, offer.cardID, onDone]);
+  return app ? <ConnectApp api={api} app={app} data={data} onClose={close} /> : null;
 }
 
 /** Under the conversation: the app the person's latest request needs, if any. */
