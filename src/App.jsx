@@ -341,6 +341,7 @@ import { FolderAccessCard } from "@/components/chat/FolderAccessCard";
 import { PermissionApprovalCard } from "@/components/chat/PermissionApprovalCard";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { HeldBackTools } from "@/components/members/HeldBackTools";
+import { MemberSetup } from "@/components/members/MemberSetup";
 import { FolderOffer } from "@/components/chat/FolderOffer";
 import { ConnectorChatContext, ConnectorOffer } from "@/components/chat/ConnectorOffer";
 import { ScheduleOffer } from "@/components/chat/ScheduleOffer";
@@ -14839,7 +14840,8 @@ function AgentAvatar({ agent, large = false, className, follow = false }) {
 }
 
 
-function ConversationWelcome({ agent, agents = [], copy, onPrompt, briefing = null }) {
+/** What to ask this member, from its role, skills, folder, recent work and connected apps. */
+function useSuggestions(agent, agents) {
   // Built from this member's own role, skills and workspace (ADR-0032), and
   // since ADR-0265 from what it can do now: its recent work (the whole
   // squad's for Chief of Staff) and the connectors every member can use.
@@ -14861,10 +14863,37 @@ function ConversationWelcome({ agent, agents = [], copy, onPrompt, briefing = nu
     });
     return () => { live = false; };
   }, [agent?.id, agents]);
-  const suggestions = useMemo(() => suggestionsFor(agent, context), [agent, context]);
+  return useMemo(() => suggestionsFor(agent, context), [agent, context]);
+}
+
+/** MemberSetup with what it needs from the conversation it is in. */
+function MemberSetupHere({ agent, agents, ...rest }) {
+  return <MemberSetup key={agent.id} agent={agent} suggestions={useSuggestions(agent, agents)} {...rest} />;
+}
+
+function ConversationWelcome({ agent, agents = [], copy, onPrompt, briefing = null, setup = null }) {
+  const suggestions = useSuggestions(agent, agents);
   const roleLabel = localizedRole(agent, copy);
 
   const description = String(agent?.description || agent?.instructions || "").trim();
+  const asks = (
+      <div className="w-full">
+        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Try asking</p>
+        <div className="divide-y divide-border/70 border-y border-border/70">
+          {suggestions.map((suggestion) => (
+            <button
+              key={suggestion}
+              type="button"
+              className="group flex w-full items-center gap-3 py-3 text-left text-sm text-foreground/90 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40"
+              onClick={() => onPrompt(suggestion)}
+            >
+              <span className="min-w-0 flex-1 leading-5">{suggestion}</span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      </div>
+  );
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col items-start gap-6 px-1 py-6 sm:py-10">
       <AgentAvatar agent={agent} large className="size-14" />
@@ -14886,22 +14915,7 @@ function ConversationWelcome({ agent, agents = [], copy, onPrompt, briefing = nu
           </ul>
         </div>
       ) : null}
-      <div className="w-full">
-        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Try asking</p>
-        <div className="divide-y divide-border/70 border-y border-border/70">
-          {suggestions.map((suggestion) => (
-            <button
-              key={suggestion}
-              type="button"
-              className="group flex w-full items-center gap-3 py-3 text-left text-sm text-foreground/90 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40"
-              onClick={() => onPrompt(suggestion)}
-            >
-              <span className="min-w-0 flex-1 leading-5">{suggestion}</span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
-            </button>
-          ))}
-        </div>
-      </div>
+      {setup ? <div className="w-full">{setup(asks)}</div> : asks}
     </div>
   );
 }
@@ -16242,6 +16256,11 @@ function Conversation({
   const lastRequest = [...visibleMessages].reverse().find((message) => message.role === "user")?.body || "";
   const connectorChat = useMemo(() => ({ api, member: agent, updateMember: (patch) => updateAgent?.(agent.id, { ...patch, updatedAt: new Date().toISOString() }), onContinue: (text) => goOnRef.current?.(text), request: lastRequest }), [agent, updateAgent, lastRequest]);
 
+  // Until the person's first message, the member asks for what it lacks (ADR-0365).
+  const memberSetup = !compact && updateAgent && !isBlankMember(agent) && !visibleMessages.some((message) => message.role === "user" || message.status === "loading")
+    ? (otherwise) => <MemberSetupHere agent={agent} agents={agents} needsFolder={blockedWorkspace} fresh={!runs.length} defaultFolder={runtime?.defaultWorkspaceSetup} onFolder={chooseMemberWorkspace} onBrowse={browseMemberWorkspace} onPrompt={chooseSuggestion}>{otherwise}</MemberSetupHere>
+    : null;
+
   if (compact) {
     return (
       <ConnectorChatContext.Provider value={connectorChat}>
@@ -16264,7 +16283,7 @@ function Conversation({
           <FollowUpQueue compact queue={queue} copy={copy} busy={queueActionBusy} error={queueActionError} onEdit={(id, text) => runQueueAction("edit", { id, text })} onMove={(id, delta) => runQueueAction("move", { id, delta })} onCancel={(id) => runQueueAction("cancel", { id })} onSendHeld={() => runQueueAction("sendHeld")} onPause={() => runQueueAction("pause")} onResume={() => runQueueAction("resume")} />
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mb-2" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mb-2" />
-          {agent.permissions?.permissionMode === "unrestricted" ? <HeldBackTools agent={agent} updateAgent={updateAgent} className="mb-2" /> : null}
+          <HeldBackTools agent={agent} updateAgent={updateAgent} className="mb-2" />
           {secretQuestion}
           {blockedWorkspace ? <p className="mb-2 text-xs text-destructive">Choose a project folder for {agent.name} in Squad before sending work.</p> : null}
           {launchWarnings.length ? <p className="mb-2 text-xs text-muted-foreground">{launchWarnings.map((warning) => warning.detail).join(" ")}</p> : null}
@@ -16464,7 +16483,7 @@ function Conversation({
           <MemberGoalControls goal={currentGoal} onAction={runGoalAction} busy={goalActionBusy} error={goalActionError || goalsError} onBreak={isOnBreak(agent)} />
         </div>
       ) : null}
-      {blockedWorkspace ? <DefaultWorkspaceConsent api={api} setup={runtime?.defaultWorkspaceSetup} onChoose={chooseMemberWorkspace} onBrowse={browseMemberWorkspace} /> : null}
+      {blockedWorkspace && !memberSetup ? <DefaultWorkspaceConsent api={api} setup={runtime?.defaultWorkspaceSetup} onChoose={chooseMemberWorkspace} onBrowse={browseMemberWorkspace} /> : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 flex-1">
           {!compact ? <MemberGoalControls goal={currentGoal} onAction={runGoalAction} busy={goalActionBusy} error={goalActionError || goalsError} onBreak={isOnBreak(agent)} /> : null}
@@ -16526,6 +16545,7 @@ function Conversation({
                       long chat they were thousands of pixels out of view. */}
                   <RoutineProposalCard proposals={routineProposals} members={agents} onDecision={onRoutineDecision} locale={locale} copy={copy} className="max-w-none px-0 sm:px-0" />
                   <ConnectorOffer messages={visibleMessages} /><FolderOffer messages={visibleMessages} />
+                  {memberSetup?.(null)}
                   <div ref={messagesEndRef} aria-hidden="true" />
                   <JumpToLatest anchorRef={messagesEndRef} watch={localizedMessages.length} />
                   <FindInChat anchorRef={messagesEndRef} watch={localizedMessages.length} />
@@ -16533,7 +16553,7 @@ function Conversation({
                 </div>
               </>
             ) : (
-              <ConversationWelcome agent={agent} agents={agents} copy={copy} onPrompt={chooseSuggestion} briefing={briefing} />
+              <ConversationWelcome agent={agent} agents={agents} copy={copy} onPrompt={chooseSuggestion} briefing={briefing} setup={memberSetup} />
             )}
           </div>
         </ScrollArea>
@@ -16548,7 +16568,7 @@ function Conversation({
           ) : null}
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
-          {agent.permissions?.permissionMode === "unrestricted" ? <HeldBackTools agent={agent} updateAgent={updateAgent} className="mx-auto mb-2 w-full max-w-3xl px-1" /> : null}
+          {memberSetup ? null : <HeldBackTools agent={agent} updateAgent={updateAgent} className="mx-auto mb-2 w-full max-w-3xl px-1" />}
           {secretQuestion}
           <RewindNotice key={agent.id} rewound={rewound} onUndo={() => onUndoRewind(agent.id)} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           {teaching ? <TeachTaskDialog api={api} memberName={agent.name} onSaved={addTaughtSkill} onTry={tryTaughtSkill} onClose={() => setTeaching(false)} /> : null}

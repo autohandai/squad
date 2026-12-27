@@ -65,7 +65,7 @@ export function TeamProposalCard({ proposal, memberName = "The member", decided 
           <Button type="button" size="sm" variant="ghost" className="h-7 text-muted-foreground" disabled={disabled} onClick={() => onDismiss?.(proposal)}>
             {copy.folderAccessDismiss || "Not now"}
           </Button>
-          <span className="text-xs text-muted-foreground">{copy.teamProposalNote || "Each member starts at the Edit files level and asks here before writing; adjust their Permissions afterwards."}</span>
+          <span className="text-xs text-muted-foreground">{copy.teamProposalNote || "Each member can read, edit and run commands in this folder, and uses its own judgement. Change that in its Permissions."}</span>
         </div>
       ) : null}
       {!decided && creationError ? <p role="alert" className="mt-2 text-xs text-destructive">{creationError}</p> : null}

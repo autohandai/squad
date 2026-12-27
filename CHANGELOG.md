@@ -10,6 +10,16 @@ list to the section for that version.
 
 ## [Unreleased]
 
+### Added
+
+- **New members ask to be set up.** The first time you open a member, it tells you what it can't do yet and asks: how it should work, which folder, and the app its job needs. You answer with a button, it says what it found, and offers something to start with.
+- Quote part of a message, jump to the message box with ⌘L (Ctrl L) and make the box taller in channels too.
+
+### Fixed
+
+- Members made by Chief of Staff, a leader or a connected app before 0.1.28 could have almost all their tools off without saying so. They now ask, in a new chat or above the message box.
+- The card for a proposed team said its members ask before writing. They act on their own unless you change it, and the card now says so.
+
 ## [0.1.29] - 2026-12-27
 
 ### Added

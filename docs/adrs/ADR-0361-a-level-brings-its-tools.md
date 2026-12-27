@@ -1,6 +1,6 @@
 # ADR-0361: Raising a member's level turns its tools on
 
-Date: 2026-12-27. Status: accepted.
+Date: 2026-12-27. Status: accepted, amended by ADR-0365 (Play it safe is asked too).
 
 ## Context
 

@@ -12,6 +12,7 @@ import { isGroupChat } from "@/lib/group-chats";
 import { channelNotificationPreference } from "@/lib/channel-notifications";
 import { ChannelActions } from "@/components/channels/ChannelActions";
 import { conversationPreview, waitingFor } from "@/lib/conversation-preview";
+import { wantsSetUp } from '@/lib/member-setup';
 import { topMembers } from "@/lib/layouts";
 
 export const DEFAULT_CHANNEL_SECTION = "Channels";
@@ -246,7 +247,7 @@ export function WorkspaceSidebar({
     const isActive = active.kind === 'member' && active.id === agent.id;
     const unread = unreadCountByAgent.get(agent.id) || 0, presence = presenceFor?.(agent);
     const retainedPreview = memberPreviews.get(agent.id);
-    const waiting = retainedPreview ? waitingFor(messagesByAgent[agent.id]) : '';
+    const waiting = !retainedPreview ? '' : waitingFor(messagesByAgent[agent.id]) || (wantsSetUp(agent, messagesByAgent[agent.id], window.localStorage) ? 'Wants to get set up' : '');
     const preview = waiting ? { ...retainedPreview, text: waiting, waiting: true } : retainedPreview && presence?.working ? { ...retainedPreview, text: 'Working…' } : retainedPreview;
     return <NavRow key={agent.id} label={agent.name} pinned={agent.pinned === true} active={isActive} unread={unread > 0}
       ariaLabel={presence ? `${agent.name}, ${presence.label}` : agent.name} onClick={() => onNavigate.member?.(agent.id)} preview={preview}
