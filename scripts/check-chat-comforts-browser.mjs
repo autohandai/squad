@@ -59,6 +59,17 @@ try {
   await composer.fill('A line.\n'.repeat(12)); const before = (await composer.boundingBox()).height; await page.getByRole('button', { name: 'Make the message box taller' }).click(); assert.ok((await composer.boundingBox()).height > before + 80); await page.screenshot({ path: `${shots}/tall.png` });
   await composer.fill(''); await page.waitForFunction(() => document.querySelector('.chat-writing-surface textarea').offsetHeight < 120);
 
+  // The same in a channel.
+  const channels = (await bridge.api('/api/channels')).data;
+  assert.equal((await bridge.api('/api/channels', 'PUT', { ...channels, channels: [...(channels.channels || []), { id: 'harbour', name: 'harbour', memberIds: ['ana'], createdAt: now }], messages: [...(channels.messages || []), { id: 'c-1', channelId: 'harbour', role: 'user', body: 'The harbour closes at ten.', status: 'complete', createdAt: now }] })).success, true);
+  await page.goto(`${bridge.origin}/channels/harbour`); const said = page.locator('[data-channel-message-id="c-1"]'), box = page.getByPlaceholder('Message #harbour'); await said.waitFor();
+  const pick = () => said.getByText('The harbour closes at ten.').evaluate(node => { getSelection().selectAllChildren(node); document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
+  await pick(); await page.getByRole('button', { name: 'Quote', exact: true }).click(); assert.equal(await box.inputValue(), '> The harbour closes at ten.\n\n');
+  await pick(); await page.keyboard.press(`${mod}+l`); assert.equal((await box.inputValue()).split('> The harbour').length, 3); await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
+  await box.fill('A line.\n'.repeat(12)); const low = (await box.boundingBox()).height; await page.getByRole('button', { name: 'Make the message box taller' }).click(); assert.ok((await box.boundingBox()).height > low + 80); await page.screenshot({ path: `${shots}/channel.png` });
+  await box.fill(''); await page.waitForFunction(() => document.querySelector('textarea[placeholder="Message #harbour"]').offsetHeight < 80);
+  await page.goto(`${bridge.origin}/ana`); await answer.waitFor({ timeout: 45000 });
+
   // Find: newest first, wraps round, Escape puts everything back.
   await page.keyboard.press(`${mod}+f`); const find = page.getByRole('search', { name: 'Find in this chat' }); await find.getByRole('textbox').fill('FERR');
   await find.getByText('3 of 3').waitFor(); await page.keyboard.press('Enter'); await find.getByText('2 of 3').waitFor(); await page.screenshot({ path: `${shots}/find.png` }); assert.equal(await page.evaluate(() => CSS.highlights.get('squad-find').size), 3);

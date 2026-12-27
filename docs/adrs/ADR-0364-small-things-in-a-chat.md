@@ -33,8 +33,8 @@ line, and the automation offer was below the fold. All three are fixed.
 
 ## Consequences
 
-- Quote, the taller box and the ⌘L shortcut are in direct messages only, not in
-  channels or Quick Chat. Find isn't in Quick Chat or reply threads.
+- Quote, the taller box and the ⌘L shortcut are in direct messages and, since
+  0.1.30, channels; not in Quick Chat or reply threads. Find isn't in Quick Chat or reply threads.
 - Find doesn't match words split across bold or links, or inside interactive
   answers. Without the CSS Highlight API it scrolls to matches without marking.
 - The secret question doesn't cover reply threads, attachments, `!` commands,

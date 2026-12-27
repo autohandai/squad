@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowUp, AtSign, FileText, Folder, Paperclip, Smile, Square, TerminalSquare, Type, Users } from "lucide-react";
+import { ArrowUp, AtSign, FileText, Folder, Maximize2, Minimize2, Paperclip, Smile, Square, TerminalSquare, Type, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -41,6 +41,7 @@ export function MessageComposer({
   lastSent = "",
   hasAttachments = false,
   attachmentsPending = false,
+  focusRef = null,
 }) {
   const [internal, setInternal] = useState("");
   const text = value === undefined ? internal : value;
@@ -50,6 +51,17 @@ export function MessageComposer({
   };
   const [dictating, setDictating] = useState(false);
   const textareaRef = useRef(null);
+  const [tall, setTall] = useState(false);
+  // Lets the conversation put the cursor here, at the end of what is written.
+  useEffect(() => {
+    if (!focusRef) return undefined;
+    focusRef.current = () => window.requestAnimationFrame(() => {
+      const element = textareaRef.current;
+      element?.focus();
+      element?.setSelectionRange(element.value.length, element.value.length);
+    });
+    return () => { focusRef.current = null; };
+  }, [focusRef]);
   const listId = useId();
   const fileRef = useRef(null);
   const [mention, setMention] = useState(null);
@@ -73,9 +85,11 @@ export function MessageComposer({
   useEffect(() => {
     const element = textareaRef.current;
     if (!element) return;
+    if (!text && tall) { setTall(false); return; }
+    if (tall) { element.style.height = "50vh"; return; }
     element.style.height = "0px";
     element.style.height = `${Math.min(Math.max(element.scrollHeight, 40), 220)}px`;
-  }, [text]);
+  }, [text, tall]);
 
   useEffect(() => {
     if (autoFocus) textareaRef.current?.focus();
@@ -215,6 +229,11 @@ export function MessageComposer({
         onKeyDown={onKeyDown}
         onBlur={() => setTimeout(() => setMention(null), 120)}
       />
+      {tall || text.length > 320 || text.split("\n").length > 6 ? (
+        <Button type="button" variant="ghost" size="icon-sm" className="absolute right-1 top-1 size-7 bg-background text-muted-foreground" aria-pressed={tall} aria-label={tall ? "Make the message box smaller" : "Make the message box taller"} title={tall ? "Smaller" : "Taller"} onClick={() => { setTall(!tall); textareaRef.current?.focus(); }}>
+          {tall ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+        </Button>
+      ) : null}
       <div className="voice-toolbar flex items-center gap-0.5 px-2 pb-2 text-muted-foreground">
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Mention" disabled={disabled} onClick={() => { insertAtCaret("@"); setMention({ query: "", start: (textareaRef.current?.selectionStart ?? text.length) }); }}>
           <AtSign className="size-4" />

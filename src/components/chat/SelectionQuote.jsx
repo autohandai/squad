@@ -9,7 +9,7 @@ const MOST = 2000;
 function highlighted(anchor) {
   const selection = window.getSelection?.();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
-  const inMessage = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.("[data-message-id]");
+  const inMessage = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.("[data-message-id], [data-channel-message-id]");
   const from = inMessage(selection.anchorNode), to = inMessage(selection.focusNode);
   if (!from || !to || !anchor?.parentElement?.contains(from) || !anchor.parentElement.contains(to)) return null;
   const text = selection.toString().trim().slice(0, MOST);

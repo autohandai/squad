@@ -12122,9 +12122,17 @@ function ChannelsPage({
   // Typing in the composer changes only the draft. Re-rendering every
   // message (and its work details) on each keystroke made a long channel lag
   // by seconds (issue #86), so the stream is rebuilt only when what it shows changes.
+  const focusComposerRef = useRef(null);
+  const focusComposer = useCallback(() => focusComposerRef.current?.(), []);
+  const quoteInChannel = useCallback((quote) => {
+    setDraft((current) => `${[current, quote].filter(Boolean).join("\n\n")}\n\n`);
+    focusComposerRef.current?.();
+  }, []);
   const channelStreamElement = useMemo(() => (
       <ChannelStream
         channel={channel}
+        onQuote={quoteInChannel}
+        onFocusComposer={focusComposer}
         threadedReplies={chatSettings.threadedReplies === true}
         copy={copy}
         onTeamProposal={(message, decision) => decideProposal(channel.id, message, decision)}
@@ -12537,6 +12545,7 @@ function ChannelsPage({
               <SecretCheck check={secretCheck} draft={draft} onSend={() => { if (submitDraft(draft.trim()) !== false) setDraft(""); }} onReplace={setDraft} className="mb-2 px-1" />
               <MessageComposer
                 key={channel.id}
+                focusRef={focusComposerRef}
                 command={Boolean(commandLine)}
                 submitLabel={commandLine ? "Run command" : "Send"}
                 submitBlocked={Boolean(commandError || nobody || (!members.length && !replyTo && !needsGoal && !commandLine))}

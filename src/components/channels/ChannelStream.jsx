@@ -13,6 +13,7 @@ import { isNoTextReply, withoutRecoveryNotices } from "@/lib/chat-recovery";
 import { channelMessageTime, channelReplyIndex, channelThreadSummary, isChannelPlaceholder, normalizeChannelReplyMode } from "@/lib/channel-replies";
 import { targetChipMemberIds } from "@/lib/channel-mentions";
 import { FindInChat } from "@/components/chat/FindInChat";
+import { SelectionQuote } from "@/components/chat/SelectionQuote";
 import { JumpToLatest } from "@/components/chat/JumpToLatest";
 import { cn } from "@/lib/utils";
 import { fallbackLabel } from "@/lib/model-routing";
@@ -307,6 +308,8 @@ export function ChannelStream({
   renderActions,
   noTextLabel = "No reply text. Work details shows what ran.",
   threadView = false,
+  onQuote = null,
+  onFocusComposer,
   threadedReplies = false,
 }) {
   const ordered = useMemo(() => sortChannelMessages(messages), [messages]);
@@ -514,6 +517,7 @@ export function ChannelStream({
       })}
       <div ref={endRef} />
       {!threadView ? <FindInChat anchorRef={endRef} watch={ordered.length} /> : null}
+      {!threadView && onQuote ? <SelectionQuote anchorRef={endRef} onQuote={onQuote} onFocus={onFocusComposer} /> : null}
       {!threadView ? <JumpToLatest anchorRef={endRef} watch={ordered.length} /> : null}
     </div>
   );
