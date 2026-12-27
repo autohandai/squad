@@ -129,8 +129,9 @@ try {
   good(await chat('private-question zero'));
   assert.equal(received.length, 0, 'nothing leaves until it is turned on');
   const files = async folder => (await readdir(folder, { recursive: true })).filter(name => name.endsWith('traces.otlp.jsonl')).map(name => join(folder, name));
-  const local = await until(async () => (await files(bridge.directory))[0], 'a local trace file');
-  assert.match(await readFile(local, 'utf8'), /invoke_agent Eva/);
+  // An append creates the file before its text lands, so wait for the whole line, not the name.
+  const written = await until(async () => { const file = (await files(bridge.directory))[0], text = file && await readFile(file, 'utf8'); return text?.endsWith('\n') && text; }, 'a local trace file');
+  assert.match(written, /invoke_agent Eva/);
 
   // The test button sends what is typed and saves nothing.
   const typed = { enabled: true, endpoint: origin, headers: [{ name: 'x-api-key', value: 'collector-secret' }], includeContent: false };
