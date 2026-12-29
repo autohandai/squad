@@ -106,7 +106,7 @@ function run({ id, title, minutesAgo, duration = 90_000, status = "completed", m
     id, agentId, title, prompt: title, mode, kind: mode === "chat" ? "chat" : "launch", workspace: root, configPath: "", displayConfigPath: "", agentHome: "",
     effectiveModel, transport: harness === "autohand" ? "sdk" : harness, harness, harnessVersion: "", command: mode === "chat" ? "" : "autohand run --prompt …",
     logPath: "", status, exitCode: status === "failed" ? 1 : null, startedAt: at(minutesAgo), finishedAt: new Date(NOW - minutesAgo * 60000 + duration).toISOString(),
-    durationMs: duration, channel: null, recipeId: null, canvasId: null, reply, sessionId: "", logs: logLines(lines, status),
+    durationMs: duration, channel: null, canvasId: null, reply, sessionId: "", logs: logLines(lines, status),
   };
 }
 const FOCUS_ID = "run_verify_focus";

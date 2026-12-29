@@ -105,12 +105,7 @@ try {
     for (const name of ['.ssh/config', 'Desktop/server.pem', '.env', 'Desktop/harmless.txt']) await refused(fileToAttach({ path: join(home, name) }, at), /private/);
     await refused(fileToAttach({ path: '/etc/hosts' }, at), /home or temporary/); await refused(fileToAttach({ path: join(home, 'Desktop') }, at), /not a folder/); await refused(fileToAttach({ text: 'a', path: '/a' }, at), /exactly one/);
   });
-  await check('recipes and workflows: listed, started, followed', async () => {
-    const saved = (await client.post('/api/recipes', { name: 'Morning check', prompt: 'Check the build and say what broke.', memberId: ben })).recipe;
-    assert.deepEqual((await tools.list_recipes({ query: 'build' })).recipes.map((row) => [row.recipe_id, row.member_id]), [[saved.id, ben]]);
-    const ran = await tools.run_recipe({ recipe_id: saved.id, details: 'Only the web app.' });
-    const queue = await tools.get_member_queue({ member_id: ben }); assert.match(queue.items.find((item) => item.id === ran.message_id).text, /what broke\.\n\nOnly the web app/);
-    await refused(tools.run_recipe({ recipe_id: 'none' }), /not found/);
+  await check('workflows: listed, started, followed', async () => {
     const { channel } = await tools.create_channel({ name: 'flow', member_ids: [ana] });
     const flow = await client.post(`/api/channels/${channel.id}/workflows`, { name: 'Release', enabled: true, dispatch: 'bridge', trigger: { type: 'message', pattern: 'release' }, steps: [{ id: 's1', memberId: ana, prompt: 'Publish it', approval: true }] });
     const [row] = (await tools.list_workflows({ channel_id: channel.id })).workflows;
@@ -135,7 +130,7 @@ try {
     for (let index = 0; index < 600; index += 1) feed.note({ name: 'goal.finished', goal: { id: String(index), status: 'completed' } });
     assert.equal(feed.read({ since: at }).missed, true, 'more than is kept is announced');
   });
-  await check('resources and prompts: a member, channel, artifact list and recipe from the app’s own menu', async () => {
+  await check('resources and prompts: a member, channel, artifact list and request from the app’s own menu', async () => {
     const handle = createRpcHandler(tools, { bridgeUrl: bridge.origin, resources: createResources(client, tools) });
     const sent = []; let serial = 0;
     const ask = async (method, params = {}) => { const answer = await handle({ jsonrpc: '2.0', id: ++serial, method, params }, { notify: (message) => sent.push(message) }); if (answer.error) throw Object.assign(new Error(answer.error.message), { code: answer.error.code }); return answer.result; };
@@ -147,7 +142,7 @@ try {
     assert.match(await read(pick('Ana')), /# Ana\nEngineer, runs on codex[\s\S]*Say hello/); assert.match(await read(pick('#flow')), /# #flow/); assert.match(await read('squad://approvals'), /workflow: Continue Release/); assert.match(await read('squad://tasks'), /Check the build/);
     await refused(ask('resources/read', { uri: 'file:///etc/passwd' }), /Unknown resource/); await refused(ask('resources/read', { uri: 'squad://members/..%2F..' }), /./);
     assert.equal((await ask('resources/templates/list')).resourceTemplates.length, 3);
-    const { prompts } = await ask('prompts/list'); assert.ok(prompts.some((row) => row.title === 'Morning check')); assert.ok(prompts.every((row) => !row.text));
+    const { prompts } = await ask('prompts/list'); assert.ok(prompts.some((row) => row.name === 'ask_member')); assert.ok(prompts.every((row) => !row.text));
     assert.match((await ask('prompts/get', { name: 'ask_member', arguments: { member: 'Ana', question: 'Ready?' } })).messages[0].content.text, /Ask Ana[\s\S]*Ready\?/);
     await refused(ask('prompts/get', { name: 'ask_member', arguments: {} }), /Missing: member, question/);
     await ask('resources/subscribe', { uri: 'squad://tasks' }); await new Promise((done) => setTimeout(done, 500));

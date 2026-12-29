@@ -93,7 +93,7 @@ enforced by the broker (`server/ownership/mcp-scope.mjs`):
 | Access | May |
 | --- | --- |
 | Everything | all the tools |
-| Give work | read, message members, assign and correct tasks, run automations, workflows and recipes, add memories |
+| Give work | read, message members, assign and correct tasks, run automations and workflows, add memories |
 | Read only | read |
 
 A connection can also be limited to some members. `GET /api/ownership/mcp-scope`
@@ -120,8 +120,8 @@ People attach these from their app's own menu, without a tool call:
 `squad://members/<id>`, `squad://channels/<id>`, `squad://artifacts/<id>`,
 `squad://approvals` and `squad://tasks`. An app that supports subscriptions can
 subscribe to the last two and gets `notifications/resources/updated`. Prompts
-are `ask_member`, `give_task`, `review_changes`, `squad_status` and every saved
-recipe as `recipe:<id>`.
+are `ask_member`, `give_task`, `review_changes` and
+`squad_status`.
 
 Lists return `total` and `hasMore`. `list_memories` and `list_routines` answer in
 full while that is under 20,000 characters, and with short rows and a `shortened`
@@ -191,8 +191,6 @@ operator connection.
 | `list_workflows` | `channel_id?` | `GET /api/workflows`: steps, trigger, on or off, latest run. |
 | `run_workflow` | `workflow_id`, `message?` | `POST /api/channels/:id/workflows/:id/run`. Approval steps still wait for the person. |
 | `get_workflow_run` | `run_id` | `GET /api/workflows/runs/:runId`. |
-| `list_recipes` | `query?` | `GET /api/recipes`: saved recipes. Built-in starters are part of the window and not listed. |
-| `run_recipe` | `recipe_id`, `member_id?`, `details?` | Sends the recipe with `message_member`. |
 | `wait_for_events` | `cursor?`, `member_id?`, `kinds?`, `timeout_ms?` | `GET /api/squad-events`: finished work and what needs the person since a cursor, held until something happens. |
 
 | `get_member_profile` | `member_id` | Read saved profile, revision, projects, skills, permissions and supported ability IDs. |

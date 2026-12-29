@@ -39,7 +39,7 @@ list to the section for that version.
 
 ### Removed
 
-- **Recipes** are gone from the app: the Inbox button, the suggestions above the message box, the list on a member's profile and in chat options, and the panel on a work record. Find ready-made members and teams in the **Marketplace**. Recipes you saved are still on your computer, and connected apps can still run them.
+- **Recipes** are gone from the app: the Inbox button, the suggestions above the message box, the list on a member's profile and in chat options, and the panel on a work record. Find ready-made members and teams in the **Marketplace**. Connected apps no longer have `list_recipes` and `run_recipe`, or saved recipes in their slash menu. A file of recipes you saved stays on your computer, unused.
 
 ### Fixed
 

@@ -47,8 +47,6 @@ export const APP_TOOLS = [
   tool('list_workflows', 'Workflows saved in channels: their steps, what starts them, whether they are on, and their latest run. Optionally one channel\'s.', { channel_id: id() }),
   tool('run_workflow', 'Start a workflow now. Its steps go to the members it names, in order, and steps that need approval wait for the person. Each call is a new run, so don\'t repeat one that answered. Follow it with get_workflow_run.', { workflow_id: id('From list_workflows.'), message: text(4000, 'What to work on, given to the first step.') }, ['workflow_id']),
   tool('get_workflow_run', 'Read one workflow run: its status, each step\'s status and what it is waiting for.', { run_id: id('From run_workflow or list_workflows.') }, ['run_id']),
-  tool('list_recipes', 'Saved recipes: reusable instructions the person or a member kept, and the member each is meant for.', { query: { type: 'string', maxLength: 200 } }),
-  tool('run_recipe', 'Send a saved recipe to a member as a message, in their conversation. Uses the recipe\'s own member unless you name one. Read the answer with wait_for_reply.', { recipe_id: id('From list_recipes.'), member_id: id('Needed when the recipe names no member.'), details: text(4000, 'What is different this time, added below the recipe.') }, ['recipe_id']),
   tool('wait_for_events', 'Hear when work finishes or something needs the person, instead of asking again and again. The first call, without cursor, returns a cursor at once. Pass it back: the call answers as soon as something happens, or with no events when the time is up. Always continue from the newest cursor. missed: true means Squad restarted or a lot happened; read list_tasks and list_pending_approvals once to catch up.', { cursor: text(60, 'From the last answer.'), member_id: id('Only this member.'), kinds: { type: 'array', maxItems: 2, items: { type: 'string', enum: ['finished', 'needs_you'] } }, timeout_ms: { type: 'integer', minimum: 1000, maximum: MAX_WAIT_MS, description: `Default ${DEFAULT_WAIT_MS}.` } }),
 ];
 
@@ -132,20 +130,6 @@ export function createAppTools(bridge, tools) {
     async get_workflow_run({ run_id }) {
       const { workflow, run } = await bridge.get(`/api/workflows/runs/${enc(run_id)}`);
       return { workflow_id: workflow.id, name: workflow.name, channel_id: workflow.channelId, ...runRow(run) };
-    },
-    async list_recipes({ query = '' } = {}) {
-      const wanted = query.trim().toLowerCase();
-      const { recipes = [] } = await bridge.get('/api/recipes');
-      const rows = recipes.filter((row) => !wanted || `${row.name} ${row.description} ${row.prompt}`.toLowerCase().includes(wanted))
-        .map((row) => ({ recipe_id: row.id, name: row.name, ...(row.description ? { description: row.description } : {}), instructions: row.prompt, member_id: row.memberId || '', saved_by: row.savedBy || row.source }));
-      return { recipes: rows, total: rows.length };
-    },
-    async run_recipe({ recipe_id, member_id, details }) {
-      const recipe = (await own.list_recipes()).recipes.find((row) => row.recipe_id === recipe_id);
-      if (!recipe) throw new Error(`Recipe ${recipe_id} was not found. Use list_recipes.`);
-      const to = member_id || recipe.member_id;
-      if (!to) throw new Error(`${recipe.name} names no member. Pass member_id.`);
-      return { recipe_id, name: recipe.name, ...await tools.message_member({ member_id: to, text: [recipe.instructions, details].filter(Boolean).join('\n\n') }) };
     },
     async wait_for_events({ cursor = '', member_id = '', kinds = [], timeout_ms = DEFAULT_WAIT_MS } = {}, { signal, progress = () => {} } = {}) {
       const started = Date.now();

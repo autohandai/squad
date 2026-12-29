@@ -10,12 +10,12 @@ const CHAT = words(`list_members list_channels get_messages search send_message 
   wait_for_message send_channel_message list_channel_threads list_group_chats get_group_chat wait_for_events attach_file list_pending_approvals
   list_artifacts get_artifact list_memories read_memory`);
 const TASKS = words(`list_members assign_task list_tasks get_task update_task reassign_task cancel_task wait_for_reply wait_for_events interrupt get_usage get_changes
-  attach_file list_pending_approvals list_workflows run_workflow get_workflow_run list_recipes run_recipe list_routines get_routine run_routine`);
+  attach_file list_pending_approvals list_workflows run_workflow get_workflow_run list_routines get_routine run_routine`);
 /** Everything that isn't talking or working, so a new tool is never in no group. */
 const inGroup = (name, group) => (group === 'chat' ? CHAT.includes(name) : group === 'tasks' ? TASKS.includes(name) : name === 'list_members' || (!CHAT.includes(name) && !TASKS.includes(name)));
 
 /** What `work` access may call besides reading; the broker's WORK list, by tool. */
-const WORK_TOOLS = words(`send_message message_member send_channel_message interrupt assign_task update_task reassign_task cancel_task run_workflow run_recipe run_routine
+const WORK_TOOLS = words(`send_message message_member send_channel_message interrupt assign_task update_task reassign_task cancel_task run_workflow run_routine
   add_memory attach_file report_bug give_feedback`);
 /** With only some members: these need no member, or the broker finds whose it is. */
 const WITHOUT_MEMBER = words('list_members list_models attach_file update_task cancel_task get_task run_routine get_routine report_bug give_feedback');

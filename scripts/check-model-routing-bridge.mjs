@@ -75,12 +75,12 @@ try{
   const autoArgs=(await calls()).findLast(row=>row.engine==='autohand'&&row.kind==='cli-turn').args;assert(autoArgs.includes('--auto-mode'));assert(autoArgs.includes('--dry-run'));
   await rm(join(bridge.directory,'fail-codex'));await writeFile(join(bridge.directory,'fail-autohand'),'fail');
   await bridge.api('/api/members/'+agent.id+'/model-routing/reset','POST',{});
-  const background=await bridge.api('/api/runs','POST',{...payload,mode:'auto',maxRuntime:1,recipeId:'routing-recipe',canvasId:'routing-canvas',prompt:'Continue a background run.'});assert.equal(background.success,true,JSON.stringify(background));
+  const background=await bridge.api('/api/runs','POST',{...payload,mode:'auto',maxRuntime:1,canvasId:'routing-canvas',prompt:'Continue a background run.'});assert.equal(background.success,true,JSON.stringify(background));
   const completed=await until(async()=>{const r=(await bridge.api('/api/runs/'+background.data.id)).data;return r?.status==='completed'&&r;},'fallback in an assigned run',25000);assert.equal(completed.routing.used.harness,'codex');
   assert(completed.contextPack,'A routed assigned run retains its context pack');
   assert((await calls()).findLast(row=>row.engine==='autohand'&&row.kind==='cli-turn').args.includes('--auto-mode'),'The assigned Auto mode also reaches the primary engine');
   assert((await calls()).findLast(row=>row.engine==='codex'&&row.kind==='turn').args.at(-1).includes('Work autonomously until the task is complete'),'The assigned Auto mode reaches the fallback engine');
-  const stored=await until(async()=>JSON.parse(await readFile(join(bridge.appRoot,'run-history.json'),'utf8')).runs.find(run=>run.id===completed.id),'assigned run persisted');assert.equal(stored.recipeId,'routing-recipe');assert.equal(stored.canvasId,'routing-canvas');
+  const stored=await until(async()=>JSON.parse(await readFile(join(bridge.appRoot,'run-history.json'),'utf8')).runs.find(run=>run.id===completed.id),'assigned run persisted');assert.equal(stored.canvasId,'routing-canvas');
   await until(async()=>(await bridge.api('/api/members/'+agent.id+'/activity?kind=run&limit=50')).data.records.some(record=>record.eventName==='run.finished'&&record.refs?.runId===completed.id),'routed assigned run emits its completion event');
   await bridge.api('/api/queues/'+agent.id+'/pause','POST',{});const queued=await bridge.api('/api/queues/'+agent.id+'/items','POST',{...payload,text:'Continue a queued turn.'});await bridge.api('/api/queues/'+agent.id+'/resume','POST',{});const done=await until(async()=>{const item=(await bridge.api('/api/queues')).data.queues[agent.id].items.find(i=>i.id===queued.data.id);return item?.status==='done'&&item;},'fallback in a queued turn',25000);assert.equal(done.result.routing.used.harness,'codex');
   const goal=await bridge.api('/api/chat','POST',{...payload,mode:'goal',prompt:'Verify the selected workspace.'},25000);assert.equal(goal.success,true,JSON.stringify(goal));

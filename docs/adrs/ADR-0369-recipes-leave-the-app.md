@@ -21,18 +21,18 @@ feature dates from 19 November and nothing had been saved.
   (`recipe-observations.js`) and their copy.
 - The two member tools and their instruction go too. Left in place, a member
   would point the person at a page that no longer exists.
-- `/api/recipes`, the saved file, and `list_recipes`/`run_recipe` for connected
-  apps stay. They are not in the app, and they are the only way left to reach a
-  recipe someone has already saved.
-- `scripts/check-recipes.mjs` fails if any file in `src/`, or any member tool,
-  mentions recipes again.
+- `list_recipes`, `run_recipe`, the recipe entries in a connected app's slash
+  menu, `/api/recipes` and its store go as well. The first version of this
+  change kept them, so that apps calling them would not break; asked, the owner
+  chose to remove them. The unused `recipeId` on a run goes with them.
+- `scripts/check-recipes.mjs` fails if any file in `src/` or `server/`, or any
+  member tool, mentions recipes again.
 
 ## Consequences
 
 - Squad no longer suggests repeated work. The Marketplace offers members and
   teams, not saved requests; routines and taught tasks are the closest match.
-- Saved recipes have no list or Remove button in the app.
+- An existing `recipes.json` is left on disk, unread. Nothing deletes it.
 - Work started from a starter keeps its record but loses the evidence
-  checklist. A run's `recipeId` is still stored.
-- A connected app can still show the word "recipe". Removing that would break
-  apps that call those tools, so it is a separate decision.
+  checklist.
+- A connected app or script that calls the two tools gets an unknown-tool error.

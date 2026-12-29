@@ -103,7 +103,6 @@ export function historyRecord(run) {
     channel: isPlainObject(run.channel) ? run.channel : null,
     teamMessage: run.teamMessage?.fromId ? { fromId: String(run.teamMessage.fromId) } : null,
     requestId: String(run.requestId || ""),
-    recipeId: run.recipeId || null,
     canvasId: run.canvasId || null,
     reply: String(run.reply || "").slice(0, 20000),
     trace: boundedTrace(run.trace),

@@ -8158,7 +8158,6 @@ async function startExternalHarnessRun(payload) {
     title: payload.title || prepared.prompt,
     mode,
     channel: channelContext,
-    recipeId: typeof payload.recipeId === "string" && payload.recipeId ? payload.recipeId : null,
     canvasId: typeof payload.canvasId === "string" && payload.canvasId ? payload.canvasId : null,
     routineId: typeof payload.routineId === "string" ? payload.routineId : "",
     quiet: quietRun(payload),
@@ -8272,7 +8271,6 @@ async function startPreparedRun(payload) {
     run.mode = payload.mode || "prompt";
     run.kind = "run";
     run.title = payload.title || payload.prompt || "Member work";
-    run.recipeId = typeof payload.recipeId === "string" && payload.recipeId ? payload.recipeId : null;
     run.canvasId = typeof payload.canvasId === "string" && payload.canvasId ? payload.canvasId : null;
     runHistory.persist();
     void executeChatTurn(payload, { stream: { send() {} }, signal: run.abortController.signal, startedAt, preparedRun: run }).catch(error => finishChatRun(run, { error, aborted: run.abortController?.signal.aborted }));
@@ -8308,9 +8306,6 @@ async function startPreparedRun(payload) {
     // Squad channels: tag the run with its channel/thread so queue and run
     // telemetry can group channel dispatches after reloads.
     channel: channelContext,
-    // Goal 09: tag the run with the recipe it launched from so the evidence
-    // timeline and done-criteria checks can reference the recipe by id.
-    recipeId: typeof payload.recipeId === "string" && payload.recipeId ? payload.recipeId : null,
     canvasId: typeof payload.canvasId === "string" && payload.canvasId ? payload.canvasId : null,
     routineId: typeof payload.routineId === "string" ? payload.routineId : "",
     quiet: quietRun(payload),
@@ -8681,7 +8676,6 @@ function beginChatRun(payload, workId, startedAt) {
     // Which member's message this turn answers: recall tells only those two
     // members of it (ADR-0316).
     teamMessage: payload.teamMessage?.fromId ? { fromId: String(payload.teamMessage.fromId) } : null,
-    recipeId: null,
     canvasId: null,
     workspace: String(payload.workspace || ""),
     effectiveModel: null,

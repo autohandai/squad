@@ -113,7 +113,7 @@ function run({ id, title, minutesAgo, status = "completed", mode = "chat", harne
     id, agentId, title, mode, kind: mode === "chat" ? "chat" : "launch", workspace: root, configPath: "", displayConfigPath: "", agentHome: "",
     effectiveModel: null, transport: harness === "autohand" ? "sdk" : harness, harness, harnessVersion: "", command,
     logPath: "", status, exitCode: status === "failed" ? 1 : null, startedAt: at(minutesAgo), finishedAt: new Date(NOW - minutesAgo * 60000 + 5000).toISOString(),
-    durationMs: 5000, channel: null, recipeId: null, canvasId: null, reply, sessionId: "", logs: logLines(status),
+    durationMs: 5000, channel: null, canvasId: null, reply, sessionId: "", logs: logLines(status),
   };
 }
 const runs = [

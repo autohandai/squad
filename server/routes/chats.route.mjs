@@ -97,8 +97,8 @@ async function archive(ctx, memberId, input, { rewound = false } = {}) {
 }
 
 /**
- * A rewound turn is not quoted back to the member by Dreaming or recipe
- * suggestions; opening the kept chat again makes it an ordinary turn.
+ * A rewound turn is not quoted back to the member by Dreaming;
+ * opening the kept chat again makes it an ordinary turn.
  */
 function markRewound(ctx, memberId, requestIds, rewound) {
   const ids = new Set((Array.isArray(requestIds) ? requestIds : []).filter((id) => typeof id === "string" && id).slice(0, 400));

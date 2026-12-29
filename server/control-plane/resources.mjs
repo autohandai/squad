@@ -79,8 +79,7 @@ export function createResources(bridge, tools) {
       throw fail(`Unknown resource ${uri}`);
     },
     async prompts() {
-      const { recipes } = await tools.list_recipes().catch(() => ({ recipes: [] }));
-      return { prompts: [...PROMPTS.map(({ text: _text, ...row }) => row), ...recipes.map((row) => ({ name: `recipe:${row.recipe_id}`, title: row.name, description: row.description || 'A saved Squad recipe', arguments: [{ name: 'details', description: 'What is different this time', required: false }] }))] };
+      return { prompts: PROMPTS.map(({ text: _text, ...row }) => row) };
     },
     async prompt(name, args = {}) {
       const say = (description, text) => ({ description, messages: [{ role: 'user', content: { type: 'text', text } }] });
@@ -90,9 +89,7 @@ export function createResources(bridge, tools) {
         if (missing.length) throw fail(`Missing: ${missing.join(', ')}`);
         return say(own.description, own.text(args));
       }
-      const recipe = String(name).startsWith('recipe:') && (await tools.list_recipes()).recipes.find((row) => `recipe:${row.recipe_id}` === name);
-      if (!recipe) throw fail(`Unknown prompt ${name}`);
-      return say(recipe.name, `Run the Squad recipe "${recipe.name}" with run_recipe (recipe_id ${recipe.recipe_id})${args.details ? `, adding these details:\n\n${args.details}` : '.'}`);
+      throw fail(`Unknown prompt ${name}`);
     },
   };
 }
