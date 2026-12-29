@@ -190,6 +190,8 @@ try {
     await browser.click('Send a test'); await until(async () => (await text()).match(/received/g)?.length === 3, 'three signals received');
     await browser.evaluate(`document.querySelector('#telemetry-enabled').click()`);
     await until(async () => good(await api('/api/telemetry')).enabled, 'the switch saves');
+    // The page locks its fields until the save is back; the server knows first.
+    await until(() => browser.evaluate(`document.querySelector('#telemetry-endpoint')?.disabled === false && document.querySelector('#telemetry-enabled')?.getAttribute('aria-checked') === 'true'`), 'the page is ready to edit again');
     await browser.fill('#telemetry-endpoint', 'not an address');
     await browser.evaluate(`document.querySelector('[data-testid="telemetry-settings"] form').noValidate = true`);
     await browser.click('Save'); await until(async () => (await text()).includes('Enter a full address'), 'a wrong address says what to enter');
