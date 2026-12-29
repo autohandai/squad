@@ -37,6 +37,10 @@ list to the section for that version.
 - Squad keeps up to 1,000 saved memories, up from 200.
 - Text Squad writes into every new member no longer counts as a memory.
 
+### Removed
+
+- **Recipes** are gone from the app: the Inbox button, the suggestions above the message box, the list on a member's profile and in chat options, and the panel on a work record. Find ready-made members and teams in the **Marketplace**. Recipes you saved are still on your computer, and connected apps can still run them.
+
 ### Fixed
 
 - Dreaming almost never had anything to read. It now reads what you write in channels and groups, and messages you send from the queue with Send now.

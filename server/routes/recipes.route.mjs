@@ -1,5 +1,4 @@
-// /api/recipes — saved recipes (ADR-0259). Suggestions spotted from run
-// history are computed in the browser from /api/runs (src/lib/recipe-observations.js).
+// /api/recipes: saved recipes, for connected apps (ADR-0369).
 import { recipeStoreFor } from '../recipes/store.mjs';
 
 export const name = 'recipes';

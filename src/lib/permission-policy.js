@@ -125,8 +125,6 @@ export const BUILT_IN_TOOL_POLICY_GROUPS = [
       ["squad_share_memory", "allow"],
       ["squad_relate_memories", "allow"],
       ["squad_organize_memory", "allow"],
-      ["squad_save_recipe", "allow"],
-      ["squad_list_recipes", "allow"],
       ["squad_report_bug", "allow"],
       ["squad_give_feedback", "allow"],
       // Governed by the member's email rules (ADR-0267), not by this switch.

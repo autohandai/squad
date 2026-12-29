@@ -50,7 +50,8 @@ the owner's own act.
 
 Later the same day the owner settled the rest:
 
-- Recipes: a member is shown the recipes it saved, ones saved for it, and the
+- (Ended by ADR-0369, 2026-12-30: members no longer have recipe tools.)
+  Recipes: a member is shown the recipes it saved, ones saved for it, and the
   person's recipes for any member; not another member's, and not the person's
   for another member. Recipes have no sharing of their own, so that is the
   whole rule. The person's Recipes page lists them all. A recipe now records

@@ -35,11 +35,11 @@ const OPERATOR = {
 
 const MEMBER = {
   read: words(`squad_team squad_recall squad_avatars squad_get_profile squad_channels squad_channel_messages squad_work_plan
-    squad_models squad_search_memory squad_memory_graph squad_read_memory squad_dream_log squad_list_recipes
+    squad_models squad_search_memory squad_memory_graph squad_read_memory squad_dream_log
     squad_read_chat squad_member_data squad_member_files squad_requests`),
   // squad_replies hands each reply over once, so a second call differs.
   add: words(`squad_message squad_replies squad_teach squad_remember squad_schedule squad_post_channel squad_create_channel
-    squad_assign_task squad_relate_memories squad_save_recipe squad_report_bug squad_give_feedback squad_suggest_teammate
+    squad_assign_task squad_relate_memories squad_report_bug squad_give_feedback squad_suggest_teammate
     squad_propose_team squad_ask squad_reply_email squad_export_member`),
   change: words(`squad_forget squad_set_profile squad_set_avatar squad_update_memory squad_task squad_set_fallbacks
     squad_share_memory squad_organize_memory squad_publish_artifact`),

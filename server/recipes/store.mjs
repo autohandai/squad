@@ -1,6 +1,5 @@
-// Saved recipes (ADR-0259): repeatable work the Chief of Staff (or the person)
-// saved from what this Squad actually does. One JSON file in the owned Squad
-// state; built-in starters stay in the app (src/data.js).
+// Saved recipes: kept for connected apps and existing files. The app itself no
+// longer shows or makes them; the Marketplace took their place (ADR-0369).
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { readPersistentJson, writePersistentJson } from '../persistent-json.mjs';
@@ -9,17 +8,6 @@ export const RECIPES_FILE = 'recipes.json';
 const MAX_RECIPES = 100;
 const clean = (value, limit) => String(value ?? '').replace(/\r\n/g, '\n').trim().slice(0, limit);
 const SOURCES = new Set(['chief-of-staff', 'member', 'person', 'spotted']);
-
-/**
- * Which recipes a member is shown (ADR-0316): ones it saved, ones saved for it,
- * and the person's for any member. A recipe a member saved before `savedById`
- * existed is shown only to the member it is for.
- */
-export function recipeVisibleTo(recipe, memberId) {
-  if (!memberId || !recipe) return false;
-  if (recipe.savedById === memberId || recipe.memberId === memberId) return true;
-  return !recipe.memberId && !recipe.savedById && (recipe.source === 'person' || recipe.source === 'spotted');
-}
 
 export function createRecipeStore(directory) {
   const file = join(directory, RECIPES_FILE);
@@ -37,9 +25,7 @@ export function createRecipeStore(directory) {
       if (prompt.length < 8) throw Object.assign(new Error('Say what the member should do when the recipe runs.'), { status: 400 });
       const recipes = await read();
       // Saving the same request again updates it instead of adding a copy.
-      // A member never changes a recipe it can't see (ADR-0316): it gets its own copy.
-      const saver = typeof input.savedById === 'string' ? input.savedById.trim() : '';
-      const same = recipes.find(recipe => recipe.prompt === prompt && recipe.memberId === (input.memberId || null) && (!saver || recipeVisibleTo(recipe, saver)));
+      const same = recipes.find(recipe => recipe.prompt === prompt && recipe.memberId === (input.memberId || null));
       const recipe = {
         id: same?.id || `recipe-${randomUUID()}`,
         name, prompt,

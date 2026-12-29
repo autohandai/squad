@@ -150,7 +150,7 @@
 
 ## Collective memory
 
-- What a member may know of other members (ADR-0316): channels and groups it is in, memories and dreams shared with it, and messages between it and another member. Never describe members as knowing each other's one-to-one chats with the person, and never build a feature that tells them. A member's recipe tools show its own recipes, ones saved for it and the person's for anyone; the person's Recipes page shows all.
+- What a member may know of other members (ADR-0316): channels and groups it is in, memories and dreams shared with it, and messages between it and another member. Never describe members as knowing each other's one-to-one chats with the person, and never build a feature that tells them.
 - Memory is a primary sidebar destination and a searchable Settings section. The library opens as an open, theme-aware graph canvas with a quiet group rail and a plain inspector on selection; List is an equally usable alternative, and Dreaming is the third tab (ADR-0368). No metric tiles or knowledge-card wall.
 - Member colors stay consistent across nodes, lists and the inspector, and can be changed in Memory settings. In this visualization, color identifies ownership/grouping rather than execution status. Group by member, channel, kind or a saved group; filters/search describe the actual visible records. Pan, anchored zoom, fit, focus and dragging explain the graph; camera motion is short and disabled with reduced motion. Every memory is reachable by keyboard and through the list.
 - What members learn together they share (ADR-0368). Every memory says who can read it, in one sentence with faces, never just "shared": Whole team, Shared in #channel, Shared with N, Private. The header counts say who reads what. Learnt in a one-to-one chat means private. Older lines are suggested to a channel in one row with Review, Keep private and Share, never shared by guess.
@@ -265,7 +265,7 @@
 - Use one column and three underlined text filters: **Needs you**, **In progress**, **All work**. Start with Needs you, preserve the chosen filter, and let explicit task/run links open their record even when the saved filter would hide it.
 - The page lives at `/work`; old `/inbox` and `/mission-control` links remain valid. Search retains Inbox, Work, and Mission Control as aliases.
 - A pending vault request (secure form or payment) is a "Vault requests" decision section above handoffs; its row opens the member's chat where the form or decision row lives. It counts in the badge and only resolving it removes it.
-- A pending handoff is one decision row, not a second work row in the same filter. Keep record evidence, replay, recipe launch, runtime recovery, and evaluation filters available in the combined surface.
+- A pending handoff is one decision row, not a second work row in the same filter. Keep record evidence, replay, runtime recovery, and evaluation filters available in the combined surface.
 - Delegated QA/review retains its original task, request and workspace. Keep the parent active until its handoffs resolve; return the reviewed result to the initiating conversation and completed ownership to the origin. Partial text, a stopped recipient or a failed review cannot be presented as completed work.
 - After restart, accepted browser-owned handoffs from the previous bridge process show a blocked checkpoint with saved context and interruption evidence. Restore their history without silently dispatching another request; preserve current-process work, pending decisions and completed records.
 - It opens with the page title and one sentence naming only what is true right now ("2 working · 3 blocked"), never a row of metric tiles. A quiet squad reads as quiet rather than as four zeroes.
@@ -460,7 +460,7 @@
 
 - Quick Chat's composer is the main composer at a smaller size: rounded card, round ghost attach and mic, a 32px round primary send that becomes Stop; no permanent hint line. On macOS with Liquid Glass the default-skin sidebar sits on native glass (Settings › Appearance › Liquid Glass sidebar, on by default); the main column stays opaque (ADR-0258).
 
-- Recipes is one dialog with three sections in this order: Saved (name, what it does, who runs it, who saved it and why; Remove), Spotted in your work (the evidence sentence and Save), and Starters collapsed at the bottom. Rows are dividers, not cards (ADR-0259).
+- There are no recipes in the app (ADR-0369). Ready-made work comes from the Marketplace, repeated work from routines and taught tasks. Don't add a recipe list, suggestion or button, and don't have members mention one.
 
 - The mic is one ghost button: tap to listen (it becomes a stop square with "Listening…"), tap to stop ("Writing it down…"), and the words are appended to the draft. A first-use model download shows one progress line beside it; problems are one sentence there, never a dialog (ADR-0260).
 

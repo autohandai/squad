@@ -1,6 +1,6 @@
 # ADR-0259: Recipes come from the work this Squad does
 
-Status: Accepted
+Status: Superseded by ADR-0369 (2026-12-30): recipes left the app
 Date: 2026-11-19
 
 ## Context

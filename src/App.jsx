@@ -42,7 +42,6 @@ import { AccountAvatar } from "@/components/account/AccountAvatar";
 import { LiquidGlassSetting } from "@/components/settings/LiquidGlassSetting";
 import { SendButton } from "@/components/chat/SendButton";
 import { MarketplaceSuggestions } from "@/components/marketplace/MarketplaceSuggestions";
-import { spotRecipes } from "@/lib/recipe-observations";
 import { MemberReplyThread, useMemberThreadSummaries } from "@/components/chat/MemberReplyThread";
 import { automationAgenda, automationReplyLabel, reconcileAutomationReplies } from "@/lib/automation-agenda";
 import { normalizeChannelGoal } from "@/lib/channel-goals";
@@ -178,7 +177,6 @@ import {
   initialAutomations,
   initialChannels,
   initialMemoryInbox,
-  initialRecipes,
   initialTasks,
   AUTOHAND_SKILLS_REGISTRY_URL,
   CHANNEL_VISIBILITY_PRIVATE,
@@ -2161,126 +2159,6 @@ function autonomyLadderLevelMeta(levelId) {
 
 function autonomyLadderRank(levelId) {
   return autonomyLadderLevelMeta(levelId).rank;
-}
-
-// Goal 09: Run Recipes — catalog access + recommendation + done-criteria
-// helpers. Recipes are read-only built-in data for now; user CRUD is post-MVP.
-const RECIPE_CATALOG = Array.isArray(initialRecipes) ? initialRecipes : [];
-
-function findRecipeById(recipeId) {
-  const normalized = String(recipeId || "").trim();
-  if (!normalized) return null;
-  return RECIPE_CATALOG.find((recipe) => recipe.id === normalized) || null;
-}
-
-function recipeAppliesToRole(recipe, roleId) {
-  if (!recipe) return false;
-  if (!recipe.roleId) return true; // role-agnostic recipes apply everywhere
-  const normalized = String(roleId || "").trim();
-  return Boolean(normalized) && recipe.roleId === normalized;
-}
-
-// Recipes scoped to a role (plus all role-agnostic recipes). Role-specific
-// recipes sort first so a member sees its specialty workflows at the top.
-function findRecipesForRole(roleId) {
-  return RECIPE_CATALOG.filter((recipe) => recipeAppliesToRole(recipe, roleId)).sort((a, b) => {
-    const aRole = a.roleId ? 0 : 1;
-    const bRole = b.roleId ? 0 : 1;
-    return aRole - bRole;
-  });
-}
-
-function agentRoleId(agent) {
-  return String(agent?.employeeType || agent?.id || "").trim();
-}
-
-function recommendedRecipes(agent) {
-  return findRecipesForRole(agentRoleId(agent));
-}
-
-// Keyword matcher: score recipes against the user's request and surface the
-// strongest matches. Role-applicable recipes get a small boost so a member's
-// own specialty recipes win ties. Returns recipes annotated with a reason.
-function recommendRecipesForPrompt(prompt, recipes = RECIPE_CATALOG, agentRole = "") {
-  const text = String(prompt || "").toLowerCase();
-  if (!text.trim()) return [];
-  const role = String(agentRole || "").trim();
-  const scored = recipes
-    .map((recipe) => {
-      const tags = Array.isArray(recipe.tags) ? recipe.tags : [];
-      const matched = tags.filter((tag) => tag && text.includes(String(tag).toLowerCase()));
-      let score = matched.length;
-      if (score && recipeAppliesToRole(recipe, role) && recipe.roleId) score += 0.5;
-      return { recipe, score, matched };
-    })
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score);
-  return scored.slice(0, 3).map((entry) => ({ ...entry.recipe, matchedKeywords: entry.matched }));
-}
-
-// Derive the launch payload overrides a recipe imposes: model, run mode, and
-// the policy implied by its permission ladder level. Existing run modes stay
-// available when no recipe is selected.
-function recipeLaunchOverrides(recipe) {
-  if (!recipe) return null;
-  const level = autonomyLadderLevelMeta(recipe.permissionLevel);
-  return {
-    mode: "goal",
-    policy: level.launchPolicy || "restricted",
-    model: recipe.model || "",
-    permissionLevel: level.id,
-  };
-}
-
-// Goal 09: map a recipe's expected evidence to what the run actually captured.
-// Reads the normalized evidence timeline so it stays in sync with the timeline
-// view rather than inventing a parallel source.
-function recipeEvidenceCoverage(recipe, row) {
-  const expected = Array.isArray(recipe?.expectedEvidence) ? recipe.expectedEvidence : [];
-  if (!expected.length) return { expected: [], captured: [], items: [], capturedCount: 0 };
-  const events = taskEvidenceTimeline(row);
-  const present = new Set(events.map((event) => event.evidenceType));
-  const items = expected.map((type) => ({ type, captured: present.has(type) }));
-  const capturedCount = items.filter((item) => item.captured).length;
-  return {
-    expected,
-    captured: items.filter((item) => item.captured).map((item) => item.type),
-    items,
-    capturedCount,
-  };
-}
-
-// Evaluate a recipe's done criteria against a completed task/run. Each criterion
-// passes when every evidence type it requires appears in the timeline. Never
-// invents a pass: missing evidence is a deterministic fail. Returns a stable
-// shape suitable for storing on task.recipeDoneCriteriaResults.
-function evaluateRecipeDoneCriteria(task, run) {
-  const recipe = findRecipeById(task?.recipeId || run?.recipeId);
-  if (!recipe) return null;
-  const row = { task, run };
-  const events = taskEvidenceTimeline(row);
-  const present = new Set(events.map((event) => event.evidenceType));
-  const criteria = Array.isArray(recipe.doneCriteria) ? recipe.doneCriteria : [];
-  const results = criteria.map((criterion) => {
-    const required = Array.isArray(criterion.evidence) ? criterion.evidence : [];
-    const missing = required.filter((type) => !present.has(type));
-    return {
-      id: criterion.id,
-      label: criterion.label,
-      required,
-      missing,
-      state: missing.length ? "fail" : "pass",
-    };
-  });
-  const passed = results.filter((item) => item.state === "pass").length;
-  return {
-    recipeId: recipe.id,
-    evaluatedAt: new Date().toISOString(),
-    passed,
-    total: results.length,
-    summaryState: results.length && passed === results.length ? "all-pass" : passed ? "some-fail" : "incomplete",
-    results,
-  };
 }
 
 function permissionPresetForAutonomyLadder(levelId) {
@@ -6948,18 +6826,12 @@ function App({ initialData }) {
         ];
 
         const finalTimeline = [...existingTimeline, ...timelineAdditions];
-        // Goal 09: when the task ran from a recipe, score its done criteria
-        // against the captured evidence timeline once the run is terminal.
-        const recipeDoneCriteriaResults = task.recipeId
-          ? evaluateRecipeDoneCriteria({ ...task, timeline: finalTimeline }, run)
-          : task.recipeDoneCriteriaResults || null;
 
         return {
           ...task,
           status: finalStatus,
           summary: finalStatus === "completed" ? lastLog : `Run ended with ${run.status}: ${lastLog}`,
           updatedAt: finishedAt,
-          recipeDoneCriteriaResults,
           assignments: (Array.isArray(task.assignments) ? task.assignments : []).map((assignment) =>
             assignment.runId === run.id ? { ...assignment, status: finalStatus, updatedAt: finishedAt } : assignment
           ),
@@ -8339,7 +8211,7 @@ function App({ initialData }) {
       // (ADR-0163); `prompt` above carries the briefing as well.
       personPrompt: prompt,
       personPasted: Array.isArray(launch.personPasted) ? launch.personPasted : [],
-      // The composer's own text, only when the person pressed send: recipes, Ask
+      // The composer's own text, only when the person pressed send: Ask
       // buttons and other prompts the app writes carry none (ADR-0293).
       personTyped: typeof launch.personTyped === "string" ? launch.personTyped : "",
       workspace: selectedWorkspace,
@@ -9912,14 +9784,6 @@ function App({ initialData }) {
     const prompt = String(launch.prompt || "").trim();
     const selectedWorkspace = normalizeSquadWorkspacePath(launch.workspace || fallbackWorkspace, runtime);
     const taskId = `task-${Date.now().toString().slice(-5)}`;
-    // Goal 09: a recipe overrides mode/policy/model and tags the task so the run
-    // can be scored against the recipe's expected evidence and done criteria.
-    const recipe = findRecipeById(launch.recipeId);
-    const recipeOverrides = recipeLaunchOverrides(recipe);
-    const effectiveMode = recipeOverrides?.mode || launch.mode;
-    const effectivePolicy = recipeOverrides?.policy || launch.policy;
-    const effectiveLaunchModel = recipeOverrides?.model || launch.model;
-
     touchAgent(agentId, now.toISOString());
     // A routine's run is not something the person said; its reply arrives
     // in the conversation on its own (reconcileRoutineRuns).
@@ -9933,9 +9797,7 @@ function App({ initialData }) {
         originAgentId: agentId,
         project: workspaceLabel(selectedWorkspace, workspaces),
         status: "launching",
-        source: recipe ? "recipe" : effectiveMode === "auto" ? "automation" : "conversation",
-        recipeId: recipe?.id || null,
-        recipeDoneCriteriaResults: null,
+        source: launch.mode === "auto" ? "automation" : "conversation",
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
         summary: "Starting Autohand CLI...",
@@ -9983,11 +9845,7 @@ function App({ initialData }) {
             at: now.toISOString(),
             actorAgentId: agentId,
             targetAgentId: agentId,
-            summary: recipe
-              ? `Run recipe "${recipe.name}" with ${agent.name || "squad member"} at the ${autonomyLadderLevelMeta(recipe.permissionLevel).label} permission level against ${workspaceLabel(selectedWorkspace, workspaces)}.`
-              : `Run ${agent.name || "squad member"} in ${launch.modeLabel || effectiveMode || "prompt"} mode against ${workspaceLabel(selectedWorkspace, workspaces)}.`,
-            recipeId: recipe?.id || undefined,
-            expectedEvidence: recipe ? recipe.expectedEvidence : undefined,
+            summary: `Run ${agent.name || "squad member"} in ${launch.modeLabel || launch.mode || "prompt"} mode against ${workspaceLabel(selectedWorkspace, workspaces)}.`,
           },
           {
             id: `${taskId}-command-queued`,
@@ -10014,18 +9872,17 @@ function App({ initialData }) {
           prompt,
           workspace: selectedWorkspace,
           ...(launch.routineId ? { routineId: launch.routineId } : {}),
-          mode: effectiveMode,
-          policy: effectivePolicy,
-          model: effectiveLaunchModel,
+          mode: launch.mode,
+          policy: launch.policy,
+          model: launch.model,
           effort: launch.effort || "",
           access: launch.access || "",
           dryRun: launch.dryRun,
-          recipeId: recipe?.id || undefined,
           profile: buildAgentProfile(agent, selectedWorkspace),
           agent: agentLaunchPayload(agent, selectedWorkspace),
         }),
       });
-      setRuns((current) => [recipe ? { ...run, recipeId: recipe.id } : run, ...current]);
+      setRuns((current) => [run, ...current]);
       setTasks((current) =>
         current.map((task) =>
           task.id === taskId
@@ -10070,7 +9927,7 @@ function App({ initialData }) {
       appendMessage(agentId, {
         id: `${taskId}-a`,
         role: "agent",
-        body: `${agent.name} started ${recipe ? `recipe "${recipe.name}"` : `Autohand in ${launch.modeLabel || effectiveMode}`}. Runtime id: ${run.id.slice(0, 8)}. Config: ${run.displayConfigPath || run.configPath || "isolated"}.${run.effectiveModel ? ` Model: ${providerSummaryLabel(run.effectiveModel)}.` : ""}`,
+        body: `${agent.name} started Autohand in ${launch.modeLabel || launch.mode}. Runtime id: ${run.id.slice(0, 8)}. Config: ${run.displayConfigPath || run.configPath || "isolated"}.${run.effectiveModel ? ` Model: ${providerSummaryLabel(run.effectiveModel)}.` : ""}`,
         time,
         effectiveModel: run.effectiveModel,
       });
@@ -10127,9 +9984,6 @@ function App({ initialData }) {
     }
   }
 
-  // Goal 09: launch a recipe via the shared launch flow. The recipe id flows
-  // into startAutohand, which derives the mode/policy/model overrides and tags
-  // the task so its evidence and done criteria can be scored after the run.
   // Replay: start a failed run again, with the same member, workspace and
   // prompt. The button that said "Replay" used to be a link that added a
   // query parameter and did nothing, which is why it looked broken.
@@ -10162,22 +10016,6 @@ function App({ initialData }) {
     } finally {
       setReplayingRowId("");
     }
-  }
-
-  function startRecipe({ recipe, recipeId, agentId, prompt }) {
-    const resolved = recipe || findRecipeById(recipeId);
-    if (!resolved) return;
-    const targetAgentId = normalizeSquadMemberId(agentId || activeAgent?.id);
-    const targetAgent = agents.find((agent) => agent.id === targetAgentId) || activeAgent;
-    if (!targetAgent) return;
-    const requestText = String(prompt || "").trim() || `Run recipe "${resolved.name}": ${resolved.description}`;
-    return startAutohand(targetAgentId, {
-      recipeId: resolved.id,
-      prompt: requestText,
-      workspace: getAgentWorkspace(targetAgent, runtime, workspaces),
-      mode: "goal",
-      dryRun: false,
-    });
   }
 
   function createHandoff(source, draft) {
@@ -11160,10 +10998,8 @@ function App({ initialData }) {
                 runsError={runsError}
                 workspacesError={workspacesError}
                 counts={sidebarCounts}
-                onLaunchRecipe={startRecipe}
                 onReplayRow={replayRow}
                 replayingRowId={replayingRowId}
-                activeAgentId={activeAgent?.id}
               />
             ) : isSettings ? (
               <SettingsPage
@@ -15103,9 +14939,6 @@ function Conversation({
   useEffect(() => {
     if (initialCanvasId) onInitialCanvasConsumed?.();
   }, [initialCanvasId, onInitialCanvasConsumed]);
-  // Goal 09: recipe catalog + launch state for the composer.
-  const [recipeCatalogOpen, setRecipeCatalogOpen] = useState(false);
-  const [recipeLaunchTarget, setRecipeLaunchTarget] = useState(null);
   const [teaching, setTeaching] = useState(false);
   const { remoteByMember } = useRemoteMembers();
   // A taught task (ADR-0351) is an ordinary skill, switched on for this member.
@@ -15167,14 +15000,9 @@ function Conversation({
     }
     return `${agent.name} ${copy.isWorking || "is working…"}`;
   }, [messages, agent.name, copy]);
-  // Goal 09: recommend recipes from the current request, scoped to this member's role.
-  // Typing must stay responsive: recipe matching and permission warnings run
+  // Typing must stay responsive: permission warnings run
   // against a deferred copy of the prompt, so keystrokes never wait on them.
   const deferredPrompt = useDeferredValue(prompt);
-  const recommendedRecipeMatches = useMemo(
-    () => recommendRecipesForPrompt(deferredPrompt, RECIPE_CATALOG, agentRoleId(agent)),
-    [deferredPrompt, agent]
-  );
   const latestRun = runs[0];
   const blockedWorkspace = !memberWorkspaceChoices.some(item => item.path === workspace);
   const launchPermissions = resolveAgentPermissionsForWorkspace(agent, workspace);
@@ -16118,26 +15946,6 @@ function Conversation({
     return saved;
   }
 
-  // Goal 09: launch a recipe through the shared launch flow (onStart =
-  // startAutohand), passing recipeId plus the current prompt as context.
-  function launchRecipe({ recipe, agentId, prompt: recipePrompt }) {
-    const resolved = recipe;
-    if (!resolved || !onStart) return;
-    const targetAgentId = agentId || agent.id;
-    const requestText = String(recipePrompt || prompt || "").trim() || `Run recipe "${resolved.name}": ${resolved.description}`;
-    setRecipeCatalogOpen(false);
-    setRecipeLaunchTarget(null);
-    onStart(targetAgentId, {
-      recipeId: resolved.id,
-      prompt: requestText,
-      workspace,
-      mode: "goal",
-      dryRun: false,
-    });
-    setPromptByAgent((current) => ({ ...current, [agent.id]: "" }));
-    setTaskPanelOpen(true);
-  }
-
   async function preflightFolders(nextItem, options) {
     const submittedPrompt = String(nextItem.prompt || "").trim();
     let folders = [];
@@ -16589,13 +16397,6 @@ function Conversation({
         </ScrollArea>
 
         <form className="bg-gradient-to-t from-background via-background to-transparent px-3 pb-4 pt-6 sm:px-5" onSubmit={submit}>
-          {!compact && recommendedRecipeMatches.length && !chatSending ? (
-            <RecipeRecommendationPanel
-              recipes={recommendedRecipeMatches}
-              copy={copy}
-              onSelect={(recipe) => setRecipeLaunchTarget(recipe)}
-            />
-          ) : null}
           <AgendaLine agenda={agenda} memberName={agent.name} onStop={stopAgenda} stopping={agendaStopping} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           <ContextWarningLine gauge={contextGauge} copy={copy} className="mx-auto mb-2 w-full max-w-3xl px-1" />
           {memberSetup ? null : <HeldBackTools agent={agent} updateAgent={updateAgent} className="mx-auto mb-2 w-full max-w-3xl px-1" />}
@@ -16751,17 +16552,6 @@ function Conversation({
 
                     <Separator />
 
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-auto w-full justify-start whitespace-normal px-1 text-left"
-                      onClick={() => setRecipeCatalogOpen(true)}
-                    >
-                      <BookOpen data-icon="inline-start" />
-                      {recipeCopy(copy).browseRecipes}
-                    </Button>
-
                     {/* A skill is saved on this computer; a member on another one couldn't use it. */}
                     {remoteByMember[agent.id] ? null : <Button
                       type="button"
@@ -16898,63 +16688,8 @@ function Conversation({
         copy={copy}
         navigate={navigate}
       />
-
-      <RecipeCatalogDialog
-        open={recipeCatalogOpen}
-        recipes={RECIPE_CATALOG}
-        agents={agents}
-        defaultAgentId={agent.id}
-        runtime={runtime}
-        workspaces={workspaces}
-        onOpenChange={setRecipeCatalogOpen}
-        onLaunch={launchRecipe}
-        copy={copy}
-      />
-
-      <RecipeLaunchDialog
-        open={Boolean(recipeLaunchTarget)}
-        recipe={recipeLaunchTarget}
-        agents={agents}
-        defaultAgentId={agent.id}
-        runtime={runtime}
-        workspaces={workspaces}
-        onOpenChange={(next) => { if (!next) setRecipeLaunchTarget(null); }}
-        onLaunch={launchRecipe}
-        copy={copy}
-      />
     </div>
     </ConnectorChatContext.Provider>
-  );
-}
-
-// Goal 09: compact recommendation strip above the composer. Surfaces the top
-// recipes matched from the user's request with the matched keywords as the
-// reason; selecting one opens the launch preview. Kept calm and borderless to
-// match the Notion-like composer surface.
-function RecipeRecommendationPanel({ recipes = [], copy = getLocaleCopy(DEFAULT_LOCALE), onSelect }) {
-  const text = recipeCopy(copy);
-  if (!recipes.length) return null;
-  return (
-    <div className="mx-auto mb-2 w-full max-w-3xl">
-      <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-        <Sparkles className="size-3.5" aria-hidden="true" />
-        {text.recommendedFromRequest}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {recipes.map((recipe) => (
-          <button
-            key={recipe.id}
-            type="button"
-            onClick={() => onSelect?.(recipe)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40"
-            title={recipe.matchedKeywords?.length ? formatCopy(text.recommendedReason, { keywords: recipe.matchedKeywords.join(", ") }) : recipe.description}
-          >
-            <BookOpen className="size-3.5" aria-hidden="true" />
-            {recipe.name}
-          </button>
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -18002,16 +17737,12 @@ function MissionControlPage({
   runsError = "",
   workspacesError = "",
   counts = EMPTY_MISSION_COUNTS,
-  onLaunchRecipe,
   onReplayRow,
   replayingRowId = "",
-  activeAgentId,
 }) {
   const params = new URLSearchParams(route.split("?")[1] || "");
   const [savedView, setSavedView] = useState(() => readStored(WORK_VIEW_STORAGE_KEY, "needs-you"));
   const view = workViewForRoute(route, savedView);
-  const recipeText = recipeCopy(copy);
-  const [recipeCatalogOpen, setRecipeCatalogOpen] = useState(false);
   const allRows = useMemo(
     () => buildMissionRows({ agents, tasks, runs, runtime, workspaces }),
     [agents, runs, runtime, tasks, workspaces]
@@ -18112,12 +17843,6 @@ function MissionControlPage({
           {view === "needs-you" && ((attention.replies?.length || 0) + (attention.unreadChannels?.length || 0)) > 0 ? (
             <Button variant="ghost" size="sm" onClick={onMarkUpdatesRead}>{copy.markUpdatesRead || "Mark updates read"}</Button>
           ) : null}
-          {onLaunchRecipe ? (
-            <Button variant="outline" size="sm" onClick={() => setRecipeCatalogOpen(true)} data-testid="mission-launch-recipe">
-              <BookOpen data-icon="inline-start" />
-              {recipeText.launchRecipe}
-            </Button>
-          ) : null}
           </div>
         </header>
 
@@ -18181,19 +17906,6 @@ function MissionControlPage({
         {selectedRow ? <MissionDetailPanel row={selectedRow} locale={locale} copy={copy} navigate={navigate} /> : null}
       </div>
 
-      {onLaunchRecipe ? (
-        <RecipeCatalogDialog
-          open={recipeCatalogOpen}
-          recipes={RECIPE_CATALOG}
-          agents={agents}
-          defaultAgentId={activeAgentId}
-          runtime={runtime}
-          workspaces={workspaces}
-          onOpenChange={setRecipeCatalogOpen}
-          onLaunch={onLaunchRecipe}
-          copy={copy}
-        />
-      ) : null}
     </div>
   );
 }
@@ -19115,100 +18827,6 @@ function MissionNextActionButton({ row, navigate, onReplay, replaying = false })
   );
 }
 
-// Goal 09: recipe outcome surface for a mission row. Shows which expected
-// evidence the run actually captured and the pass/fail state of each done
-// criterion. Reads the normalized evidence timeline so it stays consistent with
-// the timeline view; never invents a pass when evidence is missing.
-function RecipeOutcomePanel({ row, locale = DEFAULT_LOCALE, copy = getLocaleCopy(DEFAULT_LOCALE) }) {
-  const text = recipeCopy(copy);
-  const task = row?.task;
-  const run = row?.run;
-  const recipe = findRecipeById(task?.recipeId || run?.recipeId);
-  const coverage = useMemo(() => (recipe ? recipeEvidenceCoverage(recipe, row) : null), [recipe, row]);
-  const doneResults = useMemo(() => {
-    if (!recipe) return null;
-    return task?.recipeDoneCriteriaResults || evaluateRecipeDoneCriteria(task, run);
-  }, [recipe, task, run]);
-
-  if (!recipe) return null;
-
-  const isTerminal = ["completed", "failed", "stopped", "cancelled"].includes(row.status);
-  const passed = doneResults?.passed || 0;
-  const total = doneResults?.total || 0;
-  const summaryLine = !isTerminal
-    ? text.criterionPending
-    : doneResults?.summaryState === "all-pass"
-      ? text.criteriaSummaryPass
-      : formatCopy(text.criteriaSummaryFail, { passed, total });
-
-  return (
-    <section aria-labelledby="recipe-outcome-title" data-testid="recipe-outcome">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <h3 id="recipe-outcome-title" className="text-xl font-semibold text-[#191815]">{recipe.name}</h3>
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-[#dedede] px-2 py-0.5 text-[11px] font-medium uppercase text-[#666666]">
-          <BookOpen className="size-3" aria-hidden="true" />
-          {text.ranFromRecipe}
-        </span>
-      </div>
-
-      {coverage ? (
-        <div className="mb-5">
-          <div className="text-xs font-medium uppercase text-[#858585]">
-            {text.evidenceCaptured} — {formatCopy(text.evidenceCapturedCount, { captured: formatLocalizedNumber(coverage.capturedCount, locale), total: formatLocalizedNumber(coverage.expected.length, locale) })}
-          </div>
-          <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
-            {coverage.items.map((item) => {
-              const meta = TASK_EVIDENCE_EVENT_META.get(item.type);
-              const Icon = item.captured ? Check : CircleSlash;
-              return (
-                <li key={item.type} className={cn("inline-flex items-center gap-1.5 text-sm", item.captured ? "text-[#3d6a3f]" : "text-[#858585]")}>
-                  <Icon className="size-3.5" aria-hidden="true" />
-                  {meta?.label || item.type}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ) : null}
-
-      {doneResults ? (
-        <div>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-medium uppercase text-[#858585]">
-            <ListChecks className="size-3.5" aria-hidden="true" />
-            {text.doneCriteria}
-            <span className="text-[#666666]">— {summaryLine}</span>
-          </div>
-          <ul className="mt-3 grid gap-2.5">
-            {doneResults.results.map((criterion) => {
-              const state = !isTerminal ? "pending" : criterion.state;
-              const dot = state === "pass" ? "bg-[#5d9f63]" : state === "fail" ? "bg-[#c0392b]" : "bg-[#bdbdbd]";
-              const stateLabel = state === "pass" ? text.criterionPass : state === "fail" ? text.criterionFail : text.criterionPending;
-              return (
-                <li key={criterion.id} className="flex items-start gap-2.5">
-                  <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", dot)} aria-hidden="true" />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-sm text-[#2f2f2f]">
-                      {criterion.label}
-                      <span className="text-xs font-medium uppercase text-[#858585]">{stateLabel}</span>
-                    </div>
-                    {isTerminal && criterion.state === "fail" && criterion.missing.length ? (
-                      <div className="mt-0.5 text-xs text-[#a3271a]">
-                        {formatCopy(text.missingEvidence, {
-                          types: criterion.missing.map((type) => TASK_EVIDENCE_EVENT_META.get(type)?.label || type).join(", "),
-                        })}
-                      </div>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
 function MissionDetailPanel({ row, locale = DEFAULT_LOCALE, copy = getLocaleCopy(DEFAULT_LOCALE), navigate }) {
   if (!row) {
     return (
@@ -19276,7 +18894,6 @@ function MissionDetailPanel({ row, locale = DEFAULT_LOCALE, copy = getLocaleCopy
           </div>
         ) : null}
 
-        <RecipeOutcomePanel row={row} locale={locale} copy={copy} />
 
         <TaskEvidenceTimeline row={row} locale={locale} copy={copy} navigate={navigate} />
 
@@ -20728,303 +20345,6 @@ function sentenceCase(value) {
   return text ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : text;
 }
 
-
-// Goal 09: Run Recipes — recipe catalog + launch preview UI. The catalog dialog
-// lists role-applicable recipes; selecting one opens the launch preview that
-// shows the expected evidence checklist, required permission level, model,
-// tools, and scope before the run starts.
-function recipeCopy(copy = getLocaleCopy(DEFAULT_LOCALE)) {
-  return copy.recipes || getLocaleCopy(DEFAULT_LOCALE).recipes || {};
-}
-
-function RecipeMetaList({ recipe, copy = getLocaleCopy(DEFAULT_LOCALE) }) {
-  const text = recipeCopy(copy);
-  const level = autonomyLadderLevelMeta(recipe.permissionLevel);
-  const expected = Array.isArray(recipe.expectedEvidence) ? recipe.expectedEvidence : [];
-  return (
-    <div className="grid gap-4">
-      <Field className="gap-2">
-        <FieldLabel className="text-xs font-medium uppercase text-muted-foreground">{text.requiredPermission}</FieldLabel>
-        <div className="flex items-center gap-2 text-sm">
-          <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
-          {level.label}
-        </div>
-      </Field>
-      <Field className="gap-2">
-        <FieldLabel className="text-xs font-medium uppercase text-muted-foreground">{text.expectedEvidence}</FieldLabel>
-        <ul className="grid gap-1.5">
-          {expected.map((type) => {
-            const meta = TASK_EVIDENCE_EVENT_META.get(type);
-            const Icon = meta?.icon || ClipboardCheck;
-            return (
-              <li key={type} className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                {meta?.label || type}
-              </li>
-            );
-          })}
-        </ul>
-      </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field className="gap-1.5">
-          <FieldLabel className="text-xs font-medium uppercase text-muted-foreground">{text.model}</FieldLabel>
-          <span className="font-mono text-xs text-muted-foreground">{recipe.model || "inherit"}</span>
-        </Field>
-        <Field className="gap-1.5">
-          <FieldLabel className="text-xs font-medium uppercase text-muted-foreground">{text.tools}</FieldLabel>
-          <span className="text-xs text-muted-foreground">{(recipe.tools || []).join(", ") || "—"}</span>
-        </Field>
-      </div>
-      <Field className="gap-1.5">
-        <FieldLabel className="text-xs font-medium uppercase text-muted-foreground">{text.requiredContext}</FieldLabel>
-        <p className="text-sm leading-6 text-muted-foreground">{recipe.requiredContext}</p>
-      </Field>
-    </div>
-  );
-}
-
-function RecipeLaunchDialog({
-  open,
-  recipe,
-  agents = [],
-  defaultAgentId,
-  runtime,
-  workspaces = [],
-  onOpenChange,
-  onLaunch,
-  copy = getLocaleCopy(DEFAULT_LOCALE),
-}) {
-  const text = recipeCopy(copy);
-  const [agentId, setAgentId] = useState("");
-  const [prompt, setPrompt] = useState("");
-
-  const candidates = useMemo(() => {
-    const online = agents.filter((agent) => !OFFLINE_MEMBER_STATUSES.has(agent.status));
-    const pool = online.length ? online : agents;
-    if (!recipe?.roleId) return pool;
-    // Surface role-matching members first when the recipe is role-specific.
-    return [...pool].sort((a, b) => {
-      const aMatch = recipeAppliesToRole(recipe, agentRoleId(a)) && recipe.roleId === agentRoleId(a) ? 0 : 1;
-      const bMatch = recipeAppliesToRole(recipe, agentRoleId(b)) && recipe.roleId === agentRoleId(b) ? 0 : 1;
-      return aMatch - bMatch;
-    });
-  }, [agents, recipe]);
-
-  useEffect(() => {
-    if (!open || !recipe) return;
-    const roleMatch = candidates.find((agent) => recipe.roleId && recipe.roleId === agentRoleId(agent));
-    // A saved or spotted recipe names its member and carries its request.
-    setAgentId((recipe.memberId && agents.some((agent) => agent.id === recipe.memberId) ? recipe.memberId : "") || defaultAgentId || roleMatch?.id || candidates[0]?.id || "");
-    setPrompt(recipe.prompt || "");
-  }, [open, recipe, defaultAgentId]);
-
-  if (!recipe) return null;
-  const selectedAgent = agents.find((agent) => agent.id === agentId) || null;
-  const workspace = selectedAgent ? getAgentWorkspace(selectedAgent, runtime, workspaces) : "";
-
-  function submit(event) {
-    event.preventDefault();
-    if (!agentId) return;
-    onLaunch?.({ recipe, agentId, prompt: prompt.trim() });
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent closeLabel={copy.close} className="max-h-[88svh] overflow-y-auto rounded-md border-border bg-background p-0 sm:max-w-[640px]" data-testid="recipe-launch-preview">
-        <DialogHeader className="border-b px-6 py-5">
-          <DialogTitle className="flex items-center gap-2">
-            <BookOpen className="size-4" aria-hidden="true" />
-            {recipe.name}
-          </DialogTitle>
-          <DialogDescription>{recipe.description}</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit}>
-          <div className="grid gap-5 p-6">
-            <div className="text-xs font-medium uppercase text-muted-foreground">{text.previewTitle}</div>
-            <RecipeMetaList recipe={recipe} copy={copy} />
-
-            <Separator />
-
-            <Field>
-              <FieldLabel>{text.member}</FieldLabel>
-              <Select value={agentId} onValueChange={setAgentId}>
-                <SelectTrigger className="h-10 w-full">
-                  <SelectValue placeholder={text.selectMember} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectLabel>{copy.mySquadMembers || "Squad members"}</SelectLabel>
-                    {candidates.map((agent) => (
-                      <SelectItem key={agent.id} value={agent.id}>
-                        {agent.name} / {localizedRole(agent, copy)}
-                        {recipe.roleId && recipe.roleId === agentRoleId(agent) ? " / recommended" : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              {workspace ? <FieldDescription>{text.scope}: {workspaceLabel(workspace, workspaces)}</FieldDescription> : null}
-            </Field>
-
-            <Field>
-              <FieldLabel>{text.requiredContext}</FieldLabel>
-              <Textarea
-                value={prompt}
-                onChange={(event) => setPrompt(event.target.value)}
-                className="min-h-24 resize-y"
-                placeholder={recipe.requiredContext}
-              />
-            </Field>
-          </div>
-          <DialogFooter className="border-t px-6 py-4">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange?.(false)}>
-              {text.cancel}
-            </Button>
-            <Button type="submit" disabled={!agentId}>
-              <Play data-icon="inline-start" />
-              {text.launch}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function RecipeCatalogDialog({
-  open,
-  recipes = RECIPE_CATALOG,
-  agents = [],
-  defaultAgentId,
-  runtime,
-  workspaces = [],
-  onOpenChange,
-  onLaunch,
-  copy = getLocaleCopy(DEFAULT_LOCALE),
-}) {
-  const text = recipeCopy(copy);
-  const [selected, setSelected] = useState(null);
-  const [saved, setSaved] = useState([]);
-  const [spotted, setSpotted] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [savingId, setSavingId] = useState("");
-  const [startersOpen, setStartersOpen] = useState(false);
-
-  // Recipes come from this Squad's own work (ADR-0259): what the Chief of
-  // Staff (or the person) saved, and what Squad spots being asked for again
-  // and again in run history. The built-in starters come last.
-  const load = useCallback(async () => {
-    setLoading(true); setError("");
-    try {
-      const [list, runs] = await Promise.all([api("/api/recipes"), api("/api/runs").catch(() => [])]);
-      const savedRecipes = Array.isArray(list?.recipes) ? list.recipes : [];
-      setSaved(savedRecipes);
-      const direct = (Array.isArray(runs) ? runs : []).filter((run) => !run.channel && !["routine", "automation", "team"].includes(run.kind));
-      setSpotted(spotRecipes(direct.map((run) => ({ agentId: run.agentId, prompt: run.personPrompt || run.prompt, startedAt: run.startedAt, recipeId: run.recipeId })), {
-        members: agents.map((agent) => ({ id: agent.id, name: agent.name })),
-        known: savedRecipes.map((recipe) => recipe.prompt),
-      }));
-    } catch (failure) {
-      setError(failure?.message || "Recipes could not be loaded.");
-    } finally {
-      setLoading(false);
-    }
-  }, [agents]);
-  useEffect(() => { if (open) void load(); }, [open, load]);
-
-  async function save(recipe) {
-    setSavingId(recipe.id); setError("");
-    try {
-      await api("/api/recipes", { method: "POST", body: JSON.stringify({ name: recipe.name, prompt: recipe.prompt, description: recipe.description, memberId: recipe.memberId, evidence: recipe.description, source: "spotted" }) });
-      await load();
-    } catch (failure) { setError(failure?.message || "The recipe could not be saved."); }
-    finally { setSavingId(""); }
-  }
-  async function remove(recipe) {
-    setSavingId(recipe.id); setError("");
-    try { await api(`/api/recipes/${encodeURIComponent(recipe.id)}`, { method: "DELETE" }); await load(); }
-    catch (failure) { setError(failure?.message || "The recipe could not be removed."); }
-    finally { setSavingId(""); }
-  }
-
-  function handleLaunch(payload) {
-    setSelected(null);
-    onOpenChange?.(false);
-    onLaunch?.(payload);
-  }
-
-  const memberName = (id) => agents.find((agent) => agent.id === id)?.name || "";
-  const savedLine = (recipe) => [recipe.memberId ? `Runs as ${memberName(recipe.memberId) || "a removed member"}` : "", recipe.savedBy ? `saved by ${recipe.savedBy}` : "", recipe.evidence].filter(Boolean).join(" · ");
-  const Row = ({ recipe, detail, action }) => (
-    <div className="flex items-start gap-3 py-3">
-      <button type="button" onClick={() => setSelected(recipe)} className="min-w-0 flex-1 text-left outline-none focus-visible:underline" data-testid="recipe-row">
-        <span className="block text-sm font-medium text-foreground">{recipe.name}</span>
-        <span className="mt-0.5 block text-sm leading-6 text-muted-foreground">{detail}</span>
-      </button>
-      {action}
-    </div>
-  );
-
-  return (
-    <>
-      <Dialog open={open && !selected} onOpenChange={(next) => { if (!next) onOpenChange?.(false); }}>
-        <DialogContent closeLabel={copy.close} className="max-h-[88svh] overflow-y-auto rounded-md border-border bg-background p-0 sm:max-w-[620px]" data-testid="recipe-catalog">
-          <DialogHeader className="border-b px-6 py-5">
-            <DialogTitle className="flex items-center gap-2">
-              <BookOpen className="size-4" aria-hidden="true" />
-              {text.catalogTitle}
-            </DialogTitle>
-            <DialogDescription>{text.catalogDescription}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-6 px-6 py-5">
-            {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-            <section aria-labelledby="recipes-saved" data-testid="recipes-saved">
-              <h3 id="recipes-saved" className="text-sm font-semibold">Saved</h3>
-              {saved.length ? (
-                <div className="divide-y divide-border/60">{saved.map((recipe) => (
-                  <Row key={recipe.id} recipe={recipe} detail={[recipe.description, savedLine(recipe)].filter(Boolean).join(" ")}
-                    action={<Button type="button" variant="ghost" size="sm" disabled={savingId === recipe.id} onClick={() => remove(recipe)} aria-label={`Remove ${recipe.name}`}>Remove</Button>} />
-                ))}</div>
-              ) : <p className="mt-1 text-sm text-muted-foreground">None yet. When you keep asking for the same work, the Chief of Staff saves it here, or save a suggestion below.</p>}
-            </section>
-            <section aria-labelledby="recipes-spotted" data-testid="recipes-spotted">
-              <h3 id="recipes-spotted" className="text-sm font-semibold">Spotted in your work</h3>
-              {loading && !spotted.length ? <p className="mt-1 text-sm text-muted-foreground">Looking at recent requests…</p> : spotted.length ? (
-                <div className="divide-y divide-border/60">{spotted.map((recipe) => (
-                  <Row key={recipe.id} recipe={recipe} detail={recipe.description}
-                    action={<Button type="button" variant="outline" size="sm" disabled={savingId === recipe.id} onClick={() => save(recipe)}>Save</Button>} />
-                ))}</div>
-              ) : <p className="mt-1 text-sm text-muted-foreground">Nothing yet. A request you make three times on different days shows up here.</p>}
-            </section>
-            <section aria-labelledby="recipes-starters">
-              <button type="button" id="recipes-starters" className="flex items-center gap-1 text-sm font-semibold" aria-expanded={startersOpen} onClick={() => setStartersOpen((value) => !value)}>
-                <ChevronRight className={cn("size-3.5 transition-transform", startersOpen && "rotate-90")} aria-hidden="true" />
-                Starters
-              </button>
-              {startersOpen ? (
-                <div className="divide-y divide-border/60">{recipes.map((recipe) => (
-                  <Row key={recipe.id} recipe={recipe} detail={recipe.description} />
-                ))}</div>
-              ) : null}
-            </section>
-          </div>
-        </DialogContent>
-      </Dialog>
-      <RecipeLaunchDialog
-        open={Boolean(selected)}
-        recipe={selected}
-        agents={agents}
-        defaultAgentId={defaultAgentId}
-        runtime={runtime}
-        workspaces={workspaces}
-        onOpenChange={(next) => { if (!next) setSelected(null); }}
-        onLaunch={handleLaunch}
-        copy={copy}
-      />
-    </>
-  );
-}
 
 // A member link that names nobody on this squad: say so, never show the
 // first member in its place.
@@ -25925,9 +25245,6 @@ function Profile({ agent, agents = [], tasks, automations, runtime, workspaces =
     const rest = params.toString();
     window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
   }, [agent.id]);
-  // Goal 09: recipe launch from the member profile.
-  const [profileRecipeTarget, setProfileRecipeTarget] = useState(null);
-
   useEffect(() => {
     setWorkRecordTab(initialWorkRecordTab);
     // Tasks in the member's navigation opens this page on Work Record's
@@ -25937,19 +25254,6 @@ function Profile({ agent, agents = [], tasks, automations, runtime, workspaces =
       requestAnimationFrame(() => document.getElementById("work-record")?.scrollIntoView({ block: "start" }));
     }
   }, [agent.id, initialWorkRecordTab]);
-
-  function launchProfileRecipe({ recipe, agentId, prompt }) {
-    if (!recipe || !startAutohand) return;
-    setProfileRecipeTarget(null);
-    startAutohand(agentId || agent.id, {
-      recipeId: recipe.id,
-      prompt: String(prompt || "").trim() || `Run recipe "${recipe.name}": ${recipe.description}`,
-      workspace: getAgentWorkspace(agent, runtime, workspaces),
-      mode: "goal",
-      dryRun: false,
-    });
-    navigate(memberChatPath(agent.id));
-  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -26002,10 +25306,6 @@ function Profile({ agent, agents = [], tasks, automations, runtime, workspaces =
         <ProfileVoiceSummary agent={agent} navigate={navigate} />
 
         <BrainCardPanel agent={agent} onEdit={() => setProfileEditOpen(true)} />
-
-        {startAutohand ? (
-          <ProfileRecipes agent={agent} copy={copy} onLaunch={(recipe) => setProfileRecipeTarget(recipe)} />
-        ) : null}
 
         <Card id="work-record" className="scroll-mt-16 gap-4 rounded-none border-0 border-t border-border/75 bg-transparent py-5 shadow-none">
           <Tabs value={workRecordTab} onValueChange={setWorkRecordTab}>
@@ -26095,59 +25395,7 @@ function Profile({ agent, agents = [], tasks, automations, runtime, workspaces =
         onOpenChange={setProfileEditOpen}
         onSave={(patch) => updateAgent?.(agent.id, patch?.name ? { ...patch, name: uniqueName(patch.name, agents.filter((member) => member.id !== agent.id).map((member) => member.name)) } : patch)}
       />
-
-      <RecipeLaunchDialog
-        open={Boolean(profileRecipeTarget)}
-        recipe={profileRecipeTarget}
-        agents={agents.length ? agents : [agent]}
-        defaultAgentId={agent.id}
-        runtime={runtime}
-        workspaces={workspaces}
-        onOpenChange={(next) => { if (!next) setProfileRecipeTarget(null); }}
-        onLaunch={launchProfileRecipe}
-        copy={copy}
-      />
     </div>
-  );
-}
-
-// Goal 09: Recipes section on the member profile — lists the recipes that apply
-// to this member's role (role-specific first, then general) with a launch
-// action. Kept as a calm divider-separated list, not a card wall.
-function ProfileRecipes({ agent, copy = getLocaleCopy(DEFAULT_LOCALE), onLaunch }) {
-  const text = recipeCopy(copy);
-  const recipes = useMemo(() => recommendedRecipes(agent), [agent]);
-  if (!recipes.length) return null;
-  return (
-    <section className="border-b border-border/70 pb-5" aria-labelledby="profile-recipes-title">
-      <div className="mb-1 flex items-center gap-2">
-        <BookOpen className="size-4 text-muted-foreground" aria-hidden="true" />
-        <h3 id="profile-recipes-title" className="text-lg font-semibold">{text.sectionTitle}</h3>
-      </div>
-      <p className="mb-4 max-w-2xl text-sm text-muted-foreground">{formatCopy(text.sectionDescription, { name: agent.name })}</p>
-      <ul className="divide-y divide-border/60">
-        {recipes.map((recipe) => {
-          const level = autonomyLadderLevelMeta(recipe.permissionLevel);
-          return (
-            <li key={recipe.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium">{recipe.name}</span>
-                  {/* The level's short label is a verb ("Edit" for Level 4), so
-                      as a chip beside the name it read as an Edit button. */}
-                  <span className="text-xs text-muted-foreground">Level {level.rank}: {level.label} · {recipe.roleId ? text.roleSpecific : text.general}</span>
-                </div>
-                <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">{recipe.description}</p>
-              </div>
-              <Button variant="outline" size="sm" className="shrink-0" onClick={() => onLaunch?.(recipe)}>
-                <Play data-icon="inline-start" />
-                {text.launchRecipe}
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
   );
 }
 

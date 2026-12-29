@@ -120,7 +120,7 @@ export function HandoffDialog({ open, source, agents = [], activeAgent, copy = {
                 </SelectContent>
               </Select>
               <FieldDescription>
-                {copy.handoffRecommendationNote || "Recommendations do not require user confirmation by default; saved recipes or automations can add approval rules later."}
+                {copy.handoffRecommendationNote || "Recommendations do not require user confirmation by default; automations can add approval rules later."}
               </FieldDescription>
               {selectedRecommendation ? (
                 <p className="text-sm leading-6 text-muted-foreground">

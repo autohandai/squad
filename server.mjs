@@ -35,7 +35,6 @@ import { createConnectorRuntime } from "./server/connectors/runtime.mjs";
 import { FEATURED as FEATURED_CONNECTORS } from "./server/connectors/catalog.mjs";
 import { autohandServersFor, claudeMcpConfig, codexConfigArgs, connectorInstructions, connectorsAllowed, mergeAutohandMcp } from "./server/connectors/inject.mjs";
 import { VAULT_MCP_SERVER_NAME, createVaultService } from "./server/vault/service.mjs";
-import { recipeStoreFor } from "./server/recipes/store.mjs";
 import { AUTOHAND_TEAM_WAIT_SECONDS, TEAM_MCP_SERVER_NAME, createTeamService, teamMessagePrompt } from "./server/team/service.mjs";
 import { createSquadManagement } from './server/team/member-management.mjs';
 import { createMemoryService } from "./server/memory/service.mjs";
@@ -711,7 +710,6 @@ const team = createTeamService({
     return teammateSuggestions.propose(session.memberId, args, assertSession);
   },
   reportFeedback: (input) => submitAgentFeedback(input),
-  recipes: recipeStoreFor(squadStateDir),
   stateDir: squadStateDir,
   rootDir,
   bridgeUrl: privateOwnerContext.publicUrl,
