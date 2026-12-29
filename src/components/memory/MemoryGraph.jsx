@@ -1,16 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Focus, Minus, Plus, Scan } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { fitMemoryGraph, layoutMemoryGraph } from "@/lib/memory-graph";
+import { clusterLabelSize, fitMemoryGraph, layoutMemoryGraph } from "@/lib/memory-graph";
+import { birdFaceSvg } from "@/lib/bird-faces";
+import { paintedAvatarSrc } from "@/lib/bird-cast";
+import { memberAvatar } from "@/lib/skins";
 
-export function MemoryGraph({ records, members, groups, grouping, colors, links, selectedId, onSelect }) {
+// A member's own face as one picture. An <image> is drawn alike by every
+// webview at any zoom, which HTML inside a scaled SVG is not.
+const faces = new Map();
+function faceOf(member, style) {
+  const face = memberAvatar(member);
+  if (face.kind === "image") return /^(https:|data:image\/|\/)/.test(face.src) ? face.src : "";
+  const painted = paintedAvatarSrc(face.bird, style, 256);
+  if (painted) return painted;
+  if (!faces.has(face.bird)) faces.set(face.bird, `data:image/svg+xml,${encodeURIComponent(birdFaceSvg(face.bird, { drawn: true }).replace('class="size-full"', 'width="100" height="100"'))}`);
+  return faces.get(face.bird);
+}
+
+export function MemoryGraph({ records, members, groups, grouping, colors, links, channels = [], avatarStyle, selectedId, onSelect }) {
   const host = useRef(null), gesture = useRef(null), svg = useRef(null);
   const [size, setSize] = useState({ width: 1100, height: 690 });
   const [view, setView] = useState({ x: 550, y: 345, scale: 1 });
   const [hover, setHover] = useState('');
   const [dragging, setDragging] = useState(false);
   const [positions, setPositions] = useState({});
-  const layout = useMemo(() => layoutMemoryGraph(records, members, groups, grouping, colors), [records, members, groups, grouping, colors]);
+  const layout = useMemo(() => layoutMemoryGraph(records, members, groups, grouping, colors, channels), [records, members, groups, grouping, colors, channels]);
+  const labelSize = clusterLabelSize(view.scale);
   const nodes = useMemo(() => layout.nodes.map(node => positions[node.id] ? { ...node, ...positions[node.id] } : node), [layout, positions]);
   const byId = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
   const allLinks = useMemo(() => [...layout.links, ...links], [layout, links]);
@@ -85,19 +101,19 @@ export function MemoryGraph({ records, members, groups, grouping, colors, links,
         if (event.key === '+' || event.key === '=') zoom(1.25);
         if (event.key === '-') zoom(0.8);
       }}>
-      <defs><pattern id="memory-dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.65" fill="currentColor" opacity="0.13" /></pattern></defs>
+      <defs><clipPath id="memory-face"><circle r="19" /></clipPath><pattern id="memory-dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.65" fill="currentColor" opacity="0.13" /></pattern></defs>
       <rect width="100%" height="100%" fill="url(#memory-dots)" className="text-muted-foreground" />
       <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`} className="memory-camera" style={dragging ? { transition: 'none' } : undefined}>
         {layout.clusters.map(original => { const cluster = { ...original, ...(positions[original.id] || {}) }; return <g key={cluster.id} pointerEvents="none" className="memory-cluster">
           <circle cx={cluster.x} cy={cluster.y} r={cluster.radius + 18} fill={cluster.color} fillOpacity="0.035" stroke={cluster.color} strokeOpacity="0.17" strokeDasharray="3 7" />
-          <text x={cluster.x} y={cluster.y - cluster.radius - 29} textAnchor="middle" fill="currentColor" className="text-foreground" fontSize="13" fontWeight="500">{cluster.name}<tspan opacity="0.4" fontSize="10"> · {cluster.count}</tspan></text>
+          <text x={cluster.x} y={cluster.y - cluster.radius - 26} textAnchor="middle" fill="currentColor" className="text-foreground memory-node-label" fontSize={labelSize} fontWeight="500">{cluster.name.length > 18 ? `${cluster.name.slice(0, 17)}…` : cluster.name}<tspan opacity="0.5" fontSize={labelSize * 0.8}> {cluster.count}</tspan></text>
         </g>; })}
         {allLinks.map(link => {
           const from = byId.get(link.from), to = byId.get(link.to);
           if (!from || !to) return null;
           const related = link.from === active || link.to === active;
-          return <line key={link.id} x1={from.x} y1={from.y} x2={to.x} y2={to.y} stroke={link.relation === 'contradicts' ? '#ce7184' : from.color}
-            strokeWidth={related ? 1.8 : link.structure ? 0.7 : 1.1} strokeOpacity={active ? related ? 0.85 : 0.06 : link.structure ? 0.18 : 0.4} strokeDasharray={link.derived ? '4 5' : undefined} pointerEvents="none" vectorEffect="non-scaling-stroke"><title>{link.derived ? 'Computed text similarity' : link.relation}{link.evidence ? `: ${link.evidence}` : ''}</title></line>;
+          return <line key={link.id} x1={from.x} y1={from.y} x2={to.x} y2={to.y} stroke={link.relation === 'contradicts' ? '#ce7184' : link.shared ? 'currentColor' : from.color} className="text-muted-foreground" data-shared-link={link.shared ? '' : undefined}
+            strokeWidth={link.shared ? Math.min(4, 0.8 + link.count * 0.35) : related ? 1.8 : link.structure ? 0.7 : 1.1} strokeOpacity={active ? related ? 0.85 : 0.06 : link.structure || link.shared ? 0.18 : 0.4} strokeDasharray={link.derived ? '4 5' : undefined} pointerEvents="none" vectorEffect="non-scaling-stroke"><title>{link.derived ? 'Computed text similarity' : link.shared ? 'Shared' : link.relation}{link.evidence ? `: ${link.evidence}` : ''}</title></line>;
         })}
         {nodes.map(node => {
           const selected = selectedId === node.id, highlighted = active === node.id;
@@ -110,8 +126,8 @@ export function MemoryGraph({ records, members, groups, grouping, colors, links,
             <title>{node.title}{node.cluster ? '' : `\n${node.record.text.slice(0, 300)}`}</title>
             <circle r={Math.max(14, node.radius + 5)} fill="transparent" />
             {selected || highlighted ? <circle r={node.radius + 5} fill="none" stroke={node.color} strokeWidth="1" opacity="0.5" /> : null}
-            <circle r={node.radius} fill={node.cluster ? 'var(--background)' : node.color} fillOpacity={node.cluster ? 1 : 0.85} stroke={node.color} strokeWidth={selected ? 2.5 : node.cluster ? 2 : 1} />
-            {node.cluster ? <text textAnchor="middle" dominantBaseline="central" fill={node.color} fontSize="15" fontWeight="600">{node.title.slice(0, 1)}</text> : null}
+            <circle r={node.radius} fill={node.cluster ? 'var(--background)' : node.color} fillOpacity={node.cluster ? 1 : node.record.scope === 'member' && !node.shared ? 0.25 : 0.85} stroke={node.color} strokeWidth={selected ? 2.5 : node.cluster ? 2 : 1} />
+            {node.member && faceOf(node.member, avatarStyle) ? <image href={faceOf(node.member, avatarStyle)} x={-node.radius + 3} y={-node.radius + 3} width={node.radius * 2 - 6} height={node.radius * 2 - 6} clipPath="url(#memory-face)" preserveAspectRatio="xMidYMid slice" pointerEvents="none" data-memory-face={node.member.id} /> : node.cluster ? <text textAnchor="middle" dominantBaseline="central" fill={node.color} fontSize="15" fontWeight="600">{node.title.slice(0, 1)}</text> : null}
             {!node.cluster && (highlighted || selected || view.scale > 1.75) ? <text x={node.radius + 9} y="4" fontSize="11" fill="currentColor" className="text-foreground memory-node-label" pointerEvents="none">{node.title.slice(0, 43)}{node.title.length > 43 ? '…' : ''}</text> : null}
           </g>;
         })}
@@ -125,6 +141,6 @@ export function MemoryGraph({ records, members, groups, grouping, colors, links,
       <Button variant="ghost" size="icon-sm" aria-label="Fit all memories" onClick={() => { setPositions({}); setView(fitMemoryGraph(layout.nodes, size.width, size.height)); }}><Scan className="size-4" /></Button>
       <Button variant="ghost" size="icon-sm" aria-label="Focus selected memory" disabled={!selectedId} onClick={() => focus(selectedId)}><Focus className="size-4" /></Button>
     </div>
-    <p className="pointer-events-none absolute bottom-5 left-5 hidden text-[11px] text-muted-foreground sm:block">Drag to explore · Scroll to zoom · Double-click to focus</p>
+    <p className="pointer-events-none absolute bottom-5 left-5 hidden text-[11px] text-muted-foreground sm:block">Filled dots are shared, hollow ones private to their member</p>
   </div>;
 }

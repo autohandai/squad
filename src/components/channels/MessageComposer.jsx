@@ -42,6 +42,7 @@ export function MessageComposer({
   hasAttachments = false,
   attachmentsPending = false,
   focusRef = null,
+  onPasteText,
 }) {
   const [internal, setInternal] = useState("");
   const text = value === undefined ? internal : value;
@@ -215,6 +216,7 @@ export function MessageComposer({
       ) : null}
       <textarea
         ref={textareaRef}
+        onPaste={(event) => { const pasted = event.clipboardData?.getData("text/plain") || ""; if (pasted.trim()) onPasteText?.(pasted); }}
         readOnly={dictating}
         value={text}
         rows={1}

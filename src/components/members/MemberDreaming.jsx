@@ -60,9 +60,9 @@ function Explainer({ name, idleMinutes }) {
   const rows = [
     [Moon, "Tidying between chats", `After ${minutesLabel(idleMinutes, "quiet")} (or after every turn, if you choose), or once memory is nearly full, ${name} reads what you typed since its last tidy and updates its own memory.`],
     [PlusCircle, "Adds and takes out", "Green lines are memories it added. Red lines are ones it took out because they went out of date or moved into a note. It can also add a line to a note."],
-    [MessageSquareQuote, "Only your words", `What it adds quotes something you typed yourself in a direct chat in the app on this computer; messages from Telegram, pasted text, ${name}’s replies and other members don’t count. It never rewrites what you wrote, except to put a date that has passed into the past tense. Before memory fills up it moves detail, word for word, into notes by topic, keeping one line per topic that points to its note.`],
+    [MessageSquareQuote, "Only your words", `What it adds quotes something you typed yourself in the app on this computer, in a direct chat, a channel or a group; messages from Telegram, pasted text, ${name}’s replies and other members don’t count. It never rewrites what you wrote, except to put a date that has passed into the past tense. Before memory fills up it moves detail, word for word, into notes by topic, keeping one line per topic that points to its note.`],
     [ShieldCheck, "Kept apart", `It runs in its own session on ${name}’s engine, away from your chat and without tools. Fixed checks in Squad decide what it may save; anything else is listed as not saved.`],
-    [Eye, "A record", `This page only shows what it did. To change a memory, tell ${name}.`],
+    [Eye, "A record", `This page shows what it did, and Undo takes a dream back. To change a memory, tell ${name}.`],
   ];
   return (
     <div className="divide-y divide-border/70">
@@ -90,22 +90,24 @@ function DiffLine({ sign, text, detail = "" }) {
   );
 }
 
-function DreamRun({ run, formatTime }) {
+export function DreamRun({ run, formatTime, name = "", onUndo, busy = false }) {
   const [showRejected, setShowRejected] = useState(false);
   const meta = [formatTime(run.at), TRIGGERS[run.trigger] || run.trigger, run.messages ? `read ${run.messages} message${run.messages === 1 ? "" : "s"}` : "", run.engine ? run.engine[0].toUpperCase() + run.engine.slice(1) : ""].filter(Boolean).join(" · ");
-  const title = run.status === "failed" ? "Could not tidy" : run.status === "tidied" ? "Tidied" : "Nothing to change";
+  const outcome = run.status === "failed" ? "Could not tidy" : run.status === "tidied" ? "Tidied" : "Nothing to change";
+  const title = name ? `${name} · ${outcome}` : outcome;
   return (
     <article className="grid gap-1.5 py-4" data-testid="dream-run">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <h4 className={cn("text-sm font-medium", run.status === "failed" && "text-destructive")}>{title}</h4>
         <span className="text-xs text-muted-foreground">{meta}</span>
+        {run.undone ? <span className="ml-auto text-xs text-muted-foreground">Undone</span> : run.canUndo && onUndo ? <Button variant="ghost" size="sm" className="ml-auto h-7 text-xs" disabled={busy} aria-label={`Undo this dream${name ? ` of ${name}’s` : ""}`} onClick={onUndo}>Undo</Button> : null}
       </div>
       {run.status === "failed" ? <p className="text-sm text-destructive">{run.error || "The engine did not answer."} What you typed is read again next time.</p> : null}
       {run.changed?.map((item, index) => (
         <div key={`c${index}`} className="grid gap-0.5"><DiffLine sign="−" text={item.from} /><DiffLine sign="+" text={item.to} detail="past tense" /></div>
       ))}
       {run.removed?.map((item, index) => <DiffLine key={`r${index}`} sign="−" text={item.text} detail={item.reason} />)}
-      {run.added?.map((item, index) => <DiffLine key={`a${index}`} sign="+" text={item.text} />)}
+      {run.added?.map((item, index) => <DiffLine key={`a${index}`} sign="+" text={item.text} detail={item.channelName ? `from ${item.channelName}` : ""} />)}
       {run.noted?.map((item, index) => <DiffLine key={`n${index}`} sign="+" text={item.text} detail={`note “${item.topic}”`} />)}
       {run.rejected?.length ? (
         <div className="text-xs text-muted-foreground">
@@ -220,6 +222,14 @@ export function MemberDreaming({ agent, api, formatTime = (at) => at }) {
     finally { setSaving(false); }
   }
 
+  const [note, setNote] = useState("");
+  async function act(path) {
+    setSaving(true); setNote("");
+    try { const result = await api(path, { method: "POST", body: "{}" }); if (result?.reason) setNote(result.reason); await load(); }
+    catch (failure) { setNote(failure?.message || "That did not work."); }
+    finally { setSaving(false); }
+  }
+
   async function chooseShare(share) {
     setSaving(true);
     try { await api(`${base}/settings`, { method: "PATCH", body: JSON.stringify({ share }) }); await load(); }
@@ -237,6 +247,7 @@ export function MemberDreaming({ agent, api, formatTime = (at) => at }) {
       <section className="grid gap-2" aria-labelledby="dreaming-when">
         <h3 id="dreaming-when" className="text-sm font-semibold">When {agent.name} dreams</h3>
         <DreamingChoice value={record?.own || null} inherit={squad || DEFAULT_DREAMING} disabled={!record || saving} onChange={choose} id={`dreaming-${agent.id}`} />
+        <div className="flex items-center gap-3"><Button variant="outline" size="sm" disabled={!record || saving || record.running} onClick={() => void act(`${base}/run`)}>{record?.running ? "Tidying…" : "Tidy now"}</Button>{note ? <span role="status" className="text-sm text-muted-foreground">{note}</span> : null}</div>
         <p className="text-xs text-muted-foreground">
           {settings.mode === "off" ? `${agent.name} does not tidy its memory.` : record?.running ? `${agent.name} is tidying its memory now.` : record?.checkpoint ? `Last read what you typed ${formatTime(record.checkpoint)}.` : "It has not tidied its memory yet."}
         </p>
@@ -267,7 +278,7 @@ export function MemberDreaming({ agent, api, formatTime = (at) => at }) {
         {error ? <p role="alert" className="text-sm text-destructive">{error} <Button variant="link" size="sm" className="h-auto p-0" onClick={() => void load()}>Retry</Button></p> : null}
         {!record && !error ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
         {record && !runs.length ? <p className="text-sm text-muted-foreground">{`Nothing yet. Each time ${agent.name} tidies its memory, what it changed appears here.`}</p> : null}
-        {runs.length ? <div className="divide-y divide-border/70 border-y border-border/70">{runs.map((run) => <DreamRun key={run.id} run={run} formatTime={formatTime} />)}</div> : null}
+        {runs.length ? <div className="divide-y divide-border/70 border-y border-border/70">{runs.map((run) => <DreamRun key={run.id} run={run} formatTime={formatTime} busy={saving} onUndo={() => void act(`${base}/runs/${encodeURIComponent(run.id)}/undo`)} />)}</div> : null}
       </section>
 
       {notes.length ? (

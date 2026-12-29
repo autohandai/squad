@@ -8729,7 +8729,7 @@ function App({ initialData }) {
   async function dispatchChannelMemberReply(
     channel,
     agent,
-    { prompt, threadId, parentMessageId, autoMode, selfJudge, targetMemberIds = [], targetLabel = "", hop = 0, relayFrom = null, canvases = [], marker = null, attachments = [], anchors = [], responder = null }
+    { prompt, threadId, parentMessageId, autoMode, selfJudge, targetMemberIds = [], targetLabel = "", hop = 0, relayFrom = null, canvases = [], marker = null, attachments = [], anchors = [], responder = null, personTyped = "", personPasted = [] }
   ) {
     // Workflow steps (#28) tag the reply and every update of it with the run
     // marker so the stream, search and bridge telemetry can group by run.
@@ -8816,6 +8816,10 @@ function App({ initialData }) {
       squadMembers: agents.map(member => channelActionMember(member)),
       agentId: agent.id,
       prompt: canvasAttachment.prompt,
+      // The composer's own words, for dreams (ADR-0368). A relay between
+      // members, a workflow step or an app button carries none.
+      personTyped,
+      personPasted,
       workspace: selectedWorkspace,
       policy: agent.launch?.policy,
       model: agent.launch?.model,
@@ -9099,7 +9103,7 @@ function App({ initialData }) {
     }
   }
 
-  async function sendChannelPrompt(channelId, { prompt, autoMode, selfJudge, resumeGoal = false, canvases = [], attachments = [], anchors = [] } = {}) {
+  async function sendChannelPrompt(channelId, { prompt, autoMode, selfJudge, resumeGoal = false, canvases = [], attachments = [], anchors = [], personTyped = "", personPasted = [] } = {}) {
     const channel = channels.find((item) => item.id === channelId);
     const text = String(prompt || "").trim();
     if (!channel || !text) return;
@@ -9172,6 +9176,8 @@ function App({ initialData }) {
           attachments,
           anchors,
           responder,
+          personTyped,
+          personPasted,
         })
       )
     );
@@ -9196,7 +9202,7 @@ function App({ initialData }) {
 
   // Threaded follow-ups: replies stay grouped under the original thread and
   // reuse the thread's recorded auto-mode/self-judge defaults.
-  async function sendThreadFollowUp(channelId, threadId, prompt, { canvases = [], attachments = [], anchors = [] } = {}) {
+  async function sendThreadFollowUp(channelId, threadId, prompt, { canvases = [], attachments = [], anchors = [], personTyped = "", personPasted = [] } = {}) {
     const channel = channels.find((item) => item.id === channelId);
     const thread = (channelThreads[channelId] || []).find((item) => item.id === threadId);
     const text = String(prompt || "").trim();
@@ -9249,6 +9255,8 @@ function App({ initialData }) {
           canvases,
           attachments,
           anchors,
+          personTyped,
+          personPasted,
         })
       )
     );
@@ -11004,7 +11012,7 @@ function App({ initialData }) {
             ) : routePath === "/messages/new" ? (
               <ConversationComposer key={messageSession} agents={agents} channels={channels.filter(channel => !isGroupChat(channel))} presenceFor={entryFor} onOpenChannel={(channel) => navigate(channelsPath(channel.id))} api={api} avatarStyle={avatarStyle} onOpenListing={openMarketplaceListing} renderAvatar={(agent, className) => <AgentAvatar agent={agent} className={className} />} onStart={startConversation} onCancel={() => navigate(squadDirectoryPath())} />
             ) : routePath === "/memory" ? (
-              <Suspense fallback={<p className="px-8 py-8 text-sm text-muted-foreground">Opening memory…</p>}><MemoryPage api={api} navigate={navigate} onSettings={() => openSettings("memory")} /></Suspense>
+              <Suspense fallback={<p className="px-8 py-8 text-sm text-muted-foreground">Opening memory…</p>}><MemoryPage api={api} navigate={navigate} onSettings={() => openSettings("memory")} avatarStyle={avatarStyle} renderAvatar={renderMemoryAvatar} formatTime={(at) => formatRelativeTime(at, localeResolution.locale)} /></Suspense>
             ) : isSquadDirectory ? (
               <SquadDirectoryPage
                 channelMessages={relayStatus?.connected ? Object.values(messagesByChannel).flat() : EMPTY_LIST}
@@ -12093,6 +12101,8 @@ function ChannelsPage({
   const draftWarning = nobody ? unreachedMentionNote(draftTargets, channel, agents) : "";
 
   const secretCheck = useSecretCheck();
+  // Pasted and quoted words are not the person's own (ADR-0293).
+  const channelPastes = useRef([]);
   function submitDraft(text) {
     if (!channel || attachmentDraft.blocked || commandError || nobody || secretCheck.stops(text)) return false;
     if (commandLine) {
@@ -12106,12 +12116,14 @@ function ChannelsPage({
     const prompt = stripped || attachments.map((item) => item.name).join(", ");
     if (!prompt) return;
     attachmentDraft.clear();
+    const words = { personTyped: stripped, personPasted: channelPastes.current.filter((item) => stripped.includes(item)) };
+    channelPastes.current = [];
     if (replyTo?.threadId) {
-      onFollowUp?.(channel.id, replyTo.threadId, prompt, { canvases, attachments, anchors });
+      onFollowUp?.(channel.id, replyTo.threadId, prompt, { canvases, attachments, anchors, ...words });
       setReplyTo(null);
       return;
     }
-    onDispatch?.(channel.id, { prompt, autoMode: channel.autoModeDefault === true, selfJudge: channel.autoModeDefault === true, canvases, attachments, anchors });
+    onDispatch?.(channel.id, { prompt, autoMode: channel.autoModeDefault === true, selfJudge: channel.autoModeDefault === true, canvases, attachments, anchors, ...words });
   }
   void projectDraft;
 
@@ -12139,6 +12151,7 @@ function ChannelsPage({
   const focusComposerRef = useRef(null);
   const focusComposer = useCallback(() => focusComposerRef.current?.(), []);
   const quoteInChannel = useCallback((quote) => {
+    channelPastes.current = [...channelPastes.current, quote].slice(-20);
     setDraft((current) => `${[current, quote].filter(Boolean).join("\n\n")}\n\n`);
     focusComposerRef.current?.();
   }, []);
@@ -12571,6 +12584,7 @@ function ChannelsPage({
                 busy={goalSetupRunning}
                 disabled={goalSetupRunning || (!members.length && !replyTo && !needsGoal && !channelProjects.length)}
                 onSubmit={submitDraft}
+                onPasteText={(text) => { channelPastes.current = [...channelPastes.current, text].slice(-20); }}
                 onAttach={attachFiles}
                 hasAttachments={Boolean(pendingAttachments.length)}
                 attachmentsPending={attachmentDraft.blocked}
@@ -14788,6 +14802,8 @@ function CanvasWorkspace({ ownerType, ownerId, canvases = [], activeCanvasId = "
 // `follow` makes a bird's face turn toward the pointer and chirp when the
 // pointer lands on it (ADR-0275). Opt-in: the chat header, the sidebar's
 // member tiles and its conversation rows. The tile itself never moves.
+const renderMemoryAvatar = (member, className) => <AgentAvatar agent={member} className={className} />;
+
 function AgentAvatar({ agent, large = false, className, follow = false }) {
   const skin = useContext(SkinContext);
   const avatarStyle = useContext(AvatarStyleContext);
@@ -15669,7 +15685,8 @@ function Conversation({
   async function sendQueuedNow(item) {
     const cancelled = await runQueueAction("cancel", { id: item.id });
     if (!cancelled) return;
-    steerNow({ prompt: item.text, attachments: item.attachments || [], workspace: item.workspace || workspace, policy, model, effort, access });
+    // What was typed into it comes back with it, or sending now would lose it for dreams (ADR-0368).
+    steerNow({ prompt: item.text, personTyped: cancelled.typed || "", personPasted: cancelled.pasted || [], attachments: item.attachments || [], workspace: item.workspace || workspace, policy, model, effort, access });
   }
 
   function sendPendingSteer(agentId = agent.id) {
