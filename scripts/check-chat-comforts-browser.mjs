@@ -65,6 +65,8 @@ try {
   await page.goto(`${bridge.origin}/channels/harbour`); const said = page.locator('[data-channel-message-id="c-1"]'), box = page.getByPlaceholder('Message #harbour'); await said.waitFor();
   const pick = () => said.getByText('The harbour closes at ten.').evaluate(node => { getSelection().selectAllChildren(node); document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
   await pick(); await page.getByRole('button', { name: 'Quote', exact: true }).click(); assert.equal(await box.inputValue(), '> The harbour closes at ten.\n\n');
+  // Quote gives the box the focus a frame later; highlighting before that would lose the highlight.
+  await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
   await pick(); await page.keyboard.press(`${mod}+l`); assert.equal((await box.inputValue()).split('> The harbour').length, 3); await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
   await box.fill('A line.\n'.repeat(12)); const low = (await box.boundingBox()).height; await page.getByRole('button', { name: 'Make the message box taller' }).click(); assert.ok((await box.boundingBox()).height > low + 80); await page.screenshot({ path: `${shots}/channel.png` });
   await box.fill(''); await page.waitForFunction(() => document.querySelector('textarea[placeholder="Message #harbour"]').offsetHeight < 80);
