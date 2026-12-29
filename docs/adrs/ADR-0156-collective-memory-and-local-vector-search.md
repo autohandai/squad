@@ -4,6 +4,8 @@ Date: 2026-10-29
 
 Status: Accepted
 
+Amended by ADR-0368: what a member learnt in a channel is read by that channel's members, and the page changed.
+
 ## Context and evidence
 
 The person searched Settings for Memory and found only Cloud sync. The app had

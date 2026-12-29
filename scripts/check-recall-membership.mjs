@@ -43,7 +43,7 @@ async function teamMessageRun() {
     assertTaskNotDeleted: () => {}, harnessAssignmentFromAgent: () => ({ id: 'autohand' }), ownerTaskId: () => '', isExternalHarness: () => false,
     join: (...parts) => parts.join('/'), runLogsDir: '/fixture', retryLaunch: () => null, runs, runHistory: { persist() {} },
   };
-  const names = ['boundedPasted', 'deliverTeamMessage', 'beginChatRun', 'isPersonTurn', 'channelContextFromPayload', 'normalizeChannelVisibility', 'normalizeChannelMemberIds'];
+  const names = ['boundedPasted', 'deliverTeamMessage', 'beginChatRun', 'isPersonTurn', 'answersTeammate', 'channelContextFromPayload', 'normalizeChannelVisibility', 'normalizeChannelMemberIds'];
   const api = new Function(...Object.keys(stand), `${names.map(take).join('\n')}\nreturn { deliverTeamMessage, beginChatRun };`)(...Object.values(stand));
   await api.deliverTeamMessage({ from: { id: 'noah', name: 'Noah' }, to: { id: 'eva', name: 'Eva' }, message: 'TEXT_team', depth: 1, deliveryId: 'delivery-1', channel: { channelId: 'private', threadId: 't1', parentMessageId: 'm1' } });
   const run = api.beginChatRun(payload, 'team', Date.parse(at));

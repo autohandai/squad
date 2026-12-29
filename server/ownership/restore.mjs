@@ -15,7 +15,7 @@ import { normalizeResponder } from '../../src/lib/channel-responders.js';
 import { conversationLifecycle, isGroupChat } from '../../src/lib/group-chats.js';
 import { MAX_INSTRUCTIONS, MAX_TITLE, MAX_RUNS_KEPT, normalizeRun } from '../routines/store.mjs';
 import { strictScheduleInput, validateSchedule } from '../routines/schedule.mjs';
-import { TEAM_MEMORY_LIMIT } from '../team/store.mjs';
+import { TEAM_MEMORY_LIMIT, memoryOrigin } from '../team/store.mjs';
 import { syncMetadataDirectory } from './metadata.mjs';
 
 const NS = 'ai.autohand.squad';
@@ -25,12 +25,12 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 const fresh = prefix => `${prefix}-${randomUUID()}`;
 const fail = message => Object.assign(Error(message), { status:400, code:'restore_incompatible' });
 const contentFields = ['name','formerNames','role','employeeType','avatar','avatarVersion','description','instructions','brainCard','memory','profileFiles','createdAt','updatedAt'];
-const curationFields = ['title','kind','tags','groupId','pinned','sharedWith'];
+const curationFields = ['title','kind','tags','groupId','pinned','sharedWith','channels','keepPrivate'];
 const pick = (value, fields) => Object.fromEntries(fields.filter(key => Object.hasOwn(obj(value),key)).map(key => [key,value[key]]));
 function curation(value) {
   const result=pick(value,curationFields);
   for(const key of ['title','kind','groupId'])if(result[key]!==undefined&&typeof result[key]!=='string')throw fail('A memory label has an incompatible type. Its original source is unchanged.');
-  for(const key of ['tags','sharedWith'])if(result[key]!==undefined&&(!Array.isArray(result[key])||result[key].some(item=>typeof item!=='string')))throw fail('A memory tag or sharing list has an incompatible type.');
+  for(const key of ['tags','sharedWith','channels'])if(result[key]!==undefined&&(!Array.isArray(result[key])||result[key].some(item=>typeof item!=='string')))throw fail('A memory tag or sharing list has an incompatible type.');
   if(result.pinned!==undefined&&typeof result.pinned!=='boolean')throw fail('A memory pin has an incompatible type.');
   return result;
 }
@@ -169,7 +169,9 @@ export function planRestore(input, { owner, staged }) {
   function savedMemory(record,memberId='') {
     const id=fresh('memory');
     return {...pick(record,['text','createdAt','updatedAt','at','authorName','source']),...(memberId&&record.dream===true?{dream:true}:{}),...(memberId&&record.editedBy?.via==='dream'?{editedBy:{memberId:mapped(memberIds,record.editedBy.memberId)||memberId,name:String(record.editedBy.name||'').slice(0,80),via:'dream',at:String(record.editedBy.at||'')}}:{}),id,scope:memberId?'member':'team',memberId,
-      authorId:mapped(memberIds,record.authorId),workspace:''};
+      authorId:mapped(memberIds,record.authorId),workspace:'',
+      // Where it was learnt, only when that channel came too: its members read it (ADR-0368).
+      ...(mapped(channelIds,record.origin?.channelId)?{origin:memoryOrigin({channelId:mapped(channelIds,record.origin.channelId),channelName:record.origin.channelName})}:{})};
   }
   const memoryIds=new Map();
   const unboundSharedMemories=list(shared.memories).filter(record=>record.scope!=='team'||Boolean(record.workspace));
@@ -243,7 +245,7 @@ export function planRestore(input, { owner, staged }) {
     agents.push({source,id,profile,extension,artifactIds,profileMemoryIds,reconstructedMemories});
     access[id]={agent:profile,profile:'',mode:'ask',workspaceModes:{},removed:false,updatedAt:now};
     availability[id]={memberId:id,onBreak:true,breakStartedAt:now,endedAt:null};
-    const dreams=restoredDreams(extension.dreams,{keepsSquadDefault:typeof shared.library?.settings?.shareDreams==='boolean'});
+    const dreams=restoredDreams(extension.dreams,{keepsSquadDefault:typeof shared.library?.settings?.shareDreams==='boolean',channelFor:value=>mapped(channelIds,value)});
     if(dreams)json(join(staged.dataRoot,'memory','dreams',`${id}.json`),dreams);
     json(join(home,'profile.json'),profile,8*1024*1024,true);
     portable.agents[id]={sourceId:source.id,extensions:source.extensions,profile:source.profile,skills:source.skills,routines:source.routines,memories:source.memories,memorySources:list(extension.memorySources),unboundMemories:source.memories.filter(record=>record.scope==='project'||Boolean(record.workspace)||!['team','member','profile','cli','artifact'].includes(record.sourceType||'')),files:[]};
@@ -267,7 +269,7 @@ export function planRestore(input, { owner, staged }) {
   if(unboundSharedMemories.length)portable.sharedData.unboundMemories=[...list(portable.sharedData.unboundMemories),...unboundSharedMemories];
   portable.sourceLibrary=shared.library||{};
   for(const meta of Object.values(obj(portable.sourceLibrary.metadata)))curation(meta);
-  if(team.length>TEAM_MEMORY_LIMIT)throw fail('The imported team memory exceeds this Squad version’s 200-entry shared store limit. No memory was discarded.');
+  if(team.length>TEAM_MEMORY_LIMIT)throw fail(`The imported team memory exceeds this Squad version’s ${TEAM_MEMORY_LIMIT}-entry shared store limit. No memory was discarded.`);
   json(join(staged.dataRoot,'channels.json'),{version:1,revision:1,channels:restoredChannels,threads:restoredThreads,messages:restoredMessages,agentChannelAccess:access,agentChannelActions:[],deletedChannelIds:[],updatedAt:now},MAX_FILE_BYTES,true);
   json(join(staged.dataRoot,'routines.json'),{version:1,routines,proposals:[],updatedAt:now});
   json(join(staged.dataRoot,'member-threads.json'),{version:1,threads:memberThreads,deleted:[]});
@@ -275,7 +277,7 @@ export function planRestore(input, { owner, staged }) {
   json(join(staged.dataRoot,'member-availability.json'),{version:1,members:availability});
   json(join(staged.dataRoot,'artifacts','library.json'),{version:1,records:artifacts});
   json(join(staged.dataRoot,'restore-source.json'),portable);
-  return {document,owner,staged,writes,agents,team,artifacts,memoryIds,memberIds,portable,warnings:warn};
+  return {document,owner,staged,writes,agents,team,artifacts,memoryIds,memberIds,channelIds,portable,warnings:warn};
 }
 
 /** Called only on an unpublished, empty dataset after all writers drained.
@@ -344,7 +346,7 @@ export async function materializeRestore(plan, { serviceRoot, assertCurrent }) {
   for(const {library:source,ids} of sourceLibraries) {
     for(const [oldId,value] of Object.entries(obj(source.metadata))) {
       const id=ids.get(oldId);if(!id||!knownRecords.has(id))continue;
-      metadata[id]={...curation(value),groupId:mapped(groupIds,value.groupId),sharedWith:list(value.sharedWith).map(member=>mapped(plan.memberIds,member)).filter(Boolean)};
+      metadata[id]={...curation(value),groupId:mapped(groupIds,value.groupId),sharedWith:list(value.sharedWith).map(member=>mapped(plan.memberIds,member)).filter(Boolean),channels:list(value.channels).map(channel=>mapped(plan.channelIds,channel)).filter(Boolean)};
     }
     for(const link of list(source.links)) {
       if(link.derived===true||!['references','supports','contradicts'].includes(link.relation))continue;
@@ -354,7 +356,7 @@ export async function materializeRestore(plan, { serviceRoot, assertCurrent }) {
     }
   }
   // Sharing that was off must not come back on by default (ADR-0293).
-  const dreamDefaults={...(library.settings?.dreaming?{dreaming:normalizeDreamSettings(library.settings.dreaming)}:{}),...('shareDreams' in obj(library.settings)?{shareDreams:library.settings.shareDreams===true}:{})};
+  const dreamDefaults={...(library.settings?.dreaming?{dreaming:normalizeDreamSettings(library.settings.dreaming)}:{}),...('shareDreams' in obj(library.settings)?{shareDreams:library.settings.shareDreams===true}:{}),...('shareWork' in obj(library.settings)?{shareWork:library.settings.shareWork===true}:{})};
   const settings={...dreamDefaults,...pick(library.settings,['team','members','profiles','cli']),folders:[],colors:Object.fromEntries(Object.entries(obj(library.settings?.colors)).filter(([id])=>plan.memberIds.has(id)).map(([id,color])=>[plan.memberIds.get(id),color]))};
   await write(join(staged.dataRoot,'team.json'),Buffer.from(`${JSON.stringify({version:1,memory:plan.team,deliveries:[]})}\n`));
   await write(join(staged.dataRoot,'memory','library.json'),Buffer.from(`${JSON.stringify({version:1,settings,groups:[...groups.values()],metadata,links})}\n`));

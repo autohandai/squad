@@ -611,7 +611,7 @@ try {
   const saved = new Map(); let sent;
   const stand = { agentTelemetry: { start() {} }, attachmentReferences: (await import('../src/lib/attachments.js')).attachmentReferences, assertTaskNotDeleted() {}, ownerTaskId: () => '', harnessAssignmentFromAgent: () => ({ id: 'claude' }), isExternalHarness: () => true, runLogsDir: '/fixture', join, retryLaunch: () => null, runs: saved, runHistory: { persist() {} }, OWNER_TURN, typedByOwner: ownerTurn.typedByOwner,
     readChannelsState: async () => ({ agentChannelAccess: { eva: { agent: { id: 'eva', name: 'Eva', workspace: '/fixture' } } } }), memberAvailability: { assertCanWork: async () => {} }, normalizeAgentProjects: () => [], mutateChannelsState: async () => {}, teamMessagePrompt, emitBridgeEvent() {}, chatOnce: async payload => { sent = payload; return { reply: 'ok' }; } };
-  const api = new Function(...Object.keys(stand), `${['beginChatRun', 'boundedPasted', 'isPersonTurn', 'channelContextFromPayload', 'normalizeChannelVisibility', 'normalizeChannelMemberIds', 'deliverTeamMessage'].map(take).join('\n')}\nreturn { beginChatRun, deliverTeamMessage, isPersonTurn };`)(...Object.values(stand));
+  const api = new Function(...Object.keys(stand), `${['beginChatRun', 'boundedPasted', 'isPersonTurn', 'answersTeammate', 'channelContextFromPayload', 'normalizeChannelVisibility', 'normalizeChannelMemberIds', 'deliverTeamMessage'].map(take).join('\n')}\nreturn { beginChatRun, deliverTeamMessage, isPersonTurn };`)(...Object.values(stand));
   let n = 0;
   const record = payload => ({ ...api.beginChatRun(payload, `run-${n += 1}`, Date.parse('2026-12-02T00:00:00Z') + n * MIN), status: 'completed', finishedAt: '2026-12-02T01:00:00Z' });
   const dir = await mkdtemp(join(tmpdir(), 'squad-dream-origin-'));
@@ -629,6 +629,8 @@ try {
     ok((await reads(record(fromApp(typed)))).includes('Deploys need two reviewers.'), 'a message typed in the app is read');
     ok(!(await reads(record(fromApp(typed)))).includes('SECRETWORD'), 'without the briefing the app added to it');
 
+    ok((await reads(record(fromApp({ ...typed, channel: { id: 'g' } })))).includes('Deploys need two reviewers.'), 'a message the owner posted to a group is read (ADR-0368)');
+    eq(fromApp({ ...typed, channel: { id: 'g' } })[OWNER_TURN], undefined, 'and is not an owner’s one-to-one turn');
     // Every wrong source. WORD is another member's, or nobody's, and must never reach a dream.
     await api.deliverTeamMessage({ from: { id: 'noah', name: 'Noah', role: 'Dev' }, to: { id: 'eva', name: 'Eva' }, message: 'WORD the clinic called.', depth: 1, deliveryId: 'td_1' });
     eq((await reads(record(sent))), '', 'a teammate’s message');
@@ -641,7 +643,7 @@ try {
     eq(await reads(record(await queued({ text: 'WORD', personPrompt: 'WORD', personTyped: 'WORD', typed: 'WORD', person: true }))), '', 'a queue item that claims to be typed');
     for (const [name, payload] of [['a script or MCP client that claims to be typed', markOwnerTurn({ ...typed, personTyped: 'WORD', typed: 'WORD' }, { req: { headers: {} }, person: true })],
       ['Telegram', { agentId: 'eva', requestId: 'remote-1', prompt: 'WORD', source: 'telegram' }],
-      ['a group chat', fromApp({ ...typed, personTyped: 'WORD', channel: { id: 'g' } })], ['a handoff', fromApp({ ...typed, personTyped: 'WORD', collaboration: { role: 'receiver' } })], ['an automation', fromApp({ ...typed, personTyped: 'WORD', requestId: 'routine-1' })],
+      ['a relay between two members in a group', fromApp({ ...typed, personTyped: '', prompt: 'WORD', channel: { id: 'g' } })], ['a script posting to a group', markOwnerTurn({ ...typed, personTyped: 'WORD', channel: { id: 'g' } }, { req: { headers: {} }, person: false })], ['an automation in a group', fromApp({ ...typed, personTyped: 'WORD', requestId: 'routine-2', channel: { id: 'g' } })], ['a handoff', fromApp({ ...typed, personTyped: 'WORD', collaboration: { role: 'receiver' } })], ['an automation', fromApp({ ...typed, personTyped: 'WORD', requestId: 'routine-1' })],
       ['a prompt the app sent that nobody typed: a recipe, an Ask button', fromApp({ agentId: 'eva', requestId: 'chat-2', prompt: 'WORD', personPrompt: 'WORD' })]]) eq(await reads(record(payload)), '', name);
 
     // The app's own follow-up queue, through the real route, store and

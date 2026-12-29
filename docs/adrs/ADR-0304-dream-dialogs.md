@@ -3,6 +3,8 @@
 Status: Accepted
 Date: 2026-12-01
 
+Amended by ADR-0368: a dream line from a channel is already shared with its members.
+
 ## Context
 
 The owner asked on 1 December that members "can have their own dialog

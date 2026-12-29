@@ -797,6 +797,8 @@ const memoryLibrary = createMemoryService({
   artifacts: () => artifacts.memoryRecords(),
   notes: () => dreams.noteRecords(),
   sharesDreams: (memberId) => dreams.shares(memberId),
+  // Who is in each channel and group now: what is learnt there is theirs (ADR-0368).
+  channels: async () => (await readChannelsState())?.channels || [],
   // A member that runs on another computer uses that computer's library.
   localMember: async (memberId) => !(await resolveRemote({ squadStateDir }, memberId)),
 });
@@ -805,6 +807,7 @@ const memoryLibrary = createMemoryService({
 const dreams = createDreams({
   stateDir: squadStateDir, library: memoryLibrary, teamStore: team.store, runs: () => runs.values(),
   member: async (memberId) => { const access = await agentChannelActions.memberAccess(memberId).catch(() => null); return access?.agent && !access.removed ? { ...access.agent, id: memberId } : null; },
+  members: () => dreamMembers(),
   review: (input) => dreamReview(input),
   emit: (type, data) => {
     emitBridgeEvent(type, data);
@@ -8661,7 +8664,7 @@ function beginChatRun(payload, workId, startedAt) {
     // says the turn was a direct message, and `personPrompt` is what the
     // person typed, without the briefing the first message carries.
     requestId: String(payload.requestId || ""),
-    person: isPersonTurn(payload),
+    person: isPersonTurn(payload) && !answersTeammate(payload),
     personPrompt: String(payload.personPrompt || "").slice(0, 20000),
     // What the owner typed, kept only when the turn itself came from the app: what a dream may read.
     typed: typedByOwner(payload),
@@ -9055,7 +9058,7 @@ async function executeChatTurnInner(payload, options = {}) {
     if (memberId && payload?.dryRun !== true) void memberFiles.recordTurn({ memberId, roots: memberFileRoots(payload), since }).catch(error => logEvent(SEVERITY.WARN, `member files not recorded: ${error.message}`, { "event.name": "member.files.warn" }));
     // After every turn or once memory is nearly full, per the member's Dreaming setting (ADR-0293);
     // a moment later, so the finished turn no longer reads as work in progress.
-    if (memberId && payload?.dryRun !== true && isPersonTurn(payload) && privateOwnerContext.canWrite && backgroundWorkAllowed("dreaming")) setTimeout(() => void dreamScheduler.noteTurn(memberId).catch(() => {}), 2000).unref?.();
+    if (memberId && payload?.dryRun !== true && (isPersonTurn(payload) || typedByOwner(payload)) && privateOwnerContext.canWrite && backgroundWorkAllowed("dreaming")) setTimeout(() => void dreamScheduler.noteTurn(memberId).catch(() => {}), 2000).unref?.();
   }
 }
 

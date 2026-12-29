@@ -10,7 +10,8 @@ import { join, resolve } from "node:path";
 import { looksLikeCredential } from "../../src/lib/secret-scan.js";
 import { readPersistentJson, writePersistentJson } from "../persistent-json.mjs";
 
-export const TEAM_MEMORY_LIMIT = 200;
+// The whole squad shares it: at 200, twenty members had nine lines each (ADR-0368).
+export const TEAM_MEMORY_LIMIT = 1000;
 export const TEAM_MEMORY_TEXT_LIMIT = 500;
 export const TEAM_DELIVERY_LIMIT = 200;
 export const MEMORY_SCOPES = Object.freeze(["team", "member", "project"]);
@@ -35,6 +36,14 @@ export function cleanMemoryText(value) {
   if (text.length > TEAM_MEMORY_TEXT_LIMIT) throw new Error(`keep a memory under ${TEAM_MEMORY_TEXT_LIMIT} characters; save the gist`);
   if (looksSecret(text)) throw new Error("that looks like a password or key; secrets belong in the vault, never in memory");
   return text;
+}
+
+/** Where a memory was learnt: a channel or group thread, and nothing else (ADR-0368). */
+export function memoryOrigin(value) {
+  const clean = (text, max = 200) => String(text || "").replace(/\s+/g, " ").trim().slice(0, max);
+  const channelId = clean(value?.channelId);
+  if (!channelId) return null;
+  return { channelId, ...(clean(value.threadId) ? { threadId: clean(value.threadId) } : {}), ...(clean(value.channelName, 80) ? { channelName: clean(value.channelName, 80) } : {}) };
 }
 
 /**
@@ -72,18 +81,23 @@ export function createTeamStore({ stateDir }) {
     return next;
   }
 
-  async function remember({ text, scope = "team", memberId = "", workspace = "", authorId = "", authorName = "", source = "member", dream = false }) {
+  async function remember({ text, scope = "team", memberId = "", workspace = "", authorId = "", authorName = "", source = "member", dream = false, origin = null }) {
     const clean = cleanMemoryText(text);
     if (!MEMORY_SCOPES.includes(scope)) throw new Error("Memory scope must be team, member or project.");
     const kind = scope;
     if (kind === "member" && !memberId) throw new Error("a personal memory needs its member");
     if (kind === "project" && !workspace) throw new Error("a project memory needs the current workspace");
     const folder = kind === "project" ? resolve(workspace) : "";
+    const learntIn = memoryOrigin(origin);
     return mutate((state) => {
       const key = memoryKey(clean);
       const same = state.memory.find((entry) => entry.scope === kind && (kind !== "member" || entry.memberId === memberId) && (kind !== "project" || entry.workspace === folder) && memoryKey(entry.text) === key);
-      if (same) return { ...same, duplicate: true };
-      const entry = { id: `tm_${randomUUID()}`, scope: kind, memberId: kind === "member" ? memberId : "", ...(folder ? { workspace: folder } : {}), text: clean, authorId, authorName, source, ...(dream && kind === "member" ? { dream: true } : {}), createdAt: at() };
+      if (same) {
+        // Said again in a channel: now it was learnt there too.
+        if (learntIn && !same.origin && kind === "member") same.origin = learntIn;
+        return { ...same, duplicate: true };
+      }
+      const entry = { id: `tm_${randomUUID()}`, scope: kind, memberId: kind === "member" ? memberId : "", ...(folder ? { workspace: folder } : {}), text: clean, authorId, authorName, source, ...(dream && kind === "member" ? { dream: true } : {}), ...(learntIn ? { origin: learntIn } : {}), createdAt: at() };
       state.memory.push(entry);
       return entry;
     });
@@ -120,6 +134,23 @@ export function createTeamStore({ stateDir }) {
       // an absent file must never be mistaken for a cloud delete.
       state.memoryTombstones = [...(state.memoryTombstones || []).filter(item => item.id !== id), { id, deletedAt: at() }];
       return entry;
+    });
+  }
+
+  /**
+   * Puts back an entry that was just forgotten, under a new id: the old one
+   * has a tombstone that cloud sync may already have carried away.
+   */
+  async function restore(entry) {
+    const { id: _id, duplicate: _duplicate, ...kept } = entry || {};
+    cleanMemoryText(kept.text);
+    if (!MEMORY_SCOPES.includes(kept.scope)) throw new Error("This memory cannot be put back.");
+    return mutate((state) => {
+      const same = state.memory.find((item) => item.scope === kept.scope && item.memberId === kept.memberId && item.workspace === kept.workspace && memoryKey(item.text) === memoryKey(kept.text));
+      if (same) return { ...same, duplicate: true };
+      const again = { ...kept, id: `tm_${randomUUID()}` };
+      state.memory.push(again);
+      return { ...again };
     });
   }
 
@@ -179,5 +210,5 @@ export function createTeamStore({ stateDir }) {
     });
   }
 
-  return { file, read, mutate, remember, updateMemory, forget, memoryFor, addDelivery, updateDelivery, takeReplies, recover };
+  return { file, read, mutate, remember, updateMemory, forget, restore, memoryFor, addDelivery, updateDelivery, takeReplies, recover };
 }

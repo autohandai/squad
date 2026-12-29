@@ -17,6 +17,12 @@ function record(input) {
   if (!text || looksSecret(text)) return null;
   return { kind: 'memory', tags: [], createdAt: '', updatedAt: '', ...input, text, title: input.title || titleFor(text) };
 }
+// What Squad writes into a new member's memory itself. It is not something a
+// member learnt: on the owner's squad these were half of the library (ADR-0368).
+const SEEDED = [/^Created from Autohand Squad\.?$/i, /^(?:Autohand )?Skills? source: \S+$/i, /^Durable context for this squad member:$/i];
+export const isSeededMemory = item => ['profile', 'member'].includes(item?.sourceType)
+  && String(item.text || '').split('\n').map(line => line.replace(/^[-*]\s*/, '').trim()).filter(Boolean).every(line => SEEDED.some(shape => shape.test(line)));
+
 export const teamMemoryRecord = entry => record({ ...entry, ownerId: entry.memberId || entry.authorId || '', sourceType: 'team', sourceKey: 'team', sourceLabel: `${entry.source === 'person' ? 'Saved by you' : entry.source === 'app' ? 'Saved by a connected app' : 'Squad MCP'}${entry.editedBy?.via === 'dream' ? ', edited by a dream' : ''}`, sourceRef: entry.id, workspace: entry.workspace || '' });
 
 export function markdownMemories(content, source) {

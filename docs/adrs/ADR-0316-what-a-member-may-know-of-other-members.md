@@ -5,6 +5,8 @@ Status: Accepted (owner decision); not landed
 Supersedes: ADR-0115's "a member is told what other members were asked" and
 "nothing is hidden between members of one squad"
 
+Amended by ADR-0368: a memory saved in a channel or group is shared with its members by default. One-to-one chats stay private.
+
 ## Context and evidence
 
 Recall (ADR-0115) told every member, at the start of a direct message, what

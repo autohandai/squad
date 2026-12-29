@@ -15,18 +15,31 @@ list to the section for that version.
 - **New members ask to be set up.** Open one and it asks for the tools, folder and app its job needs. Answer with a button and it gets going.
 - **Connect apps and allow folders from your iPhone.** When a member needs one, a card in the chat asks. Allow a folder with a tap, or start connecting an app and finish signing in on this computer.
 - **Quote and ⌘L in channels.** Highlight part of a message to ask about it, and jump to the message box from anywhere.
+- **Members share what they learn together.** What one learns in a channel or group, the others there can use. One-to-one chats stay private.
 - **What's new, after each update.** Squad now shows you this once when it has a new version.
 
 ### Added
 
+- **Members share what they learn together.** A memory saved in a channel or group can be read by its other members, with the author's name. Leaving the channel ends that. Keep one private, or switch it off in Settings › Memory.
+- Memory has a **Dreaming** tab: which messages wait to be read, when, why nothing happens, and what each dream changed. **Tidy now** runs one and **Undo** takes one back.
+- Each memory says who can read it and where it was learnt. Share it with a whole channel in one step.
+- Squad suggests older private memories that look like a channel's work. You decide whether to share them.
+- The memory graph shows members' faces, a colour for each, and lines between those who share. Group it by channel.
+- In the memory list: sort, filter by channel, source and reader, act on several at once, combine copies, and undo Forget. Press / to search.
 - After an update, Squad shows what's new in that version, once. **See every change** opens the full list.
 - Connect an app or allow a folder from a chat on your iPhone. Needs the matching Squad for iPhone.
 
 - **New members ask to be set up.** The first time you open a member, it tells you what it can't do yet and asks: how it should work, which folder, and the app its job needs. You answer with a button, it says what it found, and offers something to start with.
 - Quote part of a message, jump to the message box with ⌘L (Ctrl L) and make the box taller in channels too.
 
+### Changed
+
+- Squad keeps up to 1,000 saved memories, up from 200.
+- Text Squad writes into every new member no longer counts as a memory.
+
 ### Fixed
 
+- Dreaming almost never had anything to read. It now reads what you write in channels and groups, and messages you send from the queue with Send now.
 - Members made by Chief of Staff, a leader or a connected app before 0.1.28 could have almost all their tools off without saying so. They now ask, in a new chat or above the message box.
 - The card for a proposed team said its members ask before writing. They act on their own unless you change it, and the card now says so.
 

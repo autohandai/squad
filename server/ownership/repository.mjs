@@ -222,7 +222,7 @@ export class OwnedAgentRepository {
       });
       const memories = memoryRecords.map(record=> {
         const {sourcePath,sessionId,...content}=record,curation=object(metadata[record.id]);
-        return {...content,...Object.fromEntries(['title','kind','tags','groupId','pinned','sharedWith'].filter(key=>Object.hasOwn(curation,key)).map(key=>[key,curation[key]]))};
+        return {...content,...Object.fromEntries(['title','kind','tags','groupId','pinned','sharedWith','channels','keepPrivate'].filter(key=>Object.hasOwn(curation,key)).map(key=>[key,curation[key]]))};
       });
       const skills = list(profile.skills).map(skill => typeof skill === 'string' ? { id: skill } : object(skill));
       const retained=object(restoredSource.agents?.[id]);

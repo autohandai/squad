@@ -16,7 +16,7 @@ import { normalizeEmailPolicy, normalizeUrgency } from "../../src/lib/email-poli
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { cleanMemoryText, createTeamStore } from "./store.mjs";
+import { cleanMemoryText, createTeamStore, memoryKey } from "./store.mjs";
 import { validateArgs } from "../control-plane/control-plane.mjs";
 import { PROFILE_LIMITS } from "../../src/lib/member-shaping.js";
 import { BIRDS, searchBirds } from "../../src/lib/bird-cast.js";
@@ -84,12 +84,12 @@ const TOOLS = [
   },
   {
     name: "squad_remember",
-    description: "Save something to remember, immediately and without asking. Use it whenever the person says 'remember', 'keep in mind', 'note that', 'from now on', or tells you a durable fact or preference. scope 'team' (default) is shared with every teammate on every engine; 'me' is yours only. Never save secrets, passwords or keys.",
+    description: "Save something to remember, immediately and without asking. Use it whenever the person says 'remember', 'keep in mind', 'note that', 'from now on', or tells you a durable fact or preference. scope 'team' (default) is shared with every teammate on every engine; 'me' is yours, and when you save it while working in a channel or group its other members can read it too; 'private' is yours alone, wherever you are. Never save secrets, passwords or keys.",
     inputSchema: {
       type: "object",
       properties: {
         text: { type: "string", description: "One self-contained sentence, written so a teammate who was not here understands it. Include who it is about." },
-        scope: { type: "string", enum: ["team", "me", "project"], description: "team (shared, default), me (only you), or project (members working in this turn's folder)." },
+        scope: { type: "string", enum: ["team", "me", "private", "project"], description: "team (shared, default), me (you, and the others in the channel or group you are working in), private (only you), or project (members working in this turn's folder)." },
       },
       required: ["text"],
       additionalProperties: false,
@@ -392,7 +392,7 @@ function memoryToolRecords(records, maxBytes = 14_000) {
   const memories = [];
   let bytes = 0;
   for (const entry of records) {
-    const item = { id: entry.id, title: entry.title, scope: entry.scope === "member" ? "me" : entry.scope, ownerId: entry.ownerId, kind: entry.kind, text: clip(entry.text, 500), excerpt: entry.text.length > 500, savedBy: entry.authorName || "", source: entry.sourceLabel || "", at: entry.updatedAt || entry.createdAt, ...(entry.groupId ? { groupId: entry.groupId } : {}), tags: (entry.tags || []).slice(0, 8) };
+    const item = { id: entry.id, title: entry.title, scope: entry.scope === "member" ? "me" : entry.scope, ownerId: entry.ownerId, kind: entry.kind, text: clip(entry.text, 500), excerpt: entry.text.length > 500, savedBy: entry.authorName || "", source: entry.sourceLabel || "", ...(entry.learntIn || entry.origin ? { learntIn: entry.learntIn?.name || entry.origin.channelName || "" } : {}), at: entry.updatedAt || entry.createdAt, ...(entry.groupId ? { groupId: entry.groupId } : {}), tags: (entry.tags || []).slice(0, 8) };
     const size = Buffer.byteLength(JSON.stringify(item), 'utf8');
     if (bytes + size > maxBytes) break;
     bytes += size; memories.push(item);
@@ -440,7 +440,7 @@ export function teamMessagePrompt(from, message) {
 }
 
 /** The lines a member reads about its team every turn. */
-export function teamInstructions({ memory = [], memberId = "", depth = 0 } = {}) {
+export function teamInstructions({ memory = [], memberId = "", depth = 0, work = null } = {}) {
   const team = memory.filter((entry) => entry.scope === "team");
   const own = memory.filter((entry) => entry.scope === "member" && entry.memberId === memberId);
   const project = memory.filter((entry) => entry.scope === "project");
@@ -453,7 +453,7 @@ export function teamInstructions({ memory = [], memberId = "", depth = 0 } = {})
     "- squad_avatars lists the birds Squad draws; squad_set_avatar changes your own avatar to one when the person asks. Confirm only after its receipt.",
     "- squad_models reads connected engines and their supported model IDs. squad_set_fallbacks updates your ordered fallbacks only when the person enabled Let this member manage fallbacks; never claim the list changed without its saved receipt.",
     "- squad_channels and squad_channel_messages read your channels; squad_post_channel publishes a message there; squad_create_channel uses your existing creation permission.",
-    "- squad_update_memory corrects a saved entry; squad_forget removes one. Project memories stay with this turn's workspace; personal memories stay with you.",
+    "- squad_update_memory corrects a saved entry; squad_forget removes one. Project memories stay with this turn's workspace. A personal memory you save in a channel or group is also read by its other members, with your name; scope private keeps it to you.",
     "- squad_search_memory finds older collected memories across saved profiles and your CLI memory using local text similarity. squad_read_memory inspects a source; squad_memory_graph shows saved links. Private and project access is enforced by Squad, never by tool arguments. Similarity is a suggestion, not evidence. Share, relate and organize what you own with squad_share_memory, squad_relate_memories and squad_organize_memory.",
     "- squad_assign_task assigns work to another saved member and queues it behind their current work. Use stable request_id values, report the returned state accurately, and do not assign acknowledgements back to your sender.",
     "- squad_work_plan reads your commitments and ids; squad_task adds, updates or completes your own tasks, with the same receipts as the Tasks view.",
@@ -481,6 +481,14 @@ export function teamInstructions({ memory = [], memberId = "", depth = 0 } = {})
   if (team.length) sections.push(["Team memory (shared by every member):", ...older(team.length, 60), ...team.slice(-60).map((entry) => `- ${entry.text}${entry.authorName ? ` (saved by ${entry.authorName})` : ""}`)].join("\n"));
   if (own.length) sections.push(["Your own memory:", ...older(own.length, 40), ...own.slice(-40).map((entry) => `- ${entry.text}`)].join("\n"));
   if (project.length) sections.push(["Memory for the current project:", ...older(project.length, 40), ...project.slice(-40).map(entry => `- ${entry.text}`)].join("\n"));
+  // What the others in this channel or group learnt in it, and lines shared
+  // with this member by name (ADR-0368). Not a repeat of what it already has.
+  const known = new Set(memory.map((entry) => memoryKey(entry.text)));
+  const fresh = (lines) => (lines || []).filter((line) => { const key = memoryKey(line.text); if (known.has(key)) return false; known.add(key); return true; });
+  const said = (line) => `- ${clip(line.text, 500)} (${line.from || "a teammate"})`;
+  const here = fresh(work?.channel), shared = fresh(work?.shared);
+  if (here.length) sections.push([`What the others in ${work.channelName || "this channel"} learnt here:`, ...older(here.length, 40), ...here.slice(-40).map(said)].join("\n"));
+  if (shared.length) sections.push(["Shared with you by teammates:", ...older(shared.length, 20), ...shared.slice(-20).map(said)].join("\n"));
   return sections.join("\n\n");
 }
 
@@ -498,6 +506,9 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
   const PLAN_EDITS_PER_TURN = 8;
   const live = new Map();
   const deliveriesByMember = new Map();
+
+  /** Who a memory tool acts as: the turn's own member, folder and channel, never what a tool argument says. */
+  const actorOf = session => ({ memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true, channel: session.channel || null });
 
   function publicSession(session) {
     return { id: session.id, memberId: session.memberId, runId: session.runId };
@@ -533,6 +544,8 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
       session.maxWaitSeconds = Math.max(0, Math.min(TEAM_TRANSPORT_WAIT_SECONDS, Number(maxWaitSeconds) || 0));
     }
     const memory = await store.memoryFor(owner, prepareOnly ? workspace : session.workspace);
+    // A shared line that cannot be read never holds up the turn.
+    const work = await Promise.resolve(memoryLibrary?.()?.workLines?.({ memberId: owner, channelId: prepareOnly ? "" : session.channel?.channelId || "" })).catch(() => null);
     const mcpServer = {
       name: TEAM_MCP_SERVER_NAME,
       transport: "stdio",
@@ -542,7 +555,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
       autoConnect: true,
       env: { AUTOHAND_SQUAD_TEAM_URL: `${new URL("/api/team/mcp", bridgeUrl)}`, AUTOHAND_SQUAD_TEAM_TOKEN: session.token },
     };
-    return { ...publicSession(session), mcpServer, instructions: teamInstructions({ memory, memberId: owner, depth: session.depth }) };
+    return { ...publicSession(session), mcpServer, instructions: teamInstructions({ memory, memberId: owner, depth: session.depth, work }) };
   }
 
   /** Receipts the turn's tools produced, for the reply's channelActions. */
@@ -762,16 +775,19 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         }
         case "squad_remember": {
           const { self } = await teammates(session.memberId);
-          const scope = args.scope === "me" ? "member" : args.scope === "project" ? "project" : "team";
-          const entry = await store.remember({ text: args.text, scope, memberId: session.memberId, workspace: session.workspace, authorId: self.id, authorName: self.name });
+          const scope = args.scope === "me" || args.scope === "private" ? "member" : args.scope === "project" ? "project" : "team";
+          const library = memoryLibrary?.();
+          const entry = library
+            ? await library.remember({ text: args.text, scope: args.scope === "me" || args.scope === "private" || args.scope === "project" ? args.scope : "team" }, actorOf(session))
+            : await store.remember({ text: args.text, scope, memberId: session.memberId, workspace: session.workspace, authorId: self.id, authorName: self.name });
           emit("team.memory.changed", { memberId: session.memberId, id: entry.id });
           addReceipt(session, { id: `team-memory-${entry.id}`, type: "team_memory", actorId: self.id, status: "applied", memoryId: entry.id, scope, message: entry.duplicate ? "" : `Remembered${scope === "team" ? " for the team" : ""}: ${entry.text}` });
-          return text({ saved: !entry.duplicate, alreadyKnown: Boolean(entry.duplicate), id: entry.id, scope: scope === "member" ? "me" : scope, text: entry.text });
+          return text({ saved: !entry.duplicate, alreadyKnown: Boolean(entry.duplicate), id: entry.id, scope: scope === "member" ? "me" : scope, text: entry.text, ...(scope === "member" && entry.origin && args.scope === "me" ? { readBy: `the other members of ${entry.origin.channelName || "this channel"}` } : {}) });
         }
         case "squad_recall": {
           const library = memoryLibrary?.();
           if (library) {
-            const result = await library.list({ actor: { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true }, query: args.query, limit: 60 });
+            const result = await library.list({ actor: actorOf(session), query: args.query, limit: 60 });
             const memories = memoryToolRecords(result.records);
             return text({ memories, total: result.total, hasMore: memories.length < result.total, note: "Use squad_search_memory to narrow results and squad_read_memory for complete text.", warnings: result.warnings.slice(0, 8), search: result.index.available ? "turbovec-local-text" : "keyword-only" });
           }
@@ -781,7 +797,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         }
         case "squad_forget": {
           const library = memoryLibrary?.();
-          const entry = library ? await library.forget(String(args.id || ""), { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true }) : await store.forget(String(args.id || ""), { actorId: session.memberId });
+          const entry = library ? await library.forget(String(args.id || ""), actorOf(session)) : await store.forget(String(args.id || ""), { actorId: session.memberId });
           emit("team.memory.changed", { memberId: session.memberId, id: entry.id });
           return text({ removed: entry.id, text: entry.text });
         }
@@ -807,7 +823,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         }
         case "squad_update_memory": {
           const library = memoryLibrary?.();
-          const entry = library ? await library.update(args.id, args.text, { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true }) : await store.updateMemory(args.id, args.text, { actorId: session.memberId });
+          const entry = library ? await library.update(args.id, args.text, actorOf(session)) : await store.updateMemory(args.id, args.text, { actorId: session.memberId });
           emit("team.memory.changed", { memberId: session.memberId, id: entry.id });
           return text({ updated: entry.id, text: entry.text, scope: entry.scope });
         }
@@ -825,7 +841,7 @@ export function createTeamService({ replyEmail = null, emailPolicyFor = null, re
         case "squad_organize_memory": {
           const library = memoryLibrary?.();
           if (!library) return failure("The collected memory library is unavailable in this runtime.");
-          const actor = { memberId: session.memberId, workspace: session.workspace, ownerTurn: session.ownerTurn === true };
+          const actor = actorOf(session);
           if (name === "squad_read_memory") return text(await library.get(args.id, actor));
           if (name === "squad_share_memory") return text(await library.share(args.id, args.teammate_id, actor, args.revoke === true));
           if (name === "squad_relate_memories") return text(await library.relate(args, actor));

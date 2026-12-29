@@ -3,6 +3,8 @@
 Status: Accepted
 Date: 2026-11-30
 
+Amended by ADR-0368: dreams also read what the person posts to a channel or group, and can be undone.
+
 ## Context
 
 The owner asked that members "dream": between chats, a member tidies its own

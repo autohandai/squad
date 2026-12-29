@@ -16,6 +16,7 @@
 import { personMessageArrived } from "./agenda.route.mjs";
 import { publicItem, QueueStore } from "../queues/store.mjs";
 import { QueueDispatcher } from "../queues/dispatcher.mjs";
+import { stampedWords } from "../memory/owner-turn.mjs";
 import { contextGauge } from "../queues/context-gauge.mjs";
 import { cleanWorkResult } from "../work-progress.mjs";
 import { join } from "node:path";
@@ -179,8 +180,9 @@ export async function handle(req, res, url, ctx) {
         ctx.json(res, 200, { success: true, data: await store.update(id, await ctx.readBody(req)) });
         return true;
       }
+      const words = stampedWords(await store.get(id));
       const cancelled = await dispatcher.cancelItem(id);
-      ctx.json(res, 200, { success: true, data: cancelled });
+      ctx.json(res, 200, { success: true, data: { ...cancelled, ...words } });
       return true;
     }
     const memberMatch = url.pathname.match(/^\/api\/queues\/([^/]+)(?:\/(items|reorder|pause|resume|stop|clear))?$/);
