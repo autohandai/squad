@@ -10,7 +10,7 @@
 // machine and git-ignored (124 MB for three styles). `install` writes 512px and
 // 256px WebP and lists the installed birds in INSTALLED_ART (src/lib/bird-cast.js):
 //   flat  public/avatars/birds/  (replaces the drawn faces at the URLs members
-//         already store) plus a vtracer SVG in assets/birds-svg/
+//         already store) plus a vtracer 0.6 SVG in assets/birds-svg/
 //   3d    public/avatars/birds-3d/
 //   clay  public/avatars/clay/
 // A bird without an installed picture keeps its drawn face and style filter.

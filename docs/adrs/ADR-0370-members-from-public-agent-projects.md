@@ -74,4 +74,4 @@ listing and no featured order.
 - The masters of the first 306 birds are no longer on this Mac. `install` now
   keeps an installed bird whose master is missing instead of dropping it, so
   those pictures cannot be re-exported at another size.
-- The app download grows by the new pictures.
+- The app grows by about 22 MB: `public/avatars` went from 25 MB to 47 MB.
