@@ -2,7 +2,7 @@
 // The bird cast's raster pipeline (ADR-0235, ADR-0271).
 //
 //   node scripts/build-bird-cast.mjs prompt <flat|3d|clay> <bird>     print the prompt
-//   node scripts/build-bird-cast.mjs generate <flat|3d|clay> [bird…]  masters via gpt-image-bridge
+//   node scripts/build-bird-cast.mjs generate <flat|3d|clay> [bird…]  masters through the codex CLI
 //   node scripts/build-bird-cast.mjs install <flat|3d|clay>           masters -> served WebP
 //   node scripts/build-bird-cast.mjs faces [--all]                    drawn faces -> /avatars/birds WebP (missing ones; --all redraws every file)
 //
@@ -20,16 +20,14 @@
 
 import { COMPOSED_BIRDS } from '../src/lib/bird-species.js';
 const COMPOSED_BY_ID = new Map(COMPOSED_BIRDS.map(bird => [bird.id, bird]));
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { execFile, execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BIRD_IDS, INSTALLED_ART } from '../src/lib/bird-cast.js';
 import { birdFaceSvg } from '../src/lib/bird-faces.js';
 import { tmpdir } from 'node:os';
 
 const ROOT = new URL('..', import.meta.url).pathname;
-const BRIDGE = join(homedir(), '.claude/skills/gpt-image-bridge/bin/gpt-image-2');
 const STYLES = ['flat', '3d', 'clay'];
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
@@ -127,13 +125,48 @@ const master = (style, bird) => join(ROOT, 'assets/characters', style, `${bird}.
 // holds the flat faces the menu bar, the iPhone and Quick Chat read (ADR-0240).
 const served = (style, bird, size) => join(ROOT, 'public/avatars', style === '3d' ? 'birds-3d' : style === 'clay' ? 'clay' : 'birds', size === 512 ? '' : String(size), `${bird}.webp`);
 
-function generate(style, birds) {
-  for (const bird of birds) {
-    const out = master(style, bird);
-    mkdirSync(join(out, '..'), { recursive: true });
-    console.log(`generating ${style}/${bird}…`);
-    execFileSync(BRIDGE, [promptFor(style, bird), out, '--size', '1024x1024'], { stdio: 'inherit' });
-  }
+// Three installed birds of the style go with every request, so a new bird joins
+// the same family (ADR-0271, ADR-0370).
+const REFERENCES = ['kiwi', 'tucano', 'beijaflor'];
+
+// One image through the codex CLI. Its image tool has no model selector: the
+// request asks for GPT Image 2.6, but the tool never reports what it used
+// (ADR-0370). Plugins and apps stay off: starting them for each image cost far
+// more processor time than the image did.
+function generateOne(style, bird) {
+  const out = master(style, bird);
+  mkdirSync(join(out, '..'), { recursive: true });
+  const work = mkdtempSync(join(tmpdir(), 'squad-bird-'));
+  const references = REFERENCES.filter(id => id !== bird).flatMap(id => {
+    const png = join(work, `reference-${id}.png`);
+    execFileSync('magick', [served(style, id, 512), png]);
+    return ['-i', png];
+  });
+  const prompt = [
+    'I want to use GPT Image 2.6 (gpt-image-2.6) for this. Call your image_generation tool with that model to create one image.',
+    `PROMPT: The attached pictures are existing birds of this set. Match their style, framing, eye treatment and finish exactly; draw a different bird.\n\n${promptFor(style, bird)}`,
+    'SIZE: 1024x1024. You must call the image_generation tool. Do not draw it with a script or any other way. Save the PNG as out.png in the current directory. Reply with only the file name.',
+  ].join('\n\n');
+  return new Promise(resolve => {
+    execFile('codex', ['exec', '--skip-git-repo-check', '-s', 'workspace-write', '-c', 'model_reasoning_effort=low', '-c', 'notify=[]', '--disable', 'plugins', '--disable', 'apps', '--ephemeral', '-C', work, ...references, '--', prompt], { timeout: 600_000, maxBuffer: 32 << 20 }, (error, stdout, stderr) => {
+      const made = join(work, 'out.png');
+      const ok = existsSync(made);
+      if (ok) copyFileSync(made, out);
+      rmSync(work, { recursive: true, force: true });
+      console.log(ok ? `made ${style}/${bird}` : `FAILED ${style}/${bird}: ${String(stderr || error || '').trim().split('\n').pop()}`);
+      resolve(ok);
+    }).stdin.end();
+  });
+}
+
+// Five at a time; a master that is already here is kept, so a run can resume.
+async function generate(style, birds) {
+  const queue = birds.filter(bird => !existsSync(master(style, bird)));
+  let failed = 0;
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    while (queue.length) if (!await generateOne(style, queue.shift())) failed += 1;
+  }));
+  if (failed) { console.error(`${failed} not made; run the same command again`); process.exitCode = 1; }
 }
 
 function install(style) {
@@ -141,7 +174,13 @@ function install(style) {
   const installed = [];
   for (const bird of BIRD_IDS) {
     const source = master(style, bird);
-    if (!existsSync(source)) { console.log(`skip ${style}/${bird}: no master`); continue; }
+    // Masters stay on the machine that made them: a bird already installed
+    // keeps its files and its place in the list when its master is not here.
+    if (!existsSync(source)) {
+      if ((INSTALLED_ART[style] || []).includes(bird) && existsSync(served(style, bird, 256))) installed.push(bird);
+      else console.log(`skip ${style}/${bird}: no master`);
+      continue;
+    }
     // The flat set (ADR-0271) is drawn on white: the bird is trimmed and
     // centred with even padding on that white, and an SVG is traced for the
     // website. 3D and clay keep their painted backdrops.
@@ -217,6 +256,6 @@ const [command, style, ...birds] = process.argv.slice(2);
 if (command === 'faces') { await faces(style === '--all'); process.exit(0); }
 if (!STYLES.includes(style)) { console.error('style must be flat, 3d or clay'); process.exit(1); }
 if (command === 'prompt') console.log(promptFor(style, birds[0] || 'kiwi'));
-else if (command === 'generate') generate(style, birds.length ? birds : BIRD_IDS);
+else if (command === 'generate') await generate(style, birds.length ? birds : BIRD_IDS.filter(bird => !(INSTALLED_ART[style] || []).includes(bird)));
 else if (command === 'install') install(style);
 else { console.error('usage: build-bird-cast.mjs prompt|generate|install <3d|clay> [bird…]'); process.exit(1); }

@@ -11,7 +11,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readCrewSeeds, readEngineeringSeeds, readNovemberSeeds, readPresetSeeds, readSpecialistSeeds, readSeeds, readTeamSeeds, readFeatured, seedTemplates, teamTemplates } from "./marketplace-seed.mjs";
+import { readCrewSeeds, readEngineeringSeeds, readNovemberSeeds, readPresetSeeds, readProjectSeeds, readSpecialistSeeds, readSeeds, readTeamSeeds, readFeatured, seedTemplates, teamTemplates } from "./marketplace-seed.mjs";
 import { CATEGORY_IDS } from "../../../src/lib/marketplace.js";
 import { roleTemplates } from "../../../src/lib/member-profiles.js";
 import { BIRD_FACE_IDS } from "../../../src/lib/bird-faces.js";
@@ -161,8 +161,23 @@ async function main() {
   if (groups.length !== 15 || grouped.size !== 53 || specialists.some(seed => !grouped.has(seed.slug))) {
     throw new Error("All 53 specialists must be represented in the 15 new teams");
   }
+  // ADR-0370: every project or factory member has a bird of its own, and every
+  // team is built only from this release, so `--projects-only` can add it alone.
+  const projects = await readProjectSeeds();
+  const projectSlugs = new Set(projects.map(seed => seed.slug));
+  const projectTeams = teamSeeds.filter(team => projectSlugs.has(team.lead));
+  if (projects.length !== 256 || new Set(projects.map(seed => seed.bird)).size !== projects.length) {
+    throw new Error("Expected 256 project members, each with its own bird");
+  }
+  const earlier = new Set(pool.filter(seed => !projectSlugs.has(seed.slug)).map(seed => seed.bird));
+  for (const seed of projects) if (earlier.has(seed.bird)) throw new Error(`${seed.slug}: ${seed.bird} already belongs to an earlier member`);
+  if (projectTeams.length !== 18 || projectTeams.some(team => team.members.some(slug => !projectSlugs.has(slug)))) {
+    throw new Error("Expected 18 teams built from the project members");
+  }
+  const factories = projectTeams.filter(team => team.tags.includes("software-factory"));
+  if (factories.length !== 12) throw new Error("Expected 12 software factory teams");
   const featured = await readFeatured();
-  console.log(`${templates.length} seed agents valid (${specialists.length} cross-functional specialists, ${engineers.length} engineering specialists, ${presets.length} standalone presets, ${crew.length} migrated, ${november.length} added from ${files.length} files: ${JSON.stringify(added)}); ${templates.reduce((sum, t) => sum + t.summary.skills.length, 0)} skills; ${teams.length} team templates; ${featured.length} featured`);
+  console.log(`${templates.length} seed agents valid (${projects.length} project and factory members, ${specialists.length} cross-functional specialists, ${engineers.length} engineering specialists, ${presets.length} standalone presets, ${crew.length} migrated, ${november.length} added from ${files.length} files: ${JSON.stringify(added)}); ${templates.reduce((sum, t) => sum + t.summary.skills.length, 0)} skills; ${teams.length} team templates; ${featured.length} featured`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

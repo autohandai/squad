@@ -289,6 +289,264 @@ sairasetecores|Saíra-sete-cores/Green-headed tanager|round #1bbec1|tri #1f2531|
 topetinho|Topetinho-vermelho/Tufted coquette|sidesmall #138756|needle #38322d|crest:fan #fe621a|cheek #fd9035
 papagaio|Papagaio-verdadeiro/Turquoise-fronted amazon|round #40983a|hook #292834|cheek #ffde38|forehead #21c9cc
 picapau|Pica-pau-amarelo/Cream-colored woodpecker|side #ffdd83|dagger #af8766|crest:peak #fdd577|moustache #e52e23
+greenwingedmacaw|Red-and-green macaw|round #b81f2c|bighook #efe6d8|spectacles #f4f1e8|belly #2f8a4a
+redfrontedmacaw|Red-fronted macaw|round #6fa83a|hook #2b2c30|forehead #e8432e|ear #e8432e
+spixsmacaw|Spix's macaw|round #7fa8c8|hook #26272b|hood #b0c4d4
+thickbilledparrot|Thick-billed parrot|round #4f9a3a|bighook #1d1e21|forehead #d8262c|eyering #f2c12e
+hawkheadedparrot|Red-fan parrot|round #3f8a44|hook #2b2c30|crest:fan #a82c3a|hood #a8885a
+senegalparrot|Senegal parrot|round #5aa03e|hook #3a3b40|hood #7a7c80|belly #f2a52a
+pesquetsparrot|Pesquet's parrot|round #2a2a2e|bighook #1d1e21|belly #d8262c
+nightparrot|Night parrot|squat #8aa03a|small #a89a78|spots #2f3a1e
+pinkcockatoo|Pink cockatoo|round #f2c4c0|hook #e8dcc8|crest:fan #e8604a
+redtailedblackcockatoo|Red-tailed black cockatoo|squat #1f2024|bighook #4a4c52|crest:mohawk #2a2b30
+longbilledcorella|Long-billed corella|round #f4f1ea|bighook #d8ccb4|forehead #e8705a|eyering #a8b8c4
+scarletchestedparrot|Scarlet-chested parrot|round #2f7ac8|drop #3a3b40|breast #d8262c|belly #f2d02e
+turquoiseparrot|Turquoise parrot|round #4aa86a|drop #6a6c70|face #2fa8d0|belly #f2d02e
+swiftparrot|Swift parrot|round #4fb05a|drop #c8a07a|forehead #d8262c|crown #3a5fc0
+kingparrot|Australian king parrot|round #d8302a|hook #e8603a|breast #e8402e
+hangingparrot|Vernal hanging parrot|round #4fb84a|small #e8503a|throat #4aa0d0
+plumheadedparakeet|Plum-headed parakeet|round #7ac04a|hook #f2b03a|hood #b0406a|collar #26272b
+gyrfalcon|Gyrfalcon|round #eceae4|drop #6a7480|spots #4a4e56|eyering #f2c12e
+merlin|Merlin|round #6a7c94|drop #3a3d44|bib #e8d0b0|streaks #5a4030
+hobby|Eurasian hobby|round #4a525e|drop #2a2d33|cheek #f4f1e8|moustache #1d1e21
+lesserkestrel|Lesser kestrel|round #c87a48|drop #5a6068|hood #7a92b0
+goshawk|Northern goshawk|round #6a7684|drop #2f3238|brow #f4f1e8|spectacles #e8602a
+sparrowhawk|Eurasian sparrowhawk|round #64748a|drop #3a3d44|breast #e8a070|spectacles #f2b82e
+harrier|Hen harrier|round #a8b2bc|drop #2f3238|bib #f2f0ea|spectacles #f2c12e
+whitetailedeagle|White-tailed eagle|round #a08660|bighook #f2c43a|brow #6a4e30
+crownedeagle|African crowned eagle|squat #4a4038|hook #2a2c30|crest:horns #3a302a|breast #d8a868
+martialeagle|Martial eagle|squat #5a4a3e|hook #2f3238|bib #f2eee6|spectacles #f2c12e
+longcrestedeagle|Long-crested eagle|round #2f2a28|hook #6a6e74|crest:wisp #1d1a19|spectacles #f2b82e
+africanfisheagle|African fish eagle|round #f6f4ee|hook #3a3b40|belly #7a4026|forehead #f2c12e
+brahminykite|Brahminy kite|round #f4f1ea|hook #c8d0b8|belly #a8542a
+swallowtailedkite|Swallow-tailed kite|round #f6f5f1|small #1d1e21|belly #26272b
+blackshoulderedkite|Black-shouldered kite|round #f1f1ee|drop #26272b|patches #26272b|spectacles #d8262c
+griffonvulture|Griffon vulture|round #b08a5e|hook #8a8478|hood #efe8dc
+boobookowl|Southern boobook|wide #6a4a34|drop #4a4640|spectacles #d8d060|spots #efe4d0
+powerfulowl|Powerful owl|wide #5a4c40|drop #5a5c60|spectacles #f2c42e|breast #e8e0d0
+greatgreyowl|Great grey owl|wide #8a8c8c|drop #e8c84a|disc #c4c6c4|eyering #f2c12e
+longearedowl|Long-eared owl|wide #a87c4a|drop #2f2f32|crest:horns #5a4028|disc #e0a868
+shortearedowl|Short-eared owl|wide #c49a64|drop #2f2f32|disc #ecd8b4|eyering #1d1e21
+elfowl|Elf owl|squat #9a8a74|drop #b8b49c|brow #f4f1e8|spectacles #f2d02e
+northernsawwhetowl|Northern saw-whet owl|squat #8a5a38|drop #2a2a2c|disc #f1e8da|eyering #f2c12e
+pygmyowl|Eurasian pygmy owl|squat #7a5c44|small #e8d48a|brow #f4f1e8|spots #f1e8da
+crestedowl|Crested owl|wide #6e4a30|drop #e8d050|crest:horns #f6f3ec
+fishowl|Blakiston's fish owl|wide #8a6c4a|drop #8a8e90|crest:horns #5e4630|spectacles #f2c42e
+milkyeagleowl|Verreaux's eagle-owl|wide #a8a49c|drop #d8d2c0|disc #e4e0d8|brow #e88a8a
+nightjar|European nightjar|wide #7a6a54|small #2f2c28|streaks #d8c8a8|throat #f1e8da
+potoo|Common potoo|wide #8c8070|small #3a342c|spectacles #f2c12e|streaks #4a4238
+oilbird|Oilbird|round #8a4a2a|hook #b89a70|spots #f4f1e8
+rubythroatedhummingbird|Ruby-throated hummingbird|sidesmall #2f9a54|needle #1d1e21|throat #c8203a|belly #ecebe4
+raquettail|Booted racket-tail|sidesmall #2fa05a|needle #1d1e21|breast #5ac83a
+marvellousspatuletail|Marvellous spatuletail|sidesmall #4a9a6a|needle #26272b|cap #5a3ac0|throat #2fc0b0
+rufoushummingbird|Rufous hummingbird|sidesmall #d8742a|needle #1d1e21|throat #e8402e
+longtailedsylph|Long-tailed sylph|sidesmall #2f8a5a|needle #1d1e21|cap #4ad08a|throat #3a4ad0
+fierythroatedhummingbird|Fiery-throated hummingbird|sidesmall #1f8a6a|needle #26272b|cap #2a4ad0|throat #f06a2a
+crimsonsunbird|Crimson sunbird|sidesmall #c8202e|curve #26272b|cap #2a6a5a|moustache #4a2a9a
+malachitesunbird|Malachite sunbird|sidesmall #1fa06a|curve #1d1e21|cap #28c088
+orangebreastedsunbird|Orange-breasted sunbird|sidesmall #2f8a5a|curve #1d1e21|breast #7a4ac0|belly #f28a2a
+akohekohe|ʻĀkohekohe/Crested honeycreeper|round #26272b|tri #1d1e21|crest:mohawk #e8e2d6|spots #e8602a
+apapane|ʻApapane|sidesmall #b81e26|curve #2a2c30|belly #ecebe4
+nene|Nēnē/Hawaiian goose|side #c8a470|bill #1d1e21|cap #1d1e21|cheek #e8c890
+flowerpecker|Scarlet-headed flowerpecker|squat #3a4a68|small #1d1e21|hood #e0302a|belly #ecebe4
+mistletoebird|Mistletoebird|squat #26345a|small #1d1e21|breast #e0302a|belly #ecebe4
+spangledcotinga|Spangled cotinga|round #22b8e0|tri #26272b|throat #a0287a
+pompadourcotinga|Pompadour cotinga|round #8a1e4a|tri #3a3b40|spectacles #f4f1e8
+threewattledbellbird|Three-wattled bellbird|round #a05a2c|tri #1d1e21|hood #f6f4ee|wattle #1d1e21
+umbrellabird|Long-wattled umbrellabird|round #1f2024|thick #2f3238|crest:mohawk #2a2c32|wattle #2a2c32
+capuchinbird|Capuchinbird|round #a05c2c|thick #2a2c30|hood #8a9aa4
+redcappedmanakin|Red-capped manakin|squat #1d1e21|small #d8c8b0|hood #e8302a|spectacles #f4f1e8
+wiretailedmanakin|Wire-tailed manakin|squat #1d1e21|small #4a4c52|cap #d8262c|breast #f2d02e
+araripemanakin|Soldadinho-do-araripe/Araripe manakin|round #f6f5f1|small #26272b|crest:mohawk #e0302a|cap #e0302a
+goldencollaredmanakin|Golden-collared manakin|squat #f2c82e|small #1d1e21|cap #1d1e21|belly #7a9a3a
+royalflycatcher|Royal flycatcher|round #a87a4a|long #3a3530|crest:fan #e8502a|belly #e8c88a
+forktailedflycatcher|Tesourinha/Fork-tailed flycatcher|round #a8b0b8|tri #1d1e21|cap #1d1e21|bib #f6f5f1
+scissortailedflycatcher|Scissor-tailed flycatcher|round #c4c8cc|tri #26272b|belly #f0a088|patches #e8604a
+kingbird|Eastern kingbird|round #3a3e46|tri #1d1e21|breast #f4f3ee
+phoebe|Say's phoebe|round #8a827a|tri #1d1e21|belly #d88a54
+burnishedbufftanager|Saíra-amarela/Burnished-buff tanager|round #e0b458|tri #26272b|mask #1d1e21|breast #4ac0b8
+sevencoloredtanager|Pintor-verdadeiro/Seven-coloured tanager|round #2ac0a8|tri #1d1e21|breast #2a4ad0|belly #f28a2a
+goldenhoodedtanager|Golden-hooded tanager|round #26272b|tri #1d1e21|hood #f2c02e|belly #3ac0d8
+bluegreytanager|Sanhaçu-cinzento/Blue-grey tanager|round #8ab4cc|cone #5a6a78|crown #a8c8d8
+magpietanager|Tietinga/Magpie tanager|round #1f2024|tri #f2a52a|belly #f4f3ee|spectacles #f2c02e
+swallowtanager|Saí-andorinha/Swallow tanager|round #2ab8d8|thick #1d1e21|mask #1d1e21|belly #f4f3ee
+bluedacnis|Saí-azul/Blue dacnis|round #2a8ae0|tri #3a3b40|throat #1d1e21|crown #3aa0f0
+bananaquit|Cambacica/Bananaquit|squat #4a4c50|tri #1d1e21|brow #f6f5f1|breast #f2d02e
+euphonia|Gaturamo/Purple-throated euphonia|squat #2a2a5a|cone #2f3034|forehead #f2c82e|belly #f2c82e
+greatantshrike|Choró-boi/Great antshrike|round #1d1e21|thick #2a2c30|breast #f4f3ee|spectacles #d8262c
+antpitta|Chestnut-crowned antpitta|squat #7a6a48|tri #3a3530|cap #b0582a|belly #f2efe6
+ocellatedantbird|Ocellated antbird|round #b8703a|tri #1d1e21|face #3aa8d8|throat #1d1e21
+eleganttrogon|Elegant trogon|round #1f7a54|thick #f2d02e|breast #f4f3ee|belly #d8302a
+cubantrogon|Tocororo/Cuban trogon|round #3a5ac0|thick #d84a3a|breast #ecebe4|belly #d8302a
+puertoricantody|San Pedrito/Puerto Rican tody|squat #4fc04a|long #e0503a|throat #d8262c|belly #f0ecd8
+toucanbarbet|Toucan barbet|round #7a94a8|thick #e8d078|cap #1d1e21|breast #e0482a
+platebilledtoucan|Plate-billed mountain toucan|side #8aa4b8|big #26272b|cap #1d1e21|spectacles #f2c82e
+emeraldtoucanet|Emerald toucanet|side #3fae5a|big #f2c82e|throat #3a5ac0
+curlcrestedaracari|Curl-crested aracari|side #f2d85a|big #e8dcc0|crest:mohawk #1d1e21|collar #d8302a
+channelbilledtoucan|Tucano-de-bico-preto/Channel-billed toucan|side #1d1e21|big #2a2c32|breast #f28a2a|spectacles #4ac0e0
+blackwoodpecker|Black woodpecker|side #1f2024|dagger #e0dcc8|cap #d8262c
+goldenfrontedwoodpecker|Golden-fronted woodpecker|side #b8b2a6|dagger #2a2c30|crown #d8262c|forehead #f2b82e
+whitewoodpecker|Pica-pau-branco/White woodpecker|side #f6f5f1|dagger #3a3b40|spectacles #f2c82e
+campoflicker|Pica-pau-do-campo/Campo flicker|side #c8b48a|dagger #2a2c30|cap #1d1e21|cheek #f2c42e
+sapsucker|Yellow-bellied sapsucker|side #f0ead8|dagger #3a3b40|cap #d8262c|stripe #1d1e21
+wryneck|Eurasian wryneck|side #a89878|short #6a5a44|streaks #4a3e2e
+crestedbarbet|Crested barbet|round #f2d02e|thick #c8c8a0|crest:tuft #26272b|spots #d8302a
+coppersmithbarbet|Coppersmith barbet|squat #4a9a4a|thick #26272b|cap #d8262c|spectacles #f2d85a
+storkbilledkingfisher|Stork-billed kingfisher|side #e8b46a|dagger #d8302a|cap #8a7a64
+ringedkingfisher|Martim-pescador-grande/Ringed kingfisher|side #6a8aa8|dagger #4a4c52|crest:swept #5a7a98|breast #b85a34
+orientaldwarfkingfisher|Oriental dwarf kingfisher|sidesmall #f0a03a|dagger #e8402e|cap #a848b8|ear #2a3ac8
+whitefrontedbeeeater|White-fronted bee-eater|side #4aa05a|curve #1d1e21|stripe #1d1e21|throat #d8262c
+rainbowbeeeater|Rainbow bee-eater|side #6ac06a|curve #1d1e21|cap #e89a3a|stripe #1d1e21
+swallowtailedbeeeater|Swallow-tailed bee-eater|side #6ab83a|curve #1d1e21|stripe #1d1e21|throat #f2c82e
+europeanroller|European roller|round #5ac0d8|thick #3a3b40|belly #4aa8c8|brow #f0ead8
+indianroller|Indian roller|round #b08a7a|thick #3a3b40|cap #3ab0d0|streaks #f0ead8
+wreathedhornbill|Wreathed hornbill|side #1d1e21|big #ece0b8|hood #a86a3a|throat #f2d02e
+yellowbilledhornbill|Southern yellow-billed hornbill|side #ecebe4|big #f2c02e|cap #3a3b40|throat #d84a4a
+trumpeterhornbill|Trumpeter hornbill|side #1f2024|big #4a4c50|casque #5a5c60|eyering #d87a8a
+redbilledhornbill|Red-billed hornbill|side #ecebe4|big #d8402e|cap #4a4840
+helmetedhornbill|Helmeted hornbill|side #5a4a3e|big #f2c02e|casque #d8402e|throat #c8303a
+hyacinthvisorbearer|Hyacinth visorbearer|sidesmall #3aa06a|needle #1d1e21|throat #4a3ad0|collar #f4f3ee
+blackcrownedcrane|Black crowned crane|side #2f3238|short #1d1e21|crest:spray #e8c040|cheek #e88a9a
+demoisellecrane|Demoiselle crane|side #6a727c|short #a8a878|ear #f6f5f1|crown #c8ccd0
+saruscrane|Sarus crane|side #c8ccd0|dagger #8a9080|hood #d8303a|crown #b8c4a8
+bluecrane|Blue crane|side #8aa4bc|short #c89a8a|cap #ecf0f2
+wattledcrane|Wattled crane|side #f4f3ee|dagger #a86a4a|cap #5a5e64|wattle #f4f3ee
+goliathheron|Goliath heron|side #8a909a|dagger #3a3b40|hood #a8522e|throat #f4f3ee
+purpleheron|Purple heron|side #a8603a|dagger #c8a04a|cap #1d1e21|streaks #1d1e21
+tricoloredheron|Tricoloured heron|side #5a6c94|dagger #6a90b0|throat #f0e4d8|belly #f4f3ee
+cappedheron|Garça-real/Capped heron|side #f2e8c8|dagger #6a7a98|cap #1d1e21|forehead #4a9ae0
+littleegret|Little egret|side #f8f7f4|dagger #1d1e21|crest:swept #e8e6e0
+boatbilledheron|Arapapá/Boat-billed heron|sidesmall #c8ccd0|big #3a3b40|cap #1d1e21|belly #a8623a
+tigerheron|Socó-boi/Tiger heron|side #a85a2e|dagger #5a5a50|streaks #2a2420|throat #f0e4d0
+saddlebilledstork|Saddle-billed stork|side #1d1e21|dagger #d8302a|forehead #f2c82e
+woodstork|Cabeça-seca/Wood stork|side #f4f3ee|dagger #6a6050|hood #4a4844
+paintedstork|Painted stork|side #f4f3ee|curve #f2b03a|face #f08a3a|patches #e88aa0
+openbill|Asian openbill|side #c8ccce|dagger #8a8478|patches #26272b
+eurasianspoonbill|Eurasian spoonbill|side #f6f5f1|spoon #26272b|crest:swept #f0e4b0|throat #f2c02e
+bareyedibis|Green ibis|sidesmall #2a5a4a|curve #6a9a7a|crest:swept #2f6a54
+chileanflamingo|Chilean flamingo|side #f2b4a4|sidehook #26272b|crown #f0c4b8
+lesserflamingo|Lesser flamingo|side #f08aa4|sidehook #7a1e2e|belly #f4a8b8
+dalmatianpelican|Dalmatian pelican|side #eeeeea|pouch #c8c4b0 #f08a2a|crest:mohawk #dcdcd6
+pinkbackedpelican|Pink-backed pelican|side #dcd8d4|pouch #e8d8b8 #e8c89a|crest:swept #b8b4b0
+redfootedbooby|Red-footed booby|side #f4efe2|dagger #8ab4d8|forehead #e89aa8
+brownbooby|Atobá-pardo/Brown booby|side #5a4232|dagger #e8e0a8|belly #f4f3ee
+anhinga|Biguatinga/Anhinga|sidesmall #1f2024|dagger #e8c03a|patches #dcdcd6
+guanaycormorant|Guanay cormorant|side #1f2a34|dagger #c88a5a|breast #f4f3ee|spectacles #d8403a
+greatcormorant|Great cormorant|side #1f2228|dagger #8a8c88|throat #f2d85a|cheek #f4f3ee
+redfacedcormorant|Red-faced cormorant|side #1f2a3a|dagger #e8d890|face #e0402e
+kingpenguin|King penguin|tall #1f2228|long #f08a3a|ear #f2a52a|bib #f6f5f1
+chinstrappenguin|Chinstrap penguin|tall #1d1e21|tri #1d1e21|front #f6f5f1|tie #dcdcd6
+macaronipenguin|Macaroni penguin|tall #1d1e21|thick #b8502a|crest:swept #f2b02e|bib #f6f5f1
+humboldtpenguin|Humboldt penguin|tall #26272b|thick #3a3b40|brow #f6f5f1|forehead #f0a0a0
+snarespenguin|Pokotiwha/Snares penguin|tall #1d1e21|thick #b8623a|brow #f2d02e|bib #f6f5f1
+hornedpuffin|Horned puffin|tall #1d1e21|thick #f2c02e|face #f6f5f1|collar #1d1e21
+rhinocerosauklet|Rhinoceros auklet|squat #4a4844|thick #e8883a|brow #f4f3ee|moustache #f4f3ee
+crestedauklet|Crested auklet|squat #3a3c42|thick #f0702a|crest:plume #26272b|ear #f4f3ee
+guillemot|Common guillemot|side #3a2e2a|dagger #1d1e21|belly #f6f5f1
+blackguillemot|Black guillemot|side #1d1e21|short #1d1e21|patches #f6f5f1
+littleauk|Little auk|squat #1d1e21|small #1d1e21|belly #f6f5f1
+greatskua|Great skua|round #7a5c42|hook #2a2c30|streaks #c8a878
+sabinesgull|Sabine's gull|round #f4f3ee|tri #2a2c30|hood #4a5058|collar #1d1e21
+heermannsgull|Heermann's gull|round #8a8e94|thick #d8302a|hood #f4f3ee
+laughinggull|Laughing gull|round #f4f3ee|thick #a82a2e|hood #2a2a2e|eyering #f4f3ee
+royaltern|Trinta-réis-real/Royal tern|side #f6f5f1|dagger #f08a2a|crest:swept #1d1e21|cap #1d1e21
+blackskimmer|Talha-mar/Black skimmer|side #1f2024|dagger #e8402e|breast #f6f5f1
+fairytern|White tern|side #fafaf7|dagger #2a3a5a|eyering #1d1e21
+stormpetrel|Wilson's storm petrel|sidesmall #3a3430|short #1d1e21|patches #f4f3ee
+giantpetrel|Pāngurunguru/Giant petrel|side #8a8076|sidehook #d8c89a|streaks #5a5048
+ruddyturnstone|Ruddy turnstone|squat #f4f3ee|small #1d1e21|breast #26272b|cap #c8743a
+phalarope|Red-necked phalarope|sidesmall #5a626c|needle #1d1e21|collar #c8582e|throat #f4f3ee
+ruff|Ruff|side #a88a6a|short #e8883a|breast #f4efe6|crest:tuft #5a4030
+spoonbilledsandpiper|Spoon-billed sandpiper|sidesmall #c8703a|spoon #1d1e21|belly #f6f5f1
+sanderling|Sanderling|sidesmall #dcdcd8|short #1d1e21|belly #f8f7f4
+wrybill|Ngutu parore/Wrybill|sidesmall #a4a8ac|curve #1d1e21|breast #f6f5f1|collar #26272b
+goldenplover|Pacific golden plover|squat #c8a44a|small #1d1e21|front #1d1e21|spots #f2d85a
+maskedlapwing|Masked lapwing|round #b0a080|tri #f2d02e|cap #1d1e21|cheek #f2d02e
+sungrebe|Picaparra/Sungrebe|side #7a6248|dagger #d8604a|stripe #1d1e21|throat #f4f3ee
+limpkin|Carão/Limpkin|side #6a5442|dagger #c8a05a|spots #f4efe6
+greatbustard|Great bustard|round #a8b0b4|tri #7a7c78|breast #b8703a|moustache #f4f3ee
+houbara|Houbara bustard|round #d8c096|tri #4a463c|crest:tuft #f4f3ee|moustache #26272b
+koribustard|Kori bustard|side #a8a294|dagger #c8bc94|crest:swept #26272b|streaks #6a665c
+sandgrouse|Pin-tailed sandgrouse|squat #c8a44e|small #7a828a|collar #b0582a|throat #1d1e21
+satyrtragopan|Satyr tragopan|round #d8302a|tri #2a2c30|hood #1f2024|throat #2a6ad0|spots #f6f5f1
+ladyamherst|Lady Amherst's pheasant|round #ecebe4|tri #a8b4b0|cap #1f5a4a|breast #1f7a6a
+vulturineguineafowl|Vulturine guineafowl|tall #6a8aa0|hook #c8ccb8|crown #8a4a2a|belly #2a5ae0
+greatcurassow|Great curassow|round #1f2024|thick #3a3b40|crest:mohawk #2a2c30|forehead #f2c82e
+hornedguan|Horned guan|round #1d1e21|thick #f2d85a|crest:helmet #d8302a|breast #f4f3ee
+wattledcurassow|Mutum/Wattled curassow|round #1d1e21|thick #26272b|crest:mohawk #2a2c30|wattle #e8402e
+sagegrouse|Sage grouse|round #7a6a58|tri #26272b|bib #f6f5f1|brow #e8c03a
+prairiechicken|Greater prairie chicken|squat #a8845c|tri #4a463c|crest:horns #5a4230|patches #f0903a
+rockptarmigan|Rock ptarmigan|squat #f8f7f4|small #1d1e21|brow #e0402e|stripe #1d1e21
+greypartridge|Grey partridge|squat #a8a294|small #8a9490|face #d88a4a
+montezumaquail|Montezuma quail|squat #7a5a3e|small #3a3b40|front #f4f3ee|moustache #1d1e21
+nicobarpigeon|Nicobar pigeon|round #2f8a6a|tri #26272b|hood #4a5a6a|streaks #d88a3a
+fruitdove|Rose-crowned fruit dove|round #8ab84a|small #8aa06a|cap #e0508a|belly #f2a03a
+jambufruitdove|Jambu fruit dove|round #3f8a4a|small #f0b03a|hood #c8264a|breast #f6f0ea
+bleedingheart|Luzon bleeding-heart|round #7a8a98|small #26272b|breast #f6f5f1|tie #d8262c
+diamonddove|Diamond dove|round #a8b0b8|small #4a4c52|eyering #f0602a|spots #f6f5f1
+topknotpigeon|Topknot pigeon|round #a4acb4|tri #d8604a|crest:mohawk #c8602e
+emeraldcuckoo|African emerald cuckoo|round #1fae5a|small #4a8a9a|belly #f2d82e
+pheasantcoucal|Pheasant coucal|round #26272b|hook #1d1e21|streaks #d8b478|spectacles #d8302a
+smoothbilledani|Anu-preto/Smooth-billed ani|round #1f2026|bighook #2f3238|streaks #3a4a68
+speckledmousebird|Speckled mousebird|round #9a8468|cone #3a3b40|crest:peak #8a7258
+wallcreeper|Wallcreeper|sidesmall #9aa0a8|curve #1d1e21|patches #c8263a|throat #26272b
+treecreeper|Eurasian treecreeper|sidesmall #8a6a48|curve #5a4a3c|breast #f6f5f1|brow #f4f3ee
+hornedlark|Horned lark|round #c8a078|tri #4a4c52|crest:horns #1d1e21|face #f2d85a
+firecrest|Common firecrest|squat #8aa04a|small #1d1e21|crown #f0702a|brow #f6f5f1
+crestedtit|European crested tit|squat #b8a48a|small #1d1e21|crest:peak #4a4844|throat #1d1e21
+azuretit|Azure tit|squat #f4f8fa|small #2a3a5a|stripe #2a4a7a|crown #a8d0e8
+flamerobin|Flame robin|squat #4a4c52|small #1d1e21|breast #f0582a|forehead #f6f5f1
+pinkrobin|Pink robin|squat #2a2628|small #1d1e21|breast #e0508a
+splendidfairywren|Splendid fairywren|squat #1a3ae0|small #1d1e21|cheek #5ac0f0|stripe #1d1e21
+variegatedfairywren|Variegated fairywren|squat #3a6ae0|small #1d1e21|throat #1d1e21|patches #b85a2e
+regenthoneyeater|Regent honeyeater|round #1d1e21|tri #1d1e21|spots #f2d02e|spectacles #e8a88a
+easternspinebill|Eastern spinebill|sidesmall #6a7480|curve #1d1e21|breast #f4f3ee|tie #b85a34
+lyrebird|Superb lyrebird|round #7a5c44|tri #2a2c30|throat #a8582e|spectacles #4a5a78
+riflebird|Victoria's riflebird|sidesmall #1a1c24|curve #1d1e21|throat #2ac0c8|crown #3a5ac8
+kingbirdofparadise|King bird-of-paradise|round #d8261e|thick #f2d060|belly #f8f7f4|collar #1f7a4a
+sicklebill|Black sicklebill|sidesmall #26282e|curve #1d1e21|ear #3a9ad8|belly #5a4a44
+ribbontail|Ribbon-tailed astrapia|round #1f2a26|tri #1d1e21|hood #1fae6a|collar #c84a2a
+bluewingedpitta|Blue-winged pitta|squat #f0b468|thick #26272b|stripe #1d1e21|patches #2a5ae0
+gurneyspitta|Gurney's pitta|squat #f2d02e|thick #1d1e21|cap #2a6ae0|mask #1d1e21
+broadbill|Green broadbill|round #2fc04a|small #3a3b40|ear #1d1e21
+longtailedbroadbill|Long-tailed broadbill|round #2fb04a|hook #c8d84a|cap #1d1e21|face #f2e04a
+paradiseflycatcher|Asian paradise flycatcher|round #f4f3ee|tri #3a6ab8|crest:peak #1f2a4a|hood #1f2a4a
+verditerflycatcher|Verditer flycatcher|round #4ac0c8|small #1d1e21|forehead #1d1e21
+rubythroat|Siberian rubythroat|round #8a7254|tri #2a2c30|throat #e0262e|brow #f6f5f1
+fairybluebird|Asian fairy-bluebird|round #1f2030|tri #1d1e21|cap #2a5af0|spectacles #d8303a
+leafbird|Golden-fronted leafbird|round #5ac03a|tri #1d1e21|forehead #f0a02a|throat #2a3ae0
+silverearedmesia|Silver-eared mesia|round #e8a03a|tri #f2c03a|cap #1d1e21|ear #dcdcd8
+azurewingedmagpie|Azure-winged magpie|round #d8ccc4|tri #1d1e21|cap #1d1e21|patches #6ab0e0
+plushcrestedjay|Gralha-picaça/Plush-crested jay|round #f2e8c0|tri #1d1e21|hood #1d1e21|brow #2a6ae0
+azurejay|Gralha-azul/Azure jay|round #1f6ad8|tri #1d1e21|hood #1d1e21
+greenjay|Green jay|round #6ac04a|tri #1d1e21|cap #2a5ae0|throat #1d1e21
+clarksnutcracker|Clark's nutcracker|side #b8bcc0|dagger #1d1e21|patches #1d1e21
+chough|Red-billed chough|sidesmall #1a1b20|curve #e0302a|crown #2a2c34
+rosystarling|Rosy starling|round #f0a8a8|tri #e8a078|hood #1f1f28|crest:swept #1f1f28
+balimyna|Bali myna|round #f8f7f4|tri #a8a070|crest:swept #f0efea|mask #2a7ae0
+oxpecker|Red-billed oxpecker|round #8a7058|thick #e0302a|spectacles #f2d02e|belly #e0c890
+paradisewhydah|Long-tailed paradise whydah|round #1d1e21|cone #1d1e21|breast #c8622e|belly #f0d8a0
+gonolek|Crimson-breasted shrike|round #1d1e21|tri #1d1e21|front #e0262e
+bokmakierie|Bokmakierie|round #a8a86a|tri #1d1e21|breast #f2d82e|collar #1d1e21
+violetbackedstarling|Violet-backed starling|round #7a2ab8|tri #1d1e21|belly #f8f7f4
+goldenbreastedstarling|Golden-breasted starling|round #2a6ac8|tri #1d1e21|hood #1f9a7a|breast #f2b82e
+cutthroatfinch|Cut-throat finch|squat #d0b490|cone #b8b0a8|spots #6a5038|collar #d8262c
+cordonbleu|Red-cheeked cordon-bleu|squat #6ab8e0|cone #c88a94|ear #c8203a
+crossbill|Red crossbill|round #c83a2a|hook #5a5450|patches #5a4238
+pinegrosbeak|Pine grosbeak|round #d85a68|cone #3a3b40|patches #6a7078
+rosefinch|Common rosefinch|round #d03a44|cone #7a6a5a|belly #f0e4e0
+lazulibunting|Lazuli bunting|round #3aa8e0|cone #6a7480|breast #e0904a|belly #f6f5f1
+bluegrosbeak|Blue grosbeak|round #2a4ac0|cone #a8acb0|patches #a85a2a
+pyrrhuloxia|Pyrrhuloxia|round #a8a4a0|cone #f2c85a|crest:peak #c8283a|face #c8283a
+bobolink|Bobolink|round #1d1e21|cone #2a2c30|crown #f0d890
+yellowheadedblackbird|Yellow-headed blackbird|round #1d1e21|cone #26272b|hood #f2c02e
+oropendola|Japu/Crested oropendola|side #2a221e|dagger #ece8c0|spectacles #4aa8e8
+hoodedwarbler|Hooded warbler|round #f2d02e|small #1d1e21|hood #1d1e21|face #f2d02e
+paintedredstart|Painted redstart|squat #1d1e21|small #1d1e21|belly #e0262e|patches #f6f5f1
+prothonotarywarbler|Prothonotary warbler|round #f4b81e|tri #1d1e21|patches #7a90a4
+cactuswren|Cactus wren|side #a87c54|short #5a4a3c|brow #f6f5f1|spots #26272b
+verdin|Verdin|squat #a8aaa8|small #26272b|hood #f0d03a|patches #a8502a
+phainopepla|Phainopepla|round #1d1f2a|small #1d1e21|crest:peak #1d1f2a|spectacles #d8262c
 `;
 
 /** Parse the table into { id, label, aliases, spec } for bird-composer.js. */

@@ -164,14 +164,14 @@ assert.equal(new Set(roster10).size, 10, `ten unknown-role members get ten birds
 assert.ok(roster10.every(src => BIRDS.find(bird => bird.id === birdFromAvatar(src))?.region === "nz"), "the first ten members get New Zealand birds");
 assert.equal(BIRDS.find(bird => bird.id === birdFromAvatar(birdAvatarForRole("", "Generalist", "eleventh", roster10))).region, "br", "the eleventh gets the next bird in cast order");
 
-// 306 birds (ADR-0243): the 26 drawn faces unchanged, 280 composed from one
+// 564 birds (ADR-0243, ADR-0370): the 26 drawn faces unchanged, 538 composed from one
 // line per species, no country grouping. Assignment still hashes over the
 // ten New Zealand birds, so no member's bird moved when the cast grew.
-assert.equal(BIRDS.length, 306, "the cast has 306 birds");
-assert.equal(COMPOSED_BIRDS.length, 280, "280 composed birds");
+assert.equal(BIRDS.length, 564, "the cast has 564 birds");
+assert.equal(COMPOSED_BIRDS.length, 538, "538 composed birds");
 assert.deepEqual(BIRDS.filter(bird => bird.region === "nz").map(bird => bird.id), ["kiwi", "tui", "kea", "kereru", "pukeko", "ruru", "fantail", "takahe", "kakapo", "kotare"]);
 assert.ok(BIRD_IDS.every(id => /^[a-z]+$/.test(id)), "bird ids are lowercase letters (birdFromAvatar reads them from the URL)");
-assert.equal(new Set(BIRD_IDS).size, 306, "bird ids are unique");
+assert.equal(new Set(BIRD_IDS).size, 564, "bird ids are unique");
 for (const id of BIRD_IDS) assert.equal(birdFromAvatar(`/avatars/birds/${id}.webp`), id, `${id} round-trips through its URL`);
 assert.equal(createHash("sha256").update(BIRD_IDS.slice(0, 26).map(id => birdFaceSvg(id, { drawn: true })).join("")).digest("hex"), "4cd1225793251d32a69a04d768cf563062a45a01d08a9eec0dcb0d2f37f0cfb9", "the 26 drawn faces are byte-identical to ADR-0241's");
 assert.deepEqual(searchBirds("tui").map(bird => bird.id), ["tui"]);

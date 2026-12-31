@@ -20,6 +20,8 @@ list to the section for that version.
 
 ### Added
 
+- **256 new members and 18 teams in the Marketplace.** Each member does one job with a public project, such as planning a feature, cutting clips or finding leaked keys, and links to it. Twelve of the teams are **software factories**: some members build, another judges the result, and nothing merges without your yes. Start with the three-member one.
+- 258 new birds for your members, in all three avatar styles. There are now 564.
 - **Members share what they learn together.** A memory saved in a channel or group can be read by its other members, with the author's name. Leaving the channel ends that. Keep one private, or switch it off in Settings › Memory.
 - Memory has a **Dreaming** tab: which messages wait to be read, when, why nothing happens, and what each dream changed. **Tidy now** runs one and **Undo** takes one back.
 - Each memory says who can read it and where it was learnt. Share it with a whole channel in one step.

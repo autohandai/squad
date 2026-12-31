@@ -330,6 +330,13 @@ increment locally, generate `--specialists-only --batches <fresh-directory>`
 with `scripts/marketplace-seed.mjs` from the Squad API directory.
 The schema and the featured list are unchanged.
 
+The project and factory set (ADR-0370) adds 256 agents and 18 teams from
+`project-profiles.json` and `factory-profiles.json`. Publish the birds' website
+pictures first, or the pages show the kiwi. Then generate
+`--projects-only --batches <fresh-directory>` on the day of the import, because
+a listing's date is the time its batch was generated, and What's new shows the
+last seven days.
+
 For a fresh account, follow these steps.
 
 Squad API (`services/squad-api`, Cloudflare account that owns `autohand.ai`):

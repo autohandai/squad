@@ -1,12 +1,12 @@
-// The Squad bird cast: 306 birds, each drawn as one flat face
+// The Squad bird cast: 564 birds, each drawn as one flat face
 // (src/lib/bird-faces.js) that every skin and theme shows the same way
 // (ADR-0240). A member stores one URL, `member.avatar`, at
 // /avatars/birds/<bird>.webp. The app draws the face inline from the id in
 // that URL; the menu bar reads the same file out of the bundle and the iPhone
 // fetches it, so the file and the drawing are always the same bird.
 //
-// The first 26 are drawn by hand (ADR-0235, ADR-0241); the other 280 are
-// composed from bird-species.js (ADR-0243). Their `region` is kept only
+// The first 26 are drawn by hand (ADR-0235, ADR-0241); the other 538 are
+// composed from bird-species.js (ADR-0243, ADR-0370). Their `region` is kept only
 // because assignment hashes over the ten New Zealand birds; the app never
 // groups or labels birds by country.
 

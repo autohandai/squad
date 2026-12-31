@@ -8,7 +8,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { contentHash, newAttributionId, validateAgentTemplate, validateTeamTemplate } from "../../../src/lib/marketplace.js";
-import { allSeedStatements, readCrewSeeds, readEngineeringSeeds, readPresetSeeds, readSpecialistSeeds, readTeamSeeds } from "../scripts/marketplace-seed.mjs";
+import { allSeedStatements, readCrewSeeds, readEngineeringSeeds, readPresetSeeds, readProjectSeeds, readSpecialistSeeds, readTeamSeeds } from "../scripts/marketplace-seed.mjs";
 import { installsLabel } from "../src/marketplace.js";
 
 let runtime: Miniflare; let alice = ""; let bob = ""; let carol = "";
@@ -71,7 +71,7 @@ before(async () => {
 after(async () => { await runtime?.dispose(); });
 
 const additions = JSON.parse(await readFile("marketplace-seeds/additions-2026-11.json", "utf8")) as { counts: Record<string, number>; total: number };
-const specialists: { category: string }[] = [...await readCrewSeeds(), ...await readPresetSeeds(), ...await readEngineeringSeeds(), ...await readSpecialistSeeds()];
+const specialists: { category: string }[] = [...await readCrewSeeds(), ...await readPresetSeeds(), ...await readEngineeringSeeds(), ...await readSpecialistSeeds(), ...await readProjectSeeds()];
 const AGENTS = 200 + additions.total + specialists.length;
 const categorySize = (id: string) => 20 + additions.counts[id] + specialists.filter(agent => agent.category === id).length;
 
@@ -87,7 +87,7 @@ test("all Autohand seed agents and team specialists are browsable by category, c
     assert.equal(page.status, 200); assert.equal(page.json.data.total, AGENTS);
     for (const agent of page.json.data.agents) { assert(!seen.has(agent.id), `duplicate ${agent.id}`); assert.equal(agent.kind, "agent"); seen.add(agent.id); }
     cursor = page.json.data.nextCursor || ""; pages += 1;
-  } while (cursor && pages < 20);
+  } while (cursor && pages < 60);
   assert.equal(seen.size, AGENTS);
   const first = (await call("/v1/marketplace/agents?limit=1")).json.data.agents[0];
   assert.deepEqual(Object.keys(first.creator), ["kind", "name"]);

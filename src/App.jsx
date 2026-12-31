@@ -20638,7 +20638,7 @@ function refreshedProfileFilesForAgent(agent) {
 
 function AvatarPicker({ value, onChange }) {
   const avatarStyle = useContext(AvatarStyleContext);
-  // Only drawn birds are built in (ADR-0240): 306 of them, searchable by
+  // Only drawn birds are built in (ADR-0240): 564 of them, searchable by
   // name and never grouped by country (ADR-0243). An uploaded picture is not
   // listed here; it stays the member's until changed.
   return <BirdPicker value={value} onChange={onChange} avatarStyle={avatarStyle} label="Built-in avatars" />;

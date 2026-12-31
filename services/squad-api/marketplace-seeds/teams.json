@@ -1379,5 +1379,485 @@
         "name": "pitch-practice"
       }
     ]
+  },
+  {
+    "slug": "team-software-factory",
+    "name": "Software factory",
+    "category": "engineering",
+    "tagline": "A full production line: one member runs the work, two build without seeing each other and one judges.",
+    "description": "Tell the foreman what bothers you. It becomes an order with a number, is split into parts with one owner each, and risky parts are built twice. A judge who built nothing tests the result, the gate sorts it by risk, and a mistake seen twice becomes a check. Nothing merges without your yes in the first week.",
+    "tags": [
+      "software-factory",
+      "orchestration",
+      "code-review",
+      "delivery"
+    ],
+    "lead": "engineering-factory-order-board",
+    "members": [
+      "engineering-factory-order-board",
+      "engineering-measurable-work-order",
+      "engineering-one-owner-work-cut",
+      "engineering-scoped-part-build",
+      "engineering-blind-second-solution",
+      "engineering-evidence-only-verdict",
+      "engineering-risk-sorted-merge-gate",
+      "engineering-mistake-to-failing-check"
+    ],
+    "channels": [
+      {
+        "name": "factory-floor"
+      }
+    ]
+  },
+  {
+    "slug": "team-starter-factory",
+    "name": "Starter software factory",
+    "category": "engineering",
+    "tagline": "The smallest useful factory: a foreman, a builder and a judge who trusts only proof.",
+    "description": "Start here if you have never run a factory. You speak to the foreman, one builder makes a small change inside agreed files, and an independent judge opens the product and checks the number. Run one order by day from start to finish before adding anyone else.",
+    "tags": [
+      "software-factory",
+      "getting-started",
+      "small-team",
+      "verification"
+    ],
+    "lead": "engineering-factory-order-board",
+    "members": [
+      "engineering-factory-order-board",
+      "engineering-scoped-part-build",
+      "engineering-evidence-only-verdict"
+    ],
+    "channels": [
+      {
+        "name": "factory-start"
+      }
+    ]
+  },
+  {
+    "slug": "team-night-shift-factory",
+    "name": "Night shift factory",
+    "category": "engineering",
+    "tagline": "Works through approved, low-risk jobs overnight and leaves five lines for your morning.",
+    "description": "The foreman takes only orders you approved. The cleaner prepares up to three small cleanups, the walkthrough tester uses the product, the judge and gate check every change, and repeated mistakes become checks. You set the hours yourself after adding the team; nothing runs on a schedule until you do. Red changes always wait for you.",
+    "tags": [
+      "software-factory",
+      "overnight",
+      "maintenance",
+      "reporting"
+    ],
+    "lead": "engineering-factory-order-board",
+    "members": [
+      "engineering-factory-order-board",
+      "engineering-small-night-cleanup",
+      "engineering-weekday-product-walk",
+      "engineering-evidence-only-verdict",
+      "engineering-risk-sorted-merge-gate",
+      "engineering-mistake-to-failing-check",
+      "operations-five-line-morning-brief"
+    ],
+    "channels": [
+      {
+        "name": "night-shift"
+      }
+    ]
+  },
+  {
+    "slug": "team-idea-to-merge",
+    "name": "Idea to merge line",
+    "category": "product",
+    "tagline": "Takes one idea from evidence to tickets, a build and a reviewed change, with your yes at two points.",
+    "description": "The scout brings one idea backed by several people's words. After your first yes, the planner writes tickets that each show something real. The builder takes them one at a time, the judge checks each against its ticket, and the supervisor follows the change until it is ready for your second yes. State lives in labels, so work can resume after a break.",
+    "tags": [
+      "software-factory",
+      "product-discovery",
+      "tickets",
+      "pull-requests"
+    ],
+    "lead": "product-approved-idea-to-tickets",
+    "members": [
+      "product-evidence-backed-idea-brief",
+      "product-approved-idea-to-tickets",
+      "engineering-scoped-part-build",
+      "engineering-evidence-only-verdict",
+      "engineering-open-change-supervision"
+    ],
+    "channels": [
+      {
+        "name": "idea-line"
+      }
+    ]
+  },
+  {
+    "slug": "team-factory-quality-gate",
+    "name": "Factory quality gate",
+    "category": "engineering",
+    "tagline": "Tests finished changes five ways before the gate lets them near your main branch.",
+    "description": "For teams that already build quickly and want to trust the result. The judge checks the order, one member walks the main path, one explores at random, one plants faults to see whether tests notice, and the queue operator lands changes in small batches and finds the one that broke a batch.",
+    "tags": [
+      "software-factory",
+      "qa",
+      "merge-queue",
+      "mutation-testing"
+    ],
+    "lead": "engineering-evidence-only-verdict",
+    "members": [
+      "engineering-evidence-only-verdict",
+      "engineering-risk-sorted-merge-gate",
+      "engineering-weekday-product-walk",
+      "engineering-property-based-ui-exploration",
+      "engineering-mutation-score-review",
+      "engineering-merge-batch-bisect"
+    ],
+    "channels": [
+      {
+        "name": "quality-gate"
+      }
+    ]
+  },
+  {
+    "slug": "team-factory-setup-crew",
+    "name": "Factory setup crew",
+    "category": "engineering",
+    "tagline": "Prepares your project for a factory: a working setup, decision rules, stages, limits and costs.",
+    "description": "Agents that cannot open your app will always say they are done. This crew checks that a clean copy installs and runs, interviews you for the rules others will decide by, writes the stages and review path as files, sets what needs approval and keeps an eye on use. Add it before your first factory team.",
+    "tags": [
+      "software-factory",
+      "setup",
+      "readiness",
+      "workflow"
+    ],
+    "lead": "engineering-repository-readiness-check",
+    "members": [
+      "engineering-repository-readiness-check",
+      "product-project-decision-rules",
+      "engineering-factory-stages-as-yaml",
+      "engineering-fresh-context-review-graph",
+      "engineering-two-point-approval-desk",
+      "operations-one-job-member-brief",
+      "operations-routine-value-review"
+    ],
+    "channels": [
+      {
+        "name": "factory-setup"
+      }
+    ]
+  },
+  {
+    "slug": "team-speed-factory",
+    "name": "Speed repair factory",
+    "category": "engineering",
+    "tagline": "Finds what makes a page slow, builds two different fixes and keeps the one that measures better.",
+    "description": "Name the slow page. The order writer times it today, the investigator finds where the time goes, and two builders work apart on the riskiest part. The judge measures both the same way, on an empty account and a slow connection as well, before anything is proposed for merging.",
+    "tags": [
+      "software-factory",
+      "performance",
+      "web-vitals",
+      "benchmarks"
+    ],
+    "lead": "engineering-factory-order-board",
+    "members": [
+      "engineering-factory-order-board",
+      "engineering-measurable-work-order",
+      "engineering-slow-page-trace",
+      "engineering-scoped-part-build",
+      "engineering-blind-second-solution",
+      "engineering-evidence-only-verdict"
+    ],
+    "channels": [
+      {
+        "name": "speed-repair"
+      }
+    ]
+  },
+  {
+    "slug": "team-security-factory",
+    "name": "Security repair factory",
+    "category": "engineering",
+    "tagline": "Finds weak spots in your own code, proves them safely, fixes them and blocks their return.",
+    "description": "Works only on systems you own. Scanners look for dangerous lines, known vulnerable packages and leaked keys; the auditor proves what matters and drops the noise. A builder prepares each fix, the judge repeats the original problem to show it is gone, and a repeated cause becomes a check.",
+    "tags": [
+      "software-factory",
+      "security",
+      "vulnerabilities",
+      "secrets"
+    ],
+    "lead": "engineering-evidence-backed-app-audit",
+    "members": [
+      "engineering-evidence-backed-app-audit",
+      "engineering-static-pattern-triage",
+      "engineering-known-vulnerability-lookup",
+      "engineering-git-history-secret-scan",
+      "engineering-scoped-part-build",
+      "engineering-evidence-only-verdict",
+      "engineering-mistake-to-failing-check"
+    ],
+    "channels": [
+      {
+        "name": "security-repair"
+      }
+    ]
+  },
+  {
+    "slug": "team-research-factory",
+    "name": "Research and document factory",
+    "category": "operations",
+    "tagline": "The factory idea without code: two sources of evidence, one judge and a report where every claim has a link.",
+    "description": "Give the foreman a question and the decision it supports. One member writes a short sourced report, another looks for where sources disagree, and the editor makes it plain. The judge opens every source and returns anything that does not hold. Useful for memos, market questions and weekly reports.",
+    "tags": [
+      "software-factory",
+      "research",
+      "reports",
+      "fact-check"
+    ],
+    "lead": "engineering-factory-order-board",
+    "members": [
+      "engineering-factory-order-board",
+      "operations-three-page-sourced-report",
+      "operations-source-disagreement-map",
+      "support-plain-english-email",
+      "engineering-evidence-only-verdict"
+    ],
+    "channels": [
+      {
+        "name": "research-line"
+      }
+    ]
+  },
+  {
+    "slug": "team-content-factory",
+    "name": "Content factory",
+    "category": "marketing",
+    "tagline": "Turns one real topic into posts and short clips, checked by a judge and left as drafts for you.",
+    "description": "The listener finds what people in your niche are saying now. Members study a format that works, write your own version, cut vertical clips and remove the machine tone. The judge reads it as an impatient stranger and checks each fact. Everything ends as a draft in the calendar; you publish.",
+    "tags": [
+      "software-factory",
+      "content",
+      "social-media",
+      "short-video"
+    ],
+    "lead": "engineering-factory-order-board",
+    "members": [
+      "engineering-factory-order-board",
+      "marketing-thirty-day-niche-scan",
+      "marketing-viral-format-breakdown",
+      "marketing-post-tone-cleanup",
+      "marketing-vertical-crop-and-captions",
+      "marketing-social-draft-calendar",
+      "engineering-evidence-only-verdict"
+    ],
+    "channels": [
+      {
+        "name": "content-line"
+      }
+    ]
+  },
+  {
+    "slug": "team-game-factory",
+    "name": "Small game factory",
+    "category": "engineering",
+    "tagline": "Builds a small playable game in short rounds, with art, effects and a tester who tries to break it.",
+    "description": "Describe the one thing a player does. The team picks an engine, builds a first level, makes a character that can move and adds a few effects. A random explorer looks for ways to get stuck, and the judge plays each version before the next round starts.",
+    "tags": [
+      "software-factory",
+      "game-dev",
+      "pixel-art",
+      "playtesting"
+    ],
+    "lead": "engineering-factory-order-board",
+    "members": [
+      "engineering-factory-order-board",
+      "engineering-engine-pick-first-level",
+      "engineering-tiny-browser-game",
+      "design-character-move-sheets",
+      "design-pixel-effect-placement",
+      "engineering-property-based-ui-exploration",
+      "engineering-evidence-only-verdict"
+    ],
+    "channels": [
+      {
+        "name": "game-line"
+      }
+    ]
+  },
+  {
+    "slug": "team-data-report-factory",
+    "name": "Data report factory",
+    "category": "operations",
+    "tagline": "Cleans a dataset, answers your questions and builds a report whose numbers a judge has recounted.",
+    "description": "Bring files and three questions. One member cleans oversized tables, one fixes messy categories, one answers with queries you can read, and one turns them into a report that can be refreshed. The judge recalculates the main figures from the original files before you see the final version.",
+    "tags": [
+      "software-factory",
+      "data",
+      "sql",
+      "reporting"
+    ],
+    "lead": "engineering-factory-order-board",
+    "members": [
+      "engineering-factory-order-board",
+      "operations-large-table-cleaning",
+      "operations-cluster-and-merge-values",
+      "operations-csv-sql-answers",
+      "operations-sql-markdown-report",
+      "engineering-evidence-only-verdict"
+    ],
+    "channels": [
+      {
+        "name": "data-line"
+      }
+    ]
+  },
+  {
+    "slug": "team-first-day-crew",
+    "name": "First day crew",
+    "category": "personal",
+    "tagline": "Five useful members for a new squad: skills, research, writing, documents and a safety check.",
+    "description": "A small starting set for almost any work. Try one task with each on the first day, keep the ones you return to and remove the rest. The auditor checks the skills you already have before you add more.",
+    "tags": [
+      "getting-started",
+      "skills",
+      "writing",
+      "research"
+    ],
+    "lead": "personal-daily-skill-pick",
+    "members": [
+      "personal-daily-skill-pick",
+      "marketing-thirty-day-niche-scan",
+      "marketing-post-tone-cleanup",
+      "operations-document-to-deck",
+      "engineering-installed-skills-risk-scan"
+    ],
+    "channels": [
+      {
+        "name": "first-day"
+      }
+    ]
+  },
+  {
+    "slug": "team-creator-crew",
+    "name": "Creator crew",
+    "category": "marketing",
+    "tagline": "From what people care about this month to finished words, clips and a short video.",
+    "description": "The listener finds a subject, the researcher shows which posts did unusually well and why, and the others write, cut and produce your version. Each piece starts from something you really did or know. Nothing is published for you.",
+    "tags": [
+      "creators",
+      "social-media",
+      "video",
+      "writing"
+    ],
+    "lead": "marketing-thirty-day-niche-scan",
+    "members": [
+      "marketing-thirty-day-niche-scan",
+      "marketing-niche-outlier-posts",
+      "marketing-post-tone-cleanup",
+      "marketing-vertical-crop-and-captions",
+      "marketing-post-to-fifteen-seconds"
+    ],
+    "channels": [
+      {
+        "name": "creator-crew"
+      }
+    ]
+  },
+  {
+    "slug": "team-solo-founder-crew",
+    "name": "Solo founder crew",
+    "category": "product",
+    "tagline": "Tests an idea cheaply, writes the plan and gets the first page ready for real visitors.",
+    "description": "Start with the cheapest test of whether anyone wants it. If the answer is yes, the crew writes a one-page plan, rewrites the first screen, fixes the search basics and gives the page a design worth trusting. If the answer is no, you have lost a week and not a year.",
+    "tags": [
+      "founders",
+      "startup",
+      "landing-page",
+      "validation"
+    ],
+    "lead": "product-cheapest-demand-test",
+    "members": [
+      "product-cheapest-demand-test",
+      "product-idea-to-one-page-plan",
+      "marketing-first-screen-rewrite",
+      "marketing-five-seo-fixes",
+      "design-page-redesign-before-after"
+    ],
+    "channels": [
+      {
+        "name": "founder-room"
+      }
+    ]
+  },
+  {
+    "slug": "team-better-memory-crew",
+    "name": "Better memory crew",
+    "category": "operations",
+    "tagline": "Helps your squad remember decisions, keep long plans alive and answer without repeating itself.",
+    "description": "One member organises what the team shares and proves that others can read it. Another keeps the plan for a long project in files that survive a new chat. Two more shorten answers and put the action first, so there is less to repeat and less to read.",
+    "tags": [
+      "memory",
+      "planning",
+      "context",
+      "short-answers"
+    ],
+    "lead": "operations-shared-memory-readback",
+    "members": [
+      "operations-shared-memory-readback",
+      "operations-three-file-project-plan",
+      "personal-action-first-reply",
+      "personal-half-length-answers"
+    ],
+    "channels": [
+      {
+        "name": "memory-room"
+      }
+    ]
+  },
+  {
+    "slug": "team-job-hunt-crew",
+    "name": "Job hunt crew",
+    "category": "personal",
+    "tagline": "Finds suitable openings, scores the fit and prepares an honest CV in your own voice.",
+    "description": "Tell the crew the title, place and limits that matter. It lists new openings, scores each against your experience, builds a clean CV from one source file and removes phrases you would never say. It never applies or writes to anyone for you.",
+    "tags": [
+      "job-search",
+      "resume",
+      "careers",
+      "applications"
+    ],
+    "lead": "personal-job-posting-fit-score",
+    "members": [
+      "personal-job-posting-fit-score",
+      "personal-fresh-listing-sweep",
+      "personal-cv-yaml-to-pdf",
+      "marketing-post-tone-cleanup"
+    ],
+    "channels": [
+      {
+        "name": "job-hunt"
+      }
+    ]
+  },
+  {
+    "slug": "team-careful-builder-crew",
+    "name": "Careful builder crew",
+    "category": "engineering",
+    "tagline": "Plans first, checks current documentation, writes less code and reviews its safety and interface.",
+    "description": "A compact crew for one feature at a time. The planner writes the steps, the documentation member checks library calls against the version you use, and another removes code that is not needed. The last two look for security faults and rough edges in the interface before you review.",
+    "tags": [
+      "engineering",
+      "clean-code",
+      "documentation",
+      "review"
+    ],
+    "lead": "engineering-plan-before-code",
+    "members": [
+      "engineering-plan-before-code",
+      "engineering-library-usage-check",
+      "engineering-halve-the-code",
+      "design-three-worst-ui-fixes",
+      "engineering-evidence-backed-app-audit"
+    ],
+    "channels": [
+      {
+        "name": "careful-build"
+      }
+    ]
   }
 ]

@@ -124,6 +124,18 @@ try {
     await checkListing(listing, listing.summary.name === name ? "name" : "role");
   }
 
+  const projects = await selectSeedTemplates(["--projects-only"]);
+  assert.equal(projects.templates.length, 274);
+  assert.deepEqual(projects.featured, []);
+  // Downloads are limited per network and this check is near the limit, so the
+  // 18 teams are compared by the content hash the API publishes for them.
+  for (const listing of projects.templates.filter(item => item.kind === "team")) {
+    const found = await call(`/api/marketplace/agents?kind=team&q=${encodeURIComponent(listing.summary.name)}`);
+    assert.equal(found.data.agents.find(item => item.id === listing.id)?.contentHash, listing.hash, listing.summary.name);
+  }
+  const factory = await call("/api/marketplace/agents?kind=all&q=software%20factory&limit=50");
+  assert.ok(factory.data.agents.filter(item => item.kind === "team").length >= 12, "software factory finds the factory teams");
+
   // Pasted links ----------------------------------------------------------------
   assert.deepEqual((await call("/api/marketplace/resolve", "POST", { link: `https://autohand.ai/squad/marketplace/${phoebe.id}` })).data, { kind: "marketplace", listing: "agent", id: phoebe.id });
   assert.equal((await call("/api/marketplace/resolve", "POST", { link: "https://evil.example/squad/marketplace/abcdefgh1234" })).data.kind, "invalid");
@@ -207,6 +219,7 @@ try {
   assert.equal((await call(`/api/marketplace/agents/${phoebe.id}/report`, "POST", { reason: "broken", details: "Fixture report" })).status, 202);
 
   // Offline: the last list stays readable; a template never comes from a cache ------
+  await call("/api/marketplace/agents?q=payroll"); // the cache keeps the most recent searches
   await api.dispose();
   const offline = await call("/api/marketplace/agents?q=payroll");
   assert.equal(offline.success, true); assert.equal(offline.data.offline, true);

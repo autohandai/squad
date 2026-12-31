@@ -3,7 +3,8 @@
 // ADR-0253): marketplace-seeds/agents.json (the first 200), agents-more/*.json
 // (added per category on 2026-11-17), crew.json (the specialists from the
 // former built-ins, ADR-0339), presets.json (standalone roles),
-// engineering-profiles.json, specialist-profiles.json, teams.json (team templates built from
+// engineering-profiles.json, specialist-profiles.json, factory-profiles.json and
+// project-profiles.json (ADR-0370), teams.json (team templates built from
 // those agents) and featured.json (the initial featured order), to rows in
 // the squad-db database.
 //
@@ -16,6 +17,7 @@
 //   node scripts/marketplace-seed.mjs --check
 //   node scripts/marketplace-seed.mjs --presets-only --batches .cloudflare/presets
 //   node scripts/marketplace-seed.mjs --specialists-only --batches .cloudflare/specialists
+//   node scripts/marketplace-seed.mjs --projects-only --batches .cloudflare/projects
 //   node scripts/marketplace-seed.mjs --engineering-only --batches .cloudflare/engineering
 //   node scripts/marketplace-seed.mjs --batches .cloudflare/marketplace-seed
 //     writes batch-001.json … for `cf d1 query <db> --batch @<file>`, up to 40
@@ -27,6 +29,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { specialistSeed } from "./specialist-seeds.mjs";
 import { engineeringSeed } from "./engineering-seeds.mjs";
+import { projectSeed } from "./project-seeds.mjs";
 import { AUTOHAND_CREATOR_NAME, CATEGORY_IDS, contentHash, memberTemplateFindings, seedListingId, teamTemplateFindings, teamTemplateFromMembers, teamTemplateSummary, templateFromMember, templateSummary, validateAgentTemplate, validateListingInput, validateTeamTemplate } from "../../../src/lib/marketplace.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -38,7 +41,7 @@ const seedsDir = join(root, "marketplace-seeds");
 export async function readSeeds(path = join(seedsDir, "agents.json")) {
   const first = JSON.parse(await readFile(path, "utf8"));
   const directory = dirname(path);
-  return [...first, ...await readNovemberSeeds(directory), ...await readCrewSeeds(directory), ...await readPresetSeeds(directory), ...await readEngineeringSeeds(directory), ...await readSpecialistSeeds(directory)];
+  return [...first, ...await readNovemberSeeds(directory), ...await readCrewSeeds(directory), ...await readPresetSeeds(directory), ...await readEngineeringSeeds(directory), ...await readSpecialistSeeds(directory), ...await readProjectSeeds(directory)];
 }
 
 /** Keep the recorded November category draw independent of later releases. */
@@ -60,6 +63,11 @@ export async function readEngineeringSeeds(directory = seedsDir) {
 }
 export async function readSpecialistSeeds(directory = seedsDir) {
   return (await readOptionalSeeds(join(directory, "specialist-profiles.json"))).map(specialistSeed);
+}
+/** The software factory's stations, then members built around open source projects (ADR-0370). */
+export async function readProjectSeeds(directory = seedsDir) {
+  const records = [...await readOptionalSeeds(join(directory, "factory-profiles.json")), ...await readOptionalSeeds(join(directory, "project-profiles.json"))];
+  return records.map(projectSeed);
 }
 export const readTeamSeeds = (path = join(seedsDir, "teams.json")) => readOptionalSeeds(path);
 
@@ -217,7 +225,8 @@ export async function selectSeedTemplates(args) {
   }
   if (selectors.length === 1 && selectors[0] === "--engineering-only") return agentAndTeamTemplates(await readEngineeringSeeds());
   if (selectors.length === 1 && selectors[0] === "--specialists-only") return agentAndTeamTemplates(await readSpecialistSeeds());
-  throw new Error("Choose one of --crew-only, --presets-only, --engineering-only or --specialists-only");
+  if (selectors.length === 1 && selectors[0] === "--projects-only") return agentAndTeamTemplates(await readProjectSeeds());
+  throw new Error("Choose one of --crew-only, --presets-only, --engineering-only, --specialists-only or --projects-only");
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
