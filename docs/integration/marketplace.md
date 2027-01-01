@@ -1,7 +1,8 @@
 # Agent marketplace
 
-The marketplace is where Squad agents are published and found. A person or an
-Autohand team publishes one member as an **agent template**; anyone can find it
+Since 31 December 2026, publishing requires the staff moderation API. The personal and team publishing calls below describe the legacy client protocol. They now return HTTP 403 for signed-in users, including team owners. Apply marketplace migration 0005 before the Worker update.
+
+The marketplace is where Squad agents are published and found. Autohand staff publish each **agent template**. Anyone can find it
 on `autohand.ai/squad/marketplace/` or inside Squad and add it to their squad.
 Squad also adds a Grok Bot template from its public link, one at a time.
 

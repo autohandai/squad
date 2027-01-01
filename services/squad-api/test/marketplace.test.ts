@@ -1,6 +1,6 @@
 // The agent marketplace (ADR-0246) in workerd with real D1: the complete seed catalogue,
-// public browsing and caching, verified templates, publishing with
-// idempotency, versions and team authority, reports, admin moderation and
+// public browsing and caching, verified templates, staff-only publishing,
+// versions, reports, admin moderation and
 // the audit trail. Only the Autohand identity provider is a fixture.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -22,7 +22,7 @@ async function call(path: string, { method = "GET", value, session, identity, ke
   const text = await response.text();
   return { status: response.status, headers: response.headers, json: (text ? JSON.parse(text) : null) as Json };
 }
-const adminCall = (path: string, options: Parameters<typeof call>[1] = {}) => call(path, { ...options, headers: { authorization: `Bearer ${ADMIN}`, "x-marketplace-admin": "moderator@autohand.example", ...(options.headers || {}) } });
+const adminCall = (path: string, options: Parameters<typeof call>[1] = {}) => call(path, { ...options, headers: { authorization: `Bearer ${ADMIN}`, "x-marketplace-admin": "moderator@autohand.ai", ...(options.headers || {}) } });
 
 const skill = { name: "release-checklist", description: "Checks a release against a short list.", text: "---\nname: release-checklist\ndescription: Checks a release against a short list.\n---\n\n# Release checklist\n\n1. Read the change list.\n2. Confirm each item has a test.\n" };
 function document(name = "Quill", extra: Record<string, unknown> = {}) {
@@ -56,12 +56,12 @@ before(async () => {
   const db = await runtime.getD1Database("DB", "squad-api");
   for (const name of (await readdir("migrations")).filter(name => name.endsWith(".sql")).sort()) {
     const sql = await readFile(`migrations/${name}`, "utf8");
-    await db.batch(sql.split(";").filter(part => part.trim()).map(part => db.prepare(part)));
+    await db.batch(sql.split(/;(?!\s*END;)/i).filter(part => part.trim()).map(part => db.prepare(part)));
   }
   const market = await runtime.getD1Database("MARKETPLACE", "squad-api");
   for (const name of (await readdir("marketplace-migrations")).filter(name => name.endsWith(".sql")).sort()) {
     const schema = await readFile(`marketplace-migrations/${name}`, "utf8");
-    await market.batch(schema.split(";").filter(part => part.replace(/--.*$/gm, "").trim()).map(part => market.prepare(part)));
+    await market.batch(schema.split(/;(?!\s*END;)/i).filter(part => part.replace(/--.*$/gm, "").trim()).map(part => market.prepare(part)));
   }
   const statements = await allSeedStatements("2026-11-17T09:00:00.000Z");
   for (let index = 0; index < statements.length; index += 50) await market.batch(statements.slice(index, index + 50).map(({ sql, params }) => market.prepare(sql).bind(...params)));
@@ -152,64 +152,31 @@ test("a template downloads with a hash that recomputes, counts one add per netwo
   assert.equal((await call(`/v1/marketplace/agents/${cedric}/template`, { ip: "203.0.113.60" })).json.error?.code, "template_integrity");
 });
 
-test("publishing validates, refuses secrets, replays a retried key and keeps every version", async () => {
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", value: { owner: { kind: "user" }, listing, document: document() } })).status, 401);
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: alice, value: { owner: { kind: "user" }, listing, document: document() } })).json.error?.code, "idempotency_required");
-  const leaky = await call("/v1/marketplace/agents", { method: "POST", session: alice, key: "leak", value: { owner: { kind: "user" }, listing, document: document("Quill", { notes: "Deploy with api_key=abcd1234efgh" }) } });
-  assert.equal(leaky.json.error?.code, "template_secrets"); assert.match(leaky.json.error?.message || "", /members\[0\]\.notes/);
-  const twoMembers = document(); twoMembers.members.push({ ...twoMembers.members[0], key: "b", name: "Other" });
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: alice, key: "two", value: { owner: { kind: "user" }, listing, document: twoMembers } })).json.error?.code, "template_invalid");
-  const withChannel = { ...document(), channels: [{ name: "general", visibility: "public", section: "", members: [] }] };
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: alice, key: "chan", value: { owner: { kind: "user" }, listing, document: withChannel } })).json.error?.code, "template_invalid");
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: alice, key: "cat", value: { owner: { kind: "user" }, listing: { ...listing, category: "astrology" }, document: document() } })).json.error?.code, "listing_invalid");
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: carol, key: "nameless", value: { owner: { kind: "user" }, listing, document: document() } })).json.error?.code, "creator_name_required");
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: carol, key: "email", value: { owner: { kind: "user" }, creatorName: "carol@example.test", listing, document: document() } })).json.error?.code, "creator_name_required");
-
-  const created = await call("/v1/marketplace/agents", { method: "POST", session: alice, key: "quill-1", value: { owner: { kind: "user" }, listing, document: document(), note: "First version" } });
-  assert.equal(created.status, 201, JSON.stringify(created.json));
-  const agent = created.json.data.agent;
-  assert.equal(agent.creator.name, "Alice Moana"); assert.equal(agent.creator.kind, "user"); assert.equal(agent.version, 1); assert.equal(agent.bird, "tui");
-  assert(!JSON.stringify(created.json).includes("alice@example.test"));
-  const replay = await call("/v1/marketplace/agents", { method: "POST", session: alice, key: "quill-1", value: { owner: { kind: "user" }, listing, document: document(), note: "First version" } });
-  assert.equal(replay.status, 200); assert.equal(replay.json.data.agent.id, agent.id);
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: alice, key: "quill-1", value: { owner: { kind: "user" }, listing: { ...listing, tagline: "Different tagline for the same key." }, document: document() } })).json.error?.code, "idempotency_conflict");
-  assert((await call("/v1/marketplace/agents?q=moana")).json.data.agents.some((item: { id: string }) => item.id === agent.id));
-
-  const changed = document(); changed.members[0].instructions += " Keep each note under two lines.";
-  assert.equal((await call(`/v1/marketplace/agents/${agent.id}`, { method: "PUT", session: bob, key: "steal", value: { baseVersion: 1, listing, document: changed } })).status, 404, "another person cannot change it");
-  assert.equal((await call(`/v1/marketplace/agents/${agent.id}`, { method: "PUT", session: alice, key: "stale", value: { baseVersion: 2, listing, document: changed } })).json.error?.code, "version_conflict");
-  const updated = await call(`/v1/marketplace/agents/${agent.id}`, { method: "PUT", session: alice, key: "quill-2", value: { baseVersion: 1, listing, document: changed, note: "Shorter notes" } });
-  assert.equal(updated.status, 200, JSON.stringify(updated.json)); assert.equal(updated.json.data.agent.version, 2);
-  const detail = await call(`/v1/marketplace/agents/${agent.id}`);
-  assert.deepEqual(detail.json.data.versions.map((version: { version: number }) => version.version), [2, 1]);
-  const old = await call(`/v1/marketplace/agents/${agent.id}/template?version=1`, { ip: "192.0.2.10" });
-  assert.equal(old.json.data.version, 1); assert(!old.json.data.document.members[0].instructions.includes("two lines"));
-
-  assert.equal((await call(`/v1/marketplace/agents/${agent.id}`, { method: "DELETE", session: alice })).json.data.status, "unpublished");
-  assert.equal((await call(`/v1/marketplace/agents/${agent.id}`)).status, 404);
-  const mine = await call("/v1/marketplace/mine", { session: alice });
-  assert.equal(mine.json.data.agents.find((item: { id: string }) => item.id === agent.id)?.status, "unpublished");
-  const republished = await call(`/v1/marketplace/agents/${agent.id}`, { method: "PUT", session: alice, key: "quill-3", value: { baseVersion: 2, listing, document: changed, note: "Back" } });
-  assert.equal(republished.json.data.agent.version, 3);
-  assert.equal((await call(`/v1/marketplace/agents/${agent.id}`)).status, 200);
+test("personal sessions, team owners and asserted staff identities cannot publish or mutate", async () => {
+  const id = (await call("/v1/marketplace/agents?limit=1")).json.data.agents[0].id;
+  const value = { owner: { kind: "user" }, listing, document: document() };
+  assert.equal((await call("/v1/marketplace/agents", { method: "POST", value })).status, 401);
+  for (const session of [alice, bob, carol]) {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const path = "/v1/marketplace/agents" + (method === "POST" ? "" : "/" + id);
+      const result = await call(path, { method, session, value, key: "no-replay-creation", headers: { "x-marketplace-admin": "staff@autohand.ai" } });
+      assert.equal(result.status, 403);
+      assert.equal(result.json.error?.code, "staff_required");
+    }
+  }
+  const team = await call("/v1/marketplace/agents", { method: "POST", session: alice, identity: "identity-alice", value: { ...value, owner: { kind: "team", id: "team-kahu" }, kind: "team" } });
+  assert.equal(team.status, 403);
+  assert.equal((await call("/v1/marketplace/mine", { session: alice })).json.data.agents.length, 0);
+  assert.equal((await call(`/v1/marketplace/agents/${id}`)).status, 200);
+  const market = await runtime.getD1Database("MARKETPLACE", "squad-api");
+  assert.equal((await market.prepare("SELECT count(*) AS n FROM publishers WHERE kind!='autohand'").first<{ n: number }>())?.n, 0);
+  await assert.rejects(market.prepare("UPDATE listings SET creator_kind='user' WHERE id=?").bind(id).run(), /marketplace_staff_required/);
 });
 
-test("team publishing needs a current owner or admin with write access", async () => {
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: alice, key: "team-1", value: { owner: { kind: "team", id: "team-kahu" }, listing, document: document("Kahu") } })).json.error?.code, "identity_required");
-  const team = await call("/v1/marketplace/agents", { method: "POST", session: alice, identity: "identity-alice", key: "team-1", value: { owner: { kind: "team", id: "team-kahu" }, listing, document: document("Kahu") } });
-  assert.equal(team.status, 201, JSON.stringify(team.json)); assert.deepEqual(team.json.data.agent.creator, { kind: "team", name: "Kahu Studio" });
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: bob, identity: "identity-bob", key: "team-2", value: { owner: { kind: "team", id: "team-kahu" }, listing, document: document("Bobby") } })).json.error?.code, "team_publish_forbidden");
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: bob, identity: "identity-alice", key: "team-3", value: { owner: { kind: "team", id: "team-kahu" }, listing, document: document("Mixed") } })).json.error?.code, "identity_mismatch");
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: carol, identity: "identity-carol", key: "team-4", value: { owner: { kind: "team", id: "team-kahu" }, listing, document: document("Outsider") } })).status, 404);
-  assert.equal((await call(`/v1/marketplace/agents/${team.json.data.agent.id}`, { method: "DELETE", session: bob, identity: "identity-bob" })).json.error?.code, "team_publish_forbidden");
-  const mine = await call("/v1/marketplace/mine", { session: alice, identity: "identity-alice" });
-  assert(mine.json.data.agents.some((item: { id: string }) => item.id === team.json.data.agent.id));
-});
-
-test("publishing is rate limited per person", async () => {
-  const statuses = [];
-  for (let index = 0; index < 6; index += 1) statuses.push((await call("/v1/marketplace/agents", { method: "POST", session: bob, key: `burst-${index}`, value: { owner: { kind: "user" }, listing, document: document(`Burst${"abcdef"[index]}`) } })).status);
-  assert.deepEqual(statuses.slice(0, 5), [201, 201, 201, 201, 201]); assert.equal(statuses[5], 429);
+test("the moderation credential also requires a canonical staff actor", async () => {
+  for (const email of ["staff@example.org","staff+test@autohand.ai","s.taff@autohand.ai","s-taff@autohand.ai","s_taff@autohand.ai","i@autohand.ai.example"]) {
+    assert.equal((await adminCall("/v1/marketplace/admin/agents", { headers: { "x-marketplace-admin": email } })).status, 403);
+  }
 });
 
 test("five reporters hide a listing; admins moderate, feature, remove and every step is audited", async () => {
@@ -270,28 +237,6 @@ test("team templates list, preview and download as whole teams", async () => {
   assert(valid.ok, valid.ok ? "" : valid.error);
   assert.equal(await contentHash(valid.document), fetched.json.data.contentHash);
   assert.equal(validateAgentTemplate(fetched.json.data.document).ok, false, "an agent-only client refuses a team template");
-});
-
-test("a team template is published, refused when it carries more than people, and keeps its kind on update", async () => {
-  const member = (name: string, bird = "tui") => ({ ...document(name).members[0], key: name.toLowerCase(), name, look: { avatar: `/avatars/birds/${bird}.webp`, employeeType: "" } });
-  const team = (extra: Record<string, unknown> = {}) => ({ ...document("Night shift"), team: { name: "Night shift", description: "Two members who cover the evening.", lead: "Rua", exportedAt: "", app: "" },
-    members: [member("Rua"), member("Tama", "kea")], channels: [{ name: "night", visibility: "public", section: "", members: ["Rua", "Tama"] }], ...extra });
-  const teamListing = { ...listing, tagline: "Two members who cover the evening queue." };
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: carol, key: "t-one", value: { owner: { kind: "user" }, creatorName: "Carol", kind: "team", listing: teamListing, document: { ...team(), members: [member("Rua")] } } })).json.error?.code, "template_invalid");
-  const withRoutine = team({ routines: [{ title: "Nightly", member: "Rua", instructions: "Check.", kind: "weekdays", time: "21:00" }] });
-  assert.match((await call("/v1/marketplace/agents", { method: "POST", session: carol, key: "t-routine", value: { owner: { kind: "user" }, creatorName: "Carol", kind: "team", listing: teamListing, document: withRoutine } })).json.error?.message || "", /no place for routines/);
-  const leaky = team(); leaky.members[1] = { ...leaky.members[1], notes: "password: hunter2-very-secret" } as typeof leaky.members[1];
-  assert.equal((await call("/v1/marketplace/agents", { method: "POST", session: carol, key: "t-leak", value: { owner: { kind: "user" }, creatorName: "Carol", kind: "team", listing: teamListing, document: leaky } })).json.error?.code, "template_secrets");
-  const created = await call("/v1/marketplace/agents", { method: "POST", session: carol, key: "t-ok", value: { owner: { kind: "user" }, creatorName: "Carol", kind: "team", listing: teamListing, document: team() } });
-  assert.equal(created.status, 201, JSON.stringify(created.json));
-  assert.equal(created.json.data.agent.kind, "team"); assert.equal(created.json.data.agent.members, 2);
-  assert.deepEqual(created.json.data.agent.faces, ["tui", "kea"]);
-  const id = created.json.data.agent.id;
-  // The kind is fixed: an update must still be a team.
-  assert.equal((await call(`/v1/marketplace/agents/${id}`, { method: "PUT", session: carol, key: "t-agent", value: { baseVersion: 1, creatorName: "Carol", listing: teamListing, document: document("Solo") } })).json.error?.code, "template_invalid");
-  const bigger = team(); bigger.members.push(member("Mere", "kiwi")); bigger.channels[0].members.push("Mere");
-  const updated = await call(`/v1/marketplace/agents/${id}`, { method: "PUT", session: carol, key: "t-v2", value: { baseVersion: 1, creatorName: "Carol", listing: teamListing, document: bigger } });
-  assert.equal(updated.status, 200, JSON.stringify(updated.json)); assert.equal(updated.json.data.agent.members, 3); assert.equal(updated.json.data.agent.kind, "team");
 });
 
 test("the home read holds the featured row in order, every category's first agents and the teams", async () => {
@@ -404,7 +349,7 @@ test("admins draft an Autohand agent unpublished, publish it, edit it into a new
   assert.equal((await call("/v1/marketplace/admin/agents", { method: "POST", value: { fields: fields(), listing: adminListingInput } })).status, 401);
 });
 
-test("admins edit a seed team's listing but not its members, and never someone else's listing", async () => {
+test("admins edit a seed team's listing but not its members", async () => {
   const team = (await call("/v1/marketplace/agents?kind=team&limit=1")).json.data.agents[0];
   const read = (await adminCall(`/v1/marketplace/admin/agents/${team.id}`)).json.data;
   assert.equal(read.editable, true); assert(read.team.members.length >= 2); assert.equal(read.fields, undefined);
@@ -412,11 +357,7 @@ test("admins edit a seed team's listing but not its members, and never someone e
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
   assert.equal(saved.json.data.agent.tagline, "A whole team, reworded by an admin."); assert.equal(saved.json.data.team.members.length, read.team.members.length);
   assert.equal((await adminCall(`/v1/marketplace/admin/agents/${team.id}`, { method: "PUT", value: { baseVersion: saved.json.data.agent.version, fields: fields(), listing: read.listing } })).json.error?.code, "team_fields");
-  const theirs = (await call("/v1/marketplace/agents", { method: "POST", session: alice, key: "admin-edit-theirs", value: { owner: { kind: "user" }, document: document("Moana"), listing } })).json.data.agent;
-  const refused = await adminCall(`/v1/marketplace/admin/agents/${theirs.id}`, { method: "PUT", value: { baseVersion: 1, fields: fields("Moana"), listing } });
-  assert.equal(refused.json.error?.code, "listing_not_autohand");
-  assert.equal((await adminCall(`/v1/marketplace/admin/agents/${theirs.id}`)).json.data.editable, false);
-  assert.equal((await adminCall(`/v1/marketplace/admin/agents/${theirs.id}`, { method: "PATCH", value: { status: "unpublished" } })).json.error?.code, "listing_not_autohand", "a publisher's agent is hidden, not unpublished, by admins");
+
 });
 
 test("first-page searches are counted by their words per day, with the ones that found nothing", async () => {
@@ -437,4 +378,15 @@ test("first-page searches are counted by their words per day, with the ones that
   const stats = (await adminCall("/v1/marketplace/admin/stats?days=7")).json.data;
   const engineering = stats.categories.find((item: { category: string }) => item.category === "engineering");
   assert(engineering.listings > 0 && engineering.label === "Engineering");
+});
+
+test("existing Squad sessions and identity exchanges share the staff mailbox restriction", async () => {
+  const { permittedIdentity, isStaffAddress } = await import("../src/auth.js");
+  for (const email of ["a.b@autohand.ai", "a+@autohand.ai", "a@autohand.ai.", "a_b@autohand.ai", "a-b@autohand.ai", "a+b@autohand。ai"]) {
+    assert.equal(permittedIdentity(email), false);
+    assert.equal(isStaffAddress(email), false);
+  }
+  assert.equal(permittedIdentity("a.b+dev@example.com"), true);
+  assert.equal(isStaffAddress("a.b+dev@example.com"), false);
+  assert.equal(isStaffAddress("Member2@Autohand.AI"), true);
 });

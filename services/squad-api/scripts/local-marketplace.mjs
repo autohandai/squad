@@ -45,7 +45,7 @@ async function applyMigrations(db, folder) {
   for (const name of (await readdir(join(root, folder))).filter((file) => file.endsWith(".sql")).sort()) {
     if (await db.prepare("SELECT 1 FROM local_migrations WHERE name=?").bind(`${folder}/${name}`).first()) continue;
     const sql = await readFile(join(root, folder, name), "utf8");
-    await db.batch([...sql.split(";").filter((part) => part.replace(/--.*$/gm, "").trim()).map((part) => db.prepare(part)), db.prepare("INSERT INTO local_migrations(name) VALUES (?)").bind(`${folder}/${name}`)]);
+    await db.batch([...sql.split(/;(?!\s*END;)/i).filter((part) => part.replace(/--.*$/gm, "").trim()).map((part) => db.prepare(part)), db.prepare("INSERT INTO local_migrations(name) VALUES (?)").bind(`${folder}/${name}`)]);
   }
 }
 
