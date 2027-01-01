@@ -12,6 +12,8 @@ list to the section for that version.
 
 ### Highlights
 
+- Only Autohand staff can publish or change public marketplace listings. Everyone can still browse and add members.
+
 - **New members ask to be set up.** Open one and it asks for the tools, folder and app its job needs. Answer with a button and it gets going.
 - **Connect apps and allow folders from your iPhone.** When a member needs one, a card in the chat asks. Allow a folder with a tap, or start connecting an app and finish signing in on this computer.
 - **Quote and ⌘L in channels.** Highlight part of a message to ask about it, and jump to the message box from anywhere.

@@ -2,6 +2,14 @@ import { z } from "zod";
 import type { Env } from "./env.js";
 import { ApiError, body, digest, ok, requireValue, token } from "./http.js";
 
+// An email address is a constraint on an authenticated staff actor, never authority.
+export const isStaffAddress = (email: string): boolean => /^[a-z0-9]{1,64}@autohand\.ai$/i.test(email);
+export function permittedIdentity(email: string): boolean {
+  const normalized = email.normalize("NFKC").toLowerCase().replace(/[\s\u200b-\u200d\ufeff]/gu, "").replace(/\u3002/gu, ".");
+  const domain = normalized.slice(normalized.lastIndexOf("@") + 1).replace(/\.+$/, "");
+  return domain !== "autohand.ai" || isStaffAddress(email);
+}
+
 const profileSchema = z.object({ success: z.literal(true), profile: z.object({
   id: z.string().min(1).max(256), email: z.email(), name: z.string().nullable().optional(), status: z.string().nullable().optional(),
 }) });
@@ -13,6 +21,7 @@ export async function authenticate(request: Request, env: Env): Promise<Principa
     FROM sessions s JOIN identities i ON i.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`)
     .bind(await digest(value), new Date().toISOString()).first<Principal>();
   requireValue(row, 401, "session_expired", "Your Squad session expired. Sign in again.");
+  requireValue(permittedIdentity(row.email), 403, "identity_disabled", "This account is unavailable.");
   return row;
 }
 export async function verifyIdentity(identityToken: string, env: Env): Promise<z.infer<typeof profileSchema>["profile"]> {
@@ -28,7 +37,7 @@ export async function verifyIdentity(identityToken: string, env: Env): Promise<z
   let identity: z.infer<typeof profileSchema>;
   try { identity = await body(response, profileSchema, 128 * 1024); }
   catch { throw new ApiError(503, "identity_invalid", "Identity service returned an invalid profile."); }
-  requireValue(!["suspended", "disabled", "deleted"].includes(identity.profile.status || ""), 403, "identity_disabled", "This account is unavailable.");
+  requireValue(permittedIdentity(identity.profile.email) && (identity.profile.status === "active" || identity.profile.status == null), 403, "identity_disabled", "This account is unavailable.");
   return identity.profile;
 }
 async function upsertIdentity(env: Env, profile: z.infer<typeof profileSchema>["profile"], now = new Date()) {

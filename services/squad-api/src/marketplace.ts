@@ -1,15 +1,14 @@
 // The agent marketplace (ADR-0246, docs/integration/marketplace.md).
 //
 // Listings live in their own D1 database (MARKETPLACE). Public reads need no
-// account and are cacheable; publishing needs a Squad session, and team
-// publishing a current Autohand owner/admin role with full write access.
+// account. Publishing is restricted to the staff moderation API.
 // Admin moderation is reached only by the website's admin functions, with a
 // separate bearer secret and the admin's email for the audit trail.
 import { z } from "zod";
 import type { Env } from "./env.js";
-import { authenticate, type Principal } from "./auth.js";
+import { type Principal, isStaffAddress } from "./auth.js";
 import { ApiError, body, digest, equalSecret, ok, requireValue } from "./http.js";
-import { accessOwner, availableOwners } from "./owners.js";
+import { availableOwners } from "./owners.js";
 import {
   ATTRIBUTION_ID, AUTOHAND_CREATOR_NAME, CATEGORIES, CATEGORY_IDS, LISTING_CONNECTOR_IDS, LISTING_CONNECTOR_LIMIT, LISTING_ID, REPORT_REASON_IDS, TEAM_TEMPLATE_LIMITS, TEMPLATE_LIMITS,
   agentFieldsFromTemplate, agentTemplateFromFields, categoryLabel, contentHash, listingSummary, randomListingId, validateAgentTemplate, validateListingInput, validateListingTemplate,
@@ -24,7 +23,6 @@ interface ListingRow {
   created_at: string; updated_at: string; moderated_at: string | null; moderation_reason: string; connectors: string;
 }
 type ListingKind = "agent" | "team";
-interface PublisherRow { id: string; kind: string; issuer: string; subject: string; display_name: string }
 
 const PUBLIC_CACHE = "public, max-age=60, s-maxage=300, stale-while-revalidate=600";
 const LISTING_COLUMNS = "id,publisher_id,kind,members,faces,name,role,tagline,description,category,tags,bird,creator_kind,creator_name,version,content_hash,bytes,skills,has_memory,status,featured,featured_rank,adds,views,add_clicks,installs,created_at,updated_at,moderated_at,moderation_reason,connectors";
@@ -329,39 +327,6 @@ async function report(request: Request, env: Env, id: string): Promise<Response>
 
 // --- publishers ----------------------------------------------------------------
 
-const ownerInput = z.discriminatedUnion("kind", [z.object({ kind: z.literal("user") }).strict(), z.object({ kind: z.literal("team"), id: z.string().min(1).max(256) }).strict()]);
-const publishInput = z.object({ owner: ownerInput, kind: z.enum(["agent", "team"]).default("agent"), listing: z.unknown(), document: z.unknown(), creatorName: z.string().trim().max(60).optional(), note: z.string().trim().max(TEMPLATE_LIMITS.note).default("") }).strict();
-// A listing's kind is fixed when it is first published.
-const updateInput = publishInput.omit({ owner: true, kind: true }).extend({ baseVersion: z.number().int().positive() }).strict();
-
-function publicName(value: string): string {
-  const name = value.replace(/\s+/g, " ").trim().slice(0, 60);
-  return name && !name.includes("@") ? name : "";
-}
-
-interface Authority { publisher: Omit<PublisherRow, "id"> & { id?: string }; actor: string; actorKind: "user" | "team" }
-
-async function authority(request: Request, env: Env, user: Principal, owner: z.infer<typeof ownerInput>, creatorName?: string): Promise<Authority> {
-  if (owner.kind === "user") {
-    const name = publicName(creatorName || "") || publicName(user.displayName);
-    requireValue(name, 400, "creator_name_required", "Choose the name shown as this agent's creator. It cannot be an email address.");
-    return { publisher: { kind: "user", issuer: user.issuer, subject: user.subject, display_name: name }, actor: user.id, actorKind: "user" };
-  }
-  const access = await accessOwner(request, env, user, owner.id, true);
-  requireValue(access.role === "owner" || access.role === "admin", 403, "team_publish_forbidden", "Only an owner or admin of this Autohand team can publish for it.");
-  return { publisher: { kind: "team", issuer: user.issuer, subject: owner.id, display_name: publicName(access.label) || "Autohand team" }, actor: user.id, actorKind: "team" };
-}
-
-async function publisherId(db: DB, publisher: Authority["publisher"]): Promise<string> {
-  const now = new Date().toISOString();
-  await db.prepare(`INSERT INTO publishers(id,kind,issuer,subject,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?,?)
-    ON CONFLICT(kind,issuer,subject) DO UPDATE SET display_name=excluded.display_name, updated_at=excluded.updated_at`)
-    .bind(crypto.randomUUID(), publisher.kind, publisher.issuer, publisher.subject, publisher.display_name, now, now).run();
-  const row = await db.prepare("SELECT id FROM publishers WHERE kind=? AND issuer=? AND subject=?").bind(publisher.kind, publisher.issuer, publisher.subject).first<{ id: string }>();
-  requireValue(row, 503, "publisher_unavailable", "The publisher could not be recorded.");
-  return row.id;
-}
-
 /** A team's member birds, lead first, for rows that show the team's faces. */
 export const teamFaces = (members: Array<{ bird: string; lead: boolean }>) => [...members].sort((a, b) => Number(b.lead) - Number(a.lead)).map(member => member.bird).filter(Boolean).slice(0, 8);
 
@@ -373,112 +338,6 @@ async function checkedContent(kind: ListingKind, listing: unknown, document: unk
   const hash = await contentHash(template.document);
   const summary = listingSummary(kind, template.document);
   return { kind, fields: fields.listing, document: template.document, bytes: template.bytes, hash, summary, members: kind === "team" ? summary.members.length : 1, faces: JSON.stringify(teamFaces(summary.members)) };
-}
-
-async function publishLimits(env: Env, user: Principal) {
-  await limit(env.MARKETPLACE, await digest(`publish-hour:${user.id}:${Math.floor(Date.now() / 3_600_000)}`), 5, 3_600_000, "You can publish five times an hour. Try again later.");
-  await limit(env.MARKETPLACE, await digest(`publish-day:${user.id}:${Math.floor(Date.now() / 86_400_000)}`), 20, 86_400_000, "You can publish twenty times a day. Try again tomorrow.");
-}
-
-async function idempotency(request: Request, env: Env, user: Principal, requestHash: string) {
-  const key = request.headers.get("idempotency-key") || "";
-  requireValue(/^[a-zA-Z0-9._:-]{1,128}$/.test(key), 400, "idempotency_required", "Provide an Idempotency-Key for each publish.");
-  const saved = await env.MARKETPLACE.prepare("SELECT request_hash,listing_id FROM publish_receipts WHERE actor=? AND idempotency_key=?").bind(user.id, key).first<{ request_hash: string; listing_id: string }>();
-  if (saved) requireValue(saved.request_hash === requestHash, 409, "idempotency_conflict", "This Idempotency-Key belongs to another publish.");
-  return { key, replay: saved?.listing_id || "" };
-}
-
-async function publish(request: Request, env: Env, user: Principal): Promise<Response> {
-  const input = await body(request, publishInput, MAX_REQUEST, 60_000);
-  const content = await checkedContent(input.kind, input.listing, input.document);
-  const who = await authority(request, env, user, input.owner, input.creatorName);
-  const requestHash = await digest(JSON.stringify({ owner: input.owner, kind: input.kind, fields: content.fields, hash: content.hash, creator: who.publisher.display_name, note: input.note }));
-  const receipt = await idempotency(request, env, user, requestHash);
-  if (receipt.replay) return ok({ agent: publicListing((await listingRow(env.MARKETPLACE, receipt.replay))!) });
-  await publishLimits(env, user);
-  const publisher = await publisherId(env.MARKETPLACE, who.publisher);
-  const now = new Date().toISOString();
-  const name = content.summary.name; const role = content.summary.role;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const id = randomListingId();
-    try {
-      await env.MARKETPLACE.batch([
-        env.MARKETPLACE.prepare(`INSERT INTO listings(id,publisher_id,kind,members,faces,name,role,tagline,description,category,tags,bird,creator_kind,creator_name,search_text,version,content_hash,bytes,skills,has_memory,status,featured,adds,created_by,created_at,updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,'published',0,0,?,?,?)`)
-          .bind(id, publisher, content.kind, content.members, content.faces, name, role, content.fields.tagline, content.fields.description, content.fields.category, JSON.stringify(content.fields.tags), content.summary.bird,
-            who.publisher.kind, who.publisher.display_name,
-            searchText({ name, role, tagline: content.fields.tagline, creatorName: who.publisher.display_name, tags: content.fields.tags, category: content.fields.category, members: content.summary.members }),
-            content.hash, content.bytes, content.summary.skills.length, content.summary.hasMemory ? 1 : 0, user.id, now, now),
-        env.MARKETPLACE.prepare("INSERT INTO listing_versions(listing_id,version,document,content_hash,bytes,note,created_by,created_at) VALUES (?,1,?,?,?,?,?,?)").bind(id, JSON.stringify(content.document), content.hash, content.bytes, input.note, user.id, now),
-        env.MARKETPLACE.prepare("INSERT INTO publish_receipts(actor,idempotency_key,request_hash,listing_id,version,created_at) VALUES (?,?,?,?,1,?)").bind(user.id, receipt.key, requestHash, id, now),
-        audit(env.MARKETPLACE, who.actorKind, user.id, "listing.published", id, `v1 ${content.hash.slice(0, 12)}`),
-      ]);
-      return ok({ agent: publicListing((await listingRow(env.MARKETPLACE, id))!) }, 201);
-    } catch (error) {
-      // Concurrent retries of one key: the first commits, the rest replay it.
-      const saved = await env.MARKETPLACE.prepare("SELECT request_hash,listing_id FROM publish_receipts WHERE actor=? AND idempotency_key=?").bind(user.id, receipt.key).first<{ request_hash: string; listing_id: string }>();
-      if (saved) {
-        requireValue(saved.request_hash === requestHash, 409, "idempotency_conflict", "This Idempotency-Key belongs to another publish.");
-        return ok({ agent: publicListing((await listingRow(env.MARKETPLACE, saved.listing_id))!) });
-      }
-      if (!String(error).includes("UNIQUE")) throw error;
-    }
-  }
-  throw new ApiError(503, "publish_unavailable", "The agent could not be published. Try again.");
-}
-
-async function ownedListing(request: Request, env: Env, user: Principal, id: string): Promise<{ row: ListingRow; who: Authority }> {
-  const row = await listingRow(env.MARKETPLACE, id);
-  requireValue(row && row.status !== "removed", 404, "listing_not_found", "This agent is not in the marketplace.");
-  const publisher = await env.MARKETPLACE.prepare("SELECT id,kind,issuer,subject,display_name FROM publishers WHERE id=?").bind(row.publisher_id).first<PublisherRow>();
-  requireValue(publisher, 404, "listing_not_found", "This agent is not in the marketplace.");
-  requireValue(publisher.kind !== "autohand", 403, "listing_forbidden", "Autohand's own agents are changed through the seed process.");
-  if (publisher.kind === "user") {
-    requireValue(publisher.issuer === user.issuer && publisher.subject === user.subject, 404, "listing_not_found", "This agent is not in the marketplace.");
-    return { row, who: { publisher, actor: user.id, actorKind: "user" } };
-  }
-  return { row, who: await authority(request, env, user, { kind: "team", id: publisher.subject }) };
-}
-
-async function update(request: Request, env: Env, user: Principal, id: string): Promise<Response> {
-  const input = await body(request, updateInput, MAX_REQUEST, 60_000);
-  const { row, who } = await ownedListing(request, env, user, id);
-  requireValue(row.status !== "hidden", 403, "listing_moderated", "This agent was hidden by a moderator and cannot be changed. Contact Autohand support.");
-  const content = await checkedContent(row.kind === "team" ? "team" : "agent", input.listing, input.document);
-  const creator = who.publisher.kind === "user" ? (publicName(input.creatorName || "") || row.creator_name) : who.publisher.display_name;
-  const requestHash = await digest(JSON.stringify({ id, base: input.baseVersion, fields: content.fields, hash: content.hash, creator, note: input.note }));
-  const receipt = await idempotency(request, env, user, requestHash);
-  if (receipt.replay) return ok({ agent: publicListing((await listingRow(env.MARKETPLACE, id))!) });
-  requireValue(row.version === input.baseVersion, 409, "version_conflict", "This agent changed since you opened it. Reload it before publishing again.");
-  await publishLimits(env, user);
-  const next = row.version + 1; const now = new Date().toISOString();
-  const name = content.summary.name; const role = content.summary.role;
-  try {
-    await env.MARKETPLACE.batch([
-      env.MARKETPLACE.prepare("INSERT INTO listing_versions(listing_id,version,document,content_hash,bytes,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(id, next, JSON.stringify(content.document), content.hash, content.bytes, input.note, user.id, now),
-      env.MARKETPLACE.prepare(`UPDATE listings SET name=?,role=?,members=?,faces=?,tagline=?,description=?,category=?,tags=?,bird=?,creator_name=?,search_text=?,version=?,content_hash=?,bytes=?,skills=?,has_memory=?,status='published',updated_at=? WHERE id=? AND version=?`)
-        .bind(name, role, content.members, content.faces, content.fields.tagline, content.fields.description, content.fields.category, JSON.stringify(content.fields.tags), content.summary.bird, creator,
-          searchText({ name, role, tagline: content.fields.tagline, creatorName: creator, tags: content.fields.tags, category: content.fields.category, members: content.summary.members }),
-          next, content.hash, content.bytes, content.summary.skills.length, content.summary.hasMemory ? 1 : 0, now, id, input.baseVersion),
-      env.MARKETPLACE.prepare("INSERT INTO publish_receipts(actor,idempotency_key,request_hash,listing_id,version,created_at) VALUES (?,?,?,?,?,?)").bind(user.id, receipt.key, requestHash, id, next, now),
-      audit(env.MARKETPLACE, who.actorKind, user.id, "listing.updated", id, `v${next} ${content.hash.slice(0, 12)}`),
-    ]);
-  } catch (error) {
-    if (String(error).includes("UNIQUE") || String(error).includes("PRIMARY")) throw new ApiError(409, "version_conflict", "This agent changed since you opened it. Reload it before publishing again.");
-    throw error;
-  }
-  return ok({ agent: publicListing((await listingRow(env.MARKETPLACE, id))!) });
-}
-
-async function unpublish(request: Request, env: Env, user: Principal, id: string): Promise<Response> {
-  const { row, who } = await ownedListing(request, env, user, id);
-  if (row.status === "published") {
-    await env.MARKETPLACE.batch([
-      env.MARKETPLACE.prepare("UPDATE listings SET status='unpublished',updated_at=? WHERE id=? AND status='published'").bind(new Date().toISOString(), id),
-      audit(env.MARKETPLACE, who.actorKind, user.id, "listing.unpublished", id),
-    ]);
-  }
-  return ok({ id, status: row.status === "published" ? "unpublished" : row.status });
 }
 
 async function mine(request: Request, env: Env, user: Principal): Promise<Response> {
@@ -503,6 +362,7 @@ async function admin(request: Request, env: Env): Promise<string> {
   requireValue(presented && await equalSecret(presented, secret), 401, "admin_required", "Marketplace administration requires the admin credential.");
   const actor = (request.headers.get("x-marketplace-admin") || "").trim().toLowerCase();
   requireValue(/^[^\s@]{1,64}@[^\s@]{1,190}$/.test(actor), 400, "admin_actor_required", "Name the admin acting, for the audit trail.");
+  requireValue(isStaffAddress(actor), 403, "staff_required", "Only Autohand staff may manage the marketplace.");
   return actor;
 }
 
@@ -837,16 +697,16 @@ export async function publicMarketplaceRoutes(request: Request, env: Env, url: U
   return null;
 }
 
-/** Routes for a signed-in publisher. */
+/** Old desktop and phone clients must not turn a Squad session into publishing authority. */
 export async function publisherMarketplaceRoutes(request: Request, env: Env, user: Principal, url: URL): Promise<Response | null> {
   const path = url.pathname;
   if (!path.startsWith("/v1/marketplace/")) return null;
   if (unopened(env)) throw new ApiError(404, "route_not_found", "Squad API route not found.");
   if (path === "/v1/marketplace/mine" && request.method === "GET") return mine(request, env, user);
-  if (path === "/v1/marketplace/agents" && request.method === "POST") return publish(request, env, user);
-  const agent = path.match(AGENT);
-  if (agent && request.method === "PUT") return update(request, env, user, agent[1]);
-  if (agent && request.method === "DELETE") return unpublish(request, env, user, agent[1]);
+  if ((path === "/v1/marketplace/agents" && request.method === "POST") ||
+      (AGENT.test(path) && ["PUT", "PATCH", "DELETE"].includes(request.method))) {
+    throw new ApiError(403, "staff_required", "Only Autohand staff may publish or change marketplace listings.");
+  }
   return null;
 }
 

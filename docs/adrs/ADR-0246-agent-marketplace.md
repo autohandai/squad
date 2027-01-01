@@ -224,3 +224,12 @@ app showed nothing. Traced in a headless browser against the live bridge:
 With all three, opening `squad://app/v1/agent-template?id=<id>` on the
 installed app opens the Marketplace dialog within a second and keeps it open;
 until the marketplace is deployed it says the agent is unavailable.
+
+## Amendment, 31 December 2026
+
+Only the staff moderation service and first-party seed importer may now publish.
+The website checks the staff session, authenticator and marketplace permission.
+The Worker checks its separate service credential and canonical staff actor.
+Migration 0005 enforces the official publisher at the database boundary during
+rollbacks. The public catalogue, downloads and reports remain available. Older
+clients may still show publishing controls and receive HTTP 403 if used.
